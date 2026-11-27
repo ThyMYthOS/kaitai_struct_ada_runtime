@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Library: `Min_Element` and `Max_Element` of `Kaitai.Decoding` prove without the proof cache at level 1 in every run.
+  Their loops are generic in the width, with one instance for each of 1, 2, 4 and 8 bytes: the preconditions of
+  `Element` in the loop invariants took 3700 to 4700 steps and 0.9 to 1.5 s with the width as a variable, and
+  no check of the unit takes more than 4300 steps with a constant. The contracts are unchanged.
+
 - Compiler: a bit field of one bit order that is read where the stream may hold bits that a bit field of the other
   order left (`b4be` then `b4le`, a type of the other order after bit fields of its parent, bit fields of the parent after
   such a type, also where the number of bits depends on `if`, a repetition or a `switch-on`) is rejected with an error

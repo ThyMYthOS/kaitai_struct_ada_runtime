@@ -25,6 +25,23 @@
   one element into an array of the caller, as for a field of a single value.
   `Write` writes the raw bytes. A key that uses `_index` or `_io` is rejected.
 
+- **Nested types that contain each other** are generated: directly, through one
+  or more repetitions, in a cycle of three types, and with the top-level type in
+  the cycle. One use in the cycle is parsed when it is asked for, in a nested
+  package `Deferred`, written last in the visible part of the library-level
+  package: a repetition, or else a field with `if` that no expression reads (the
+  first one, taking the types in the order of their names and the fields in the
+  order of `seq`). The operations are named `<Type>_<Field>` (`Deferred.B_A`);
+  the package of the type that has the field gets the functions `<Field>_Start`
+  and `Depth` for them. `Parse` of every type in a cycle has the parameter `Depth`
+  and a `Subprogram_Variant` that proves the recursion ends; a field that is kept
+  in the record passes `Depth` on, every other use costs a level. Which use is
+  chosen does not depend on the order of the types in the file. A cycle that
+  cannot be broken is rejected with a message that names its types and fields.
+  The name `deferred` is reserved. `examples/tree` shows it; the section "Types
+  that contain each other" of `docs/codegen.md` has the rules, the cost in stack
+  (168 to 256 bytes per level on a Cortex-M4) and what stays rejected.
+
 ## 0.3.0 (2026-12-02)
 
 The compiler backend generates floating-point expressions, elements of

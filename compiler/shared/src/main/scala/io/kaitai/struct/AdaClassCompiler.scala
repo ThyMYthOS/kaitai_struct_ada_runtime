@@ -89,6 +89,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     cs.types.keys.foreach(t => out += (base(t) + "_type").toLowerCase)
     refsOf(cs).foreach(r => out += r.adaName.toLowerCase)
     if (isRecursive(cs)) out += "depth"
+    cs.seq.foreach(a => if (isLate(cs, a) || isConverted(cs, a)) out += (base(idRaw(a.id)) + "_start").toLowerCase)
     cs.enums.foreach { case (n, e) =>
       val en = base(n) + "_Enum"
       out += en.toLowerCase; out += s"is_$en".toLowerCase; out += s"to_$en".toLowerCase; out += "to_integer"
@@ -126,7 +127,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   /** The package of a type: nested in the package of the description, or a package of another description */
   override def packageOf(cs: ClassSpec): String =
-    if (cs.name.head == topClass.name.head) cs.name.tail.map(typePkg).mkString(".")
+    if ((cs eq topClass) && !(provider.nowClass eq topClass)) topAdaName
+    else if (cs.name.head == topClass.name.head) cs.name.tail.map(typePkg).mkString(".")
     else fullPackageOf(cs)
 
   /** The full name of the package of a type, also for the top-level type of the description being compiled */
@@ -316,8 +318,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     go(from)
   }
 
-  /** The type contains itself (in a field, a repetition, or an instance). */
-  private def isRecursive(cs: ClassSpec): Boolean = userTypesOf(cs).exists(_ eq cs)
+  /** The type contains itself (in a field, a repetition, or an instance), or is one of a group of types that contain each other. */
+  private def isRecursive(cs: ClassSpec): Boolean = userTypesOf(cs).exists(_ eq cs) || cycles.sccOf.contains(cs.nameAsStr)
 
   /**
     * The key `parent` gives one use of a type another parent, or none. The values of `_parent` that the type needs are
@@ -415,10 +417,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /**
     * The use of the type `u` in field `a`, the `i`th of `c`, is at a byte boundary where `c` is, or is not, entered at
     * one. A field of the own type is parsed again from the stream that was kept for it, of which nothing is known, so it
-    * is not such a use.
+    * is not such a use, and neither is a field of another type that is parsed late.
     */
   private def useAligned(c: ClassSpec, a: AttrSpec, i: Int, u: ClassSpec, entered: Boolean): Boolean =
-    !(u eq c) && a.cond.repeat == NoRepeat && (if (i == 0) entered else readsWholeBytes(c.seq(i - 1)))
+    !(u eq c) && a.cond.repeat == NoRepeat && !isConverted(c, a) && (if (i == 0) entered else readsWholeBytes(c.seq(i - 1)))
 
   /**
     * `Parse` of the type begins with `Align_To_Byte` and has the precondition that no bits are left: the type is
@@ -576,14 +578,327 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
   }
 
-  /** Only a type that contains itself is supported, no group of types that contain each other. */
-  private def checkRecursion(): Unit =
-    allClasses.foreach { c =>
-      userTypesOf(c).filterNot(_ eq c).foreach { u =>
-        if (reaches(u, c))
-          fail(c.path, s"types ${c.nameAsStr} and ${u.nameAsStr} contain each other (only a type that contains itself is supported)")
+  // ----------------------------------------------------- types that contain each other
+
+  private sealed trait EdgeKind
+  private case object EHeld extends EdgeKind
+  private case object ERep extends EdgeKind
+  private case object EInst extends EdgeKind
+  private case object EParam extends EdgeKind
+  private case object ESwitch extends EdgeKind
+
+  /**
+    * The use of a type in another type: a field (`EHeld`), a repeated field (`ERep`), a field whose type depends on a
+    * value (`ESwitch`), a parse instance (`EInst`) or a parameter of the type (`EParam`). `rank` orders the uses
+    * within a type: parameters, fields, instances.
+    */
+  private case class TEdge(from: ClassSpec, to: ClassSpec, kind: EdgeKind, id: String, rank: Int, attr: Option[AttrLikeSpec], path: List[String]) {
+    def key: String = from.nameAsStr + "#" + id
+    def sortKey: (String, Int) = (from.nameAsStr, rank)
+  }
+
+  /** The uses of other types in the type, not those of the type in itself and not those of opaque types */
+  private def typeEdges(c: ClassSpec): List[TEdge] = {
+    val out = ListBuffer[TEdge]()
+    def classesOf(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserType => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(classesOf)
+      case _ => Nil
+    }
+    def add(dt: DataType, kind: EdgeKind, id: String, rank: Int, attr: Option[AttrLikeSpec], path: List[String]): Unit = {
+      val k = dt match { case _: SwitchType if kind != EInst => ESwitch; case _ => kind }
+      classesOf(dt).filterNot(u => u.meta.isOpaque || (u eq c)).foreach(u => out += TEdge(c, u, k, id, rank, attr, path))
+    }
+    c.params.zipWithIndex.foreach { case (p, i) => add(p.dataType, EParam, idRaw(p.id), i, None, p.path) }
+    c.seq.zipWithIndex.foreach { case (a, i) =>
+      add(a.dataType, if (a.cond.repeat != NoRepeat) ERep else EHeld, idRaw(a.id), 1000 + i, Some(a), a.path)
+    }
+    c.instances.values.toList.zipWithIndex.foreach {
+      case (p: ParseInstanceSpec, i) => add(p.dataType, EInst, idRaw(p.id), 100000 + i, Some(p), p.path)
+      case _ =>
+    }
+    out.toList
+  }
+
+  /** The strongly connected components of a graph, ordered by the smallest name in each */
+  private def components(nodes: List[String], next: String => List[String]): List[List[String]] = {
+    val index = mutable.Map[String, Int]()
+    val low = mutable.Map[String, Int]()
+    val onStack = mutable.Set[String]()
+    val stack = mutable.Stack[String]()
+    val out = ListBuffer[List[String]]()
+    var counter = 0
+    def visit(v: String): Unit = {
+      index(v) = counter; low(v) = counter; counter += 1
+      stack.push(v); onStack += v
+      next(v).foreach { w =>
+        if (!index.contains(w)) { visit(w); low(v) = math.min(low(v), low(w)) }
+        else if (onStack.contains(w)) low(v) = math.min(low(v), index(w))
+      }
+      if (low(v) == index(v)) {
+        val comp = ListBuffer[String]()
+        var w = ""
+        do { w = stack.pop(); onStack -= w; comp += w } while (w != v)
+        out += comp.toList.sorted
       }
     }
+    nodes.sorted.foreach(v => if (!index.contains(v)) visit(v))
+    out.toList.sortBy(_.head)
+  }
+
+  /** Whether an expression names the member `name`: as a member of something, or, with `plainToo`, as a plain name */
+  private def mentionsMember(e: Ast.expr, name: String, plainToo: Boolean): Boolean = e match {
+    case Ast.expr.Name(Ast.identifier(n)) if plainToo && n == name => true
+    case Ast.expr.Attribute(_, Ast.identifier(n)) if n == name => true
+    case _ => exprKids(e).exists(mentionsMember(_, name, plainToo))
+  }
+
+  /** Something that a caller would have to give the parser of the type: a parameter, a byte order, `_parent` or `_root` */
+  private def needsFromOutside(c: ClassSpec): Boolean = {
+    val seen = ListBuffer[ClassSpec]()
+    def go(x: ClassSpec): Boolean =
+      !seen.exists(_ eq x) && {
+        seen += x
+        x.params.nonEmpty || hasOrderParam(x) || outsideExprs(x).exists(e => containsParent(e) || containsRoot(e)) ||
+          typeEdges(x).exists(e => go(e.to))
+      }
+    go(c)
+  }
+
+  /** None if the use can be made when the value is asked for, instead of being kept; otherwise why it cannot */
+  private def deferReason(e: TEdge): Option[String] = e.kind match {
+    case ERep => None
+    case EInst => Some("it is a parse instance")
+    case EParam => Some("it is a parameter of a user type, which is not supported")
+    case ESwitch => Some("its type depends on a value (`switch-on`)")
+    case EHeld =>
+      val a = e.attr.get
+      a.dataType match {
+        case _: UserTypeInstream =>
+          if (a.cond.ifExpr.isEmpty) Some("it has no `if`")
+          else if (a match { case at: AttrSpec => at.valid.isDefined; case _ => false }) Some("it has `valid`")
+          else if (cycleWorld.exists(c => outsideExprs(c).exists(x => mentionsMember(x, e.id, c eq e.from))))
+            Some("an expression reads it (or a member of it)")
+          else if (a.dataType.asInstanceOf[UserType].args.nonEmpty || needsFromOutside(e.to))
+            Some(s"its type ${e.to.nameAsStr} needs arguments or values from `_parent` or `_root`")
+          else None
+        case _ => Some("its bytes are cut out of the stream (`size`, `terminator` or `process`)")
+      }
+  }
+
+  /**
+    * The classes of all descriptions of the compilation, with all that is nested in them. The types that contain each
+    * other are searched among them, not only among those that the description being compiled reaches, so that each
+    * description of a cycle sees all of it and decides the same.
+    */
+  private lazy val cycleWorld: List[ClassSpec] = {
+    val seen = ListBuffer[ClassSpec]()
+    def visit(c: ClassSpec): Unit =
+      if (!seen.exists(_ eq c)) {
+        seen += c
+        c.types.values.foreach(visit)
+      }
+    (classSpecs.keys.toList.sorted.flatMap(classSpecs.get) ++ allClasses).foreach(visit)
+    seen.toList
+  }
+
+  /** What is decided about the types that contain each other */
+  private case class Cycles(
+    late: Set[String],                         // the repeated fields that are parsed late
+    converted: Set[String],                    // the fields that are not kept but parsed late
+    why: Map[String, String],                  // for each of them: why
+    levels: Set[String],                       // the types whose nested types are ordered by their names
+    levelEdges: Map[String, List[(String, String)]],
+    unitOrder: List[String],                   // the descriptions, each after those it uses
+    homeChild: Set[String],                    // the descriptions whose late parts are in a child package
+    sccOf: Map[String, Int]                    // the group of types that parse each other, for each type in one
+  )
+
+  private def edgeWhere(e: TEdge): String = s"${e.from.nameAsStr}.${e.id}"
+
+  /**
+    * The uses of types in each other make a graph. Each description is a library package, and the nested types are
+    * packages in it, so a package that uses another needs it to be declared first. Where that cannot be, because the
+    * types contain each other, one use is not made in the package of the type that has it: a repeated field, whose
+    * elements are parsed when they are asked for anyway, or a field with `if`, which is then not kept but parsed when
+    * it is asked for. The operations of such a use are declared in a package `Deferred`, after the packages of both
+    * types. The graph is searched on the level of the descriptions and, for each type, on the level of its nested types.
+    * Which use is chosen depends on the names and the order of the fields only, not on the order of the types in the file.
+    */
+  private lazy val cycles: Cycles = {
+    val edges = cycleWorld.filterNot(_.meta.isOpaque).flatMap(typeEdges)
+    val late = mutable.LinkedHashSet[String]()
+    val converted = mutable.LinkedHashSet[String]()
+    val why = mutable.Map[String, String]()
+    val levels = mutable.Set[String]()
+    val levelEdges = mutable.Map[String, List[(String, String)]]()
+
+    /** Chooses the uses that are made late in a graph; returns the edges that stay */
+    def resolve(unit: Boolean, nodes: List[String], all: List[(String, String, Option[TEdge])]): List[(String, String)] = {
+      var g = all.filter(_._3.forall(_.kind != ERep))
+      def nextOf(es: List[(String, String, Option[TEdge])]): String => List[String] = {
+        val adj = es.groupBy(_._1).map(kv => kv._1 -> kv._2.map(_._2).distinct.sorted)
+        n => adj.getOrElse(n, Nil)
+      }
+      def say(names0: List[String]): String = {
+        val names = names0.map(_.stripSuffix("::<T>"))
+        (if (unit) "descriptions " else "types ") + (if (names.size == 2) names.mkString(" and ") else names.init.mkString(", ") + " and " + names.last)
+      }
+      var again = true
+      while (again) {
+        val comps = components(nodes, nextOf(g)).filter(_.size > 1)
+        if (comps.isEmpty) again = false
+        else {
+          val comp = comps.head
+          val in = comp.toSet
+          val cyc = g.filter(x => in(x._1) && in(x._2)).flatMap(_._3).sortBy(_.sortKey)
+          cyc.find(deferReason(_).isEmpty) match {
+            case Some(e) =>
+              converted += e.key
+              why(e.key) = s"The ${say(comp)} ${if (unit) "use" else "contain"} each other. This is the first field with an `if` in the cycle that no expression reads (the types taken in the order of their names, the fields in the order of `seq`)"
+              g = g.filterNot(_._3.exists(_.key == e.key))
+            case None =>
+              val reasons = cyc.map(e => s"`${edgeWhere(e)}`: ${deferReason(e).get}").distinct.mkString("; ")
+              fail(cyc.headOption.map(_.path).getOrElse(Nil),
+                s"${say(comp)} ${if (unit) "use" else "contain"} each other, and no field of the cycle can be parsed late, which is how a cycle is broken ($reasons)")
+          }
+        }
+      }
+      val adj = mutable.Map[String, Set[String]]()
+      g.foreach(x => adj(x._1) = adj.getOrElse(x._1, Set()) + x._2)
+      def reach(from: String, to: String): Boolean = {
+        val seen = mutable.Set[String]()
+        def go(n: String): Boolean = n == to || (seen.add(n) && adj.getOrElse(n, Set()).exists(go))
+        go(from)
+      }
+      val soft = all.collect { case (f, t, Some(e)) if e.kind == ERep => (f, t, e) }.sortBy(_._3.sortKey)
+      val full = components(nodes, nextOf(all))
+      soft.foreach { case (f, t, e) =>
+        if (reach(t, f)) {
+          late += e.key
+          val comp = full.find(_.contains(f)).getOrElse(List(f, t))
+          why(e.key) = s"The ${say(comp)} ${if (unit) "use" else "contain"} each other, and the type of the repetition, ${e.to.nameAsStr}, has to be declared after ${e.from.nameAsStr}"
+        } else adj(f) = adj.getOrElse(f, Set()) + t
+      }
+      adj.toList.flatMap { case (f, ts) => ts.toList.map(t => (f, t)) }
+    }
+
+    // the types that parse each other
+    val parseEdges = edges.filter(e => e.kind == EHeld || e.kind == ERep || e.kind == ESwitch)
+    val names = cycleWorld.filterNot(_.meta.isOpaque).map(_.nameAsStr)
+    val adjP = parseEdges.groupBy(_.from.nameAsStr).map(kv => kv._1 -> kv._2.map(_.to.nameAsStr).distinct.sorted)
+    val comps = components(names, n => adjP.getOrElse(n, Nil)).filter(_.size > 1)
+    val sccOf = comps.zipWithIndex.flatMap { case (c, i) => c.map(_ -> i) }.toMap
+    parseEdges.filter(_.kind == ESwitch).foreach { e =>
+      if (sccOf.contains(e.from.nameAsStr) && sccOf.get(e.from.nameAsStr) == sccOf.get(e.to.nameAsStr))
+        fail(e.path, s"`switch-on` in a cycle: the field `${e.id}` of ${e.from.nameAsStr} has a type that depends on a value, and ${e.to.nameAsStr} contains ${e.from.nameAsStr} again")
+    }
+    // `_root.x` is the outermost value, which a nested value of the top-level type does not know
+    def usesRootMember(e: Ast.expr): Boolean =
+      (chainOf(e) match {
+        case Some((Identifier.ROOT, attrs)) => attrs.nonEmpty && attrs.head != Identifier.IO
+        case _ => false
+      }) || exprKids(e).exists(usesRootMember)
+    cycleWorld.filterNot(_.meta.isOpaque).foreach { c =>
+      val root = rootOf(c)
+      if ((sccOf.contains(root.nameAsStr) || userTypesOf(root).exists(_ eq root)) && outsideExprs(c).exists(usesRootMember))
+        fail(c.path, "`_root` in a description whose top-level type contains itself or is part of a cycle of types: for a nested value it would have to be the outermost one, which the nested value does not know")
+    }
+    // the descriptions
+    val units = cycleWorld.map(classFile).distinct
+    val unitEdges = edges.filter(e => classFile(e.from) != classFile(e.to)).map(e => (classFile(e.from), classFile(e.to), Option(e)))
+    val unitStay = resolve(true, units, unitEdges)
+    val unitAdj = unitStay.groupBy(_._1).map(kv => kv._1 -> kv._2.map(_._2).distinct.sorted)
+    val unitOrder = ListBuffer[String]()
+    val unitSeen = mutable.Set[String]()
+    def visitUnit(u: String): Unit =
+      if (unitSeen.add(u)) {
+        // what a description uses comes first
+        unitAdj.getOrElse(u, Nil).foreach(visitUnit)
+        unitOrder += u
+      }
+    units.sorted.foreach(visitUnit)
+
+    // the nested types of each type
+    def chain(c: ClassSpec): List[ClassSpec] = {
+      val l = ListBuffer[ClassSpec]()
+      var x: Option[ClassSpec] = Some(c)
+      while (x.isDefined) { l.prepend(x.get); x = x.get.upClass }
+      l.toList
+    }
+    val byLevel = mutable.LinkedHashMap[String, ListBuffer[(String, String, Option[TEdge])]]()
+    val levelClass = mutable.Map[String, ClassSpec]()
+    edges.filter(e => classFile(e.from) == classFile(e.to)).foreach { e =>
+      val cf = chain(e.from)
+      val ct = chain(e.to)
+      val common = cf.zip(ct).takeWhile(p => p._1 eq p._2).map(_._1)
+      if (common.nonEmpty) {
+        val q = common.last
+        val nf = cf.drop(common.size).headOption
+        val nt = ct.drop(common.size).headOption
+        val tNode = q.nameAsStr + "::<T>"
+        levelClass(q.nameAsStr) = q
+        (nf, nt) match {
+          case (Some(f), Some(t)) => byLevel.getOrElseUpdate(q.nameAsStr, ListBuffer()) += ((f.nameAsStr, t.nameAsStr, Option(e)))
+          case (Some(f), None) => byLevel.getOrElseUpdate(q.nameAsStr, ListBuffer()) += ((f.nameAsStr, tNode, Option(e)))
+          case _ =>
+        }
+      }
+    }
+    byLevel.foreach { case (qName, es) =>
+      val q = levelClass(qName)
+      val tNode = qName + "::<T>"
+      val nodes = q.types.values.toList.map(_.nameAsStr) :+ tNode
+      // the package of a type holds the packages of its nested types, so it comes after them
+      val implicitEdges = q.types.values.toList.map(c => (tNode, c.nameAsStr, Option.empty[TEdge]))
+      val before = late.size + converted.size
+      val stay = resolve(false, nodes, implicitEdges ++ es.toList)
+      levelEdges(qName) = stay.filter(x => x._1 != tNode && x._2 != tNode)
+      if (late.size + converted.size != before) levels += qName
+    }
+
+    // the descriptions whose late parts are in a child package: a part whose type is in another description
+    val keyed = edges.map(e => e.key -> e).toMap
+    val home = (late ++ converted).flatMap(k => keyed.get(k)).filter(e => classFile(e.from) != classFile(e.to)).map(e => classFile(e.from)).toSet
+    (late ++ converted).flatMap(k => keyed.get(k)).find(e => classFile(e.from) != classFile(e.to)).foreach { e =>
+      fail(e.path, s"types of descriptions that import each other contain each other (${edgeWhere(e)} would have to be parsed late)")
+    }
+    Cycles(late.toSet, converted.toSet, why.toMap, levels.toSet, levelEdges.toMap, unitOrder.toList, home, sccOf)
+  }
+
+  /** The classes in the order in which their packages are declared: the descriptions each after those it uses, in each the nested types before the type */
+  private lazy val declOrder: Map[String, Int] = {
+    val out = ListBuffer[String]()
+    def emit(c: ClassSpec): Unit = { orderedChildren(c).foreach(emit); out += c.nameAsStr }
+    cycles.unitOrder.foreach(u => classSpecs.get(u).foreach(emit))
+    out.zipWithIndex.toMap
+  }
+
+  /**
+    * The place of the type in the group of types that parse each other, in the order of their declarations: 1 for the
+    * first. `Parse` of a type holds the types that are declared before it, so the rank goes down from the holder to the
+    * held type, and it is the second part of the variant that proves the recursion ends; the first is `Depth`.
+    */
+  private def rankOf(cs: ClassSpec): Int = cycles.sccOf.get(cs.nameAsStr) match {
+    case None => 1
+    case Some(i) =>
+      val members = cycleWorld.filter(c => cycles.sccOf.get(c.nameAsStr).contains(i)).sortBy(c => declOrder.getOrElse(c.nameAsStr, Int.MaxValue))
+      members.indexWhere(_ eq cs) + 1
+  }
+
+  private def isLate(cs: ClassSpec, a: AttrLikeSpec): Boolean = cycles.late.contains(cs.nameAsStr + "#" + idRaw(a.id))
+  private def isConverted(cs: ClassSpec, a: AttrLikeSpec): Boolean = cycles.converted.contains(cs.nameAsStr + "#" + idRaw(a.id))
+  private def lateWhy(cs: ClassSpec, a: AttrLikeSpec): String = cycles.why.getOrElse(cs.nameAsStr + "#" + idRaw(a.id), "")
+
+  /** Both types parse each other, directly or through others, or are the same type that contains itself */
+  private def sameCycle(a: ClassSpec, b: ClassSpec): Boolean =
+    ((a eq b) && isRecursive(a)) || (cycles.sccOf.get(a.nameAsStr) match {
+      case Some(i) => cycles.sccOf.get(b.nameAsStr).contains(i)
+      case None => false
+    })
+
+  /** The checks of the use of types in each other: the search for the uses that are made late fails for a cycle that has none */
+  private def checkRecursion(): Unit = cycles
 
   /** The class `target` seen from the level of the children of `parent`: the child that contains it. */
   private def childContaining(parent: ClassSpec, target: ClassSpec): Option[ClassSpec] = {
@@ -598,9 +913,25 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     buf.toList
   }
 
-  /** The nested types of a class, each after those it uses. */
+  /**
+    * The nested types of a class, each after those it uses. Where some use is made late (see `cycles`), the order does
+    * not depend on the order of the types in the file: the types are taken in the order of their names.
+    */
   private def orderedChildren(cs: ClassSpec): List[ClassSpec] = {
     val children = cs.types.values.toList
+    if (cycles.levels.contains(cs.nameAsStr)) {
+      val edges = cycles.levelEdges.getOrElse(cs.nameAsStr, Nil)
+      val byName = children.map(c => c.nameAsStr -> c).toMap
+      val out = ListBuffer[ClassSpec]()
+      val seen = mutable.Set[String]()
+      def go(c: ClassSpec): Unit =
+        if (seen.add(c.nameAsStr)) {
+          edges.filter(_._1 == c.nameAsStr).map(_._2).distinct.sorted.flatMap(byName.get).foreach(go)
+          out += c
+        }
+      children.sortBy(_.nameAsStr).foreach(go)
+      return out.toList
+    }
     val done = ListBuffer[ClassSpec]()
     val visiting = mutable.Set[String]()
     def visit(c: ClassSpec): Unit = {
@@ -614,18 +945,31 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   private val belongsMemo = mutable.Map[String, Boolean]()
+  private val belongsBusy = mutable.Set[String]()
 
-  def hasBelongs(cs: ClassSpec): Boolean = belongsMemo.getOrElseUpdate(cs.nameAsStr, {
-    def dtHas(dt: DataType): Boolean = dt match {
-      case _: BytesType | _: StrType => true
-      case ut: UserTypeFromBytes if ut.process.isDefined => true
-      case ut: UserType => (ut.classSpec.get eq cs) || hasBelongs(ut.classSpec.get)
-      case st: SwitchType => st.cases.values.exists(dtHas)
-      case _ => false
-    }
-    cs.seq.exists(a => !isContents(a) && (a.cond.repeat != NoRepeat && dtHasRepeat(a) || dtHas(a.dataType) && a.cond.repeat == NoRepeat)) ||
-      hasIo(cs) || keptOf(cs).exists(k => dtHas(k.dataType))
-  })
+  /**
+    * The value refers to the buffer. Types that contain each other are taken not to, while they are looked at: a
+    * `false` that was found under that assumption is not kept, a `true` is, since nothing can make it wrong.
+    */
+  def hasBelongs(cs: ClassSpec): Boolean = belongsMemo.get(cs.nameAsStr) match {
+    case Some(v) => v
+    case None if belongsBusy.contains(cs.nameAsStr) => false
+    case None =>
+      belongsBusy += cs.nameAsStr
+      val v = try {
+        def dtHas(dt: DataType): Boolean = dt match {
+          case _: BytesType | _: StrType => true
+          case ut: UserTypeFromBytes if ut.process.isDefined => true
+          case ut: UserType => (ut.classSpec.get eq cs) || hasBelongs(ut.classSpec.get)
+          case st: SwitchType => st.cases.values.exists(dtHas)
+          case _ => false
+        }
+        cs.seq.exists(a => !isContents(a) && (a.cond.repeat != NoRepeat && dtHasRepeat(a) || (isConverted(cs, a) || dtHas(a.dataType)) && a.cond.repeat == NoRepeat)) ||
+          hasIo(cs) || keptOf(cs).exists(k => dtHas(k.dataType))
+      } finally belongsBusy -= cs.nameAsStr
+      if (v || belongsBusy.isEmpty) belongsMemo(cs.nameAsStr) = v
+      v
+  }
 
   private def dtHasRepeat(a: AttrLikeSpec): Boolean = true
 
@@ -1734,6 +2078,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val unread = ListBuffer[String]()
     /** Parse instances that `Parse` reads once and keeps */
     val kept = ListBuffer[String]()
+    /** `Depth` is a public function of the type: the operations of the package `Deferred` need it */
+    var depthExported = false
   }
 
   /** The translation of an expression of a statement; one with a float is evaluated by a subprogram of its own */
@@ -2240,16 +2586,38 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         args += v
       }
     }
-    if (isRecursive(callee)) args += (if (callee eq caller) "This.Depth - 1" else if (classFile(callee) == classFile(caller)) "Max_Depth" else base(classFile(callee)) + ".Max_Depth")
+    if (isRecursive(callee))
+      args += (
+        if (sameCycle(caller, callee)) (if (heldCall) "Depth" else s"$depthRef - 1")
+        else if (classFile(callee) == classFile(caller)) "Max_Depth"
+        else base(classFile(callee)) + ".Max_Depth"
+      )
     (pre.toList, args.toList)
   }
 
-  /** The call of the parser of the type from a type that contains itself: it asks for levels that are left. */
+  /** The call is of a field that the record holds, in `Parse` itself: the callee is passed the `Depth` that `Parse` has */
+  private var heldCall = false
+
+  /** Where the depth is: `This.Depth`, in `Parse` itself `Depth` is the same */
+  private var depthRef = "This.Depth"
+
+  /**
+    * The call of the parser of the type from a type that parses it again, or from one in the same group of types that
+    * parse each other: it asks for levels that are left. A field that the record holds does not cost a level, since
+    * the type declared before it is the one that is held.
+    */
   private def selfGuard(ut: UserType, call: List[String], target: String, rc: RC): List[String] =
-    if (!(ut.classSpec.get eq provider.nowClass) || !isRecursive(ut.classSpec.get)) call
-    else
-      List("if This.Depth > 0 then") ++ ind(call) ++ List("else") ++
+    if (!isRecursive(ut.classSpec.get) || heldCall || !sameCycle(provider.nowClass, ut.classSpec.get)) call
+    else if (ut.classSpec.get eq provider.nowClass)
+      List(s"if $depthRef > 0 then") ++ ind(call) ++ List("else") ++
         ind(List(failStmt(rc, "Limit_Exceeded"), s"$target := (others => <>);")) ++ List("end if;")
+    else {
+      // the type of the target is another one: its full view is not visible here
+      val none = rc.scope.fresh("None")
+      rc.scope.decls += s"$none : ${userPkg(ut)}.T;"
+      List(s"if $depthRef > 0 then") ++ ind(call) ++ List("else") ++
+        ind(List(failStmt(rc, "Limit_Exceeded"), s"$target := $none;")) ++ List("end if;")
+    }
 
   private def userCall(ut: UserTypeInstream, target: String, rc: RC): List[String] = {
     val (pre, args) = callArgs(ut, rc)
@@ -2379,13 +2747,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   override def compile: CompileLog.SpecSuccess = {
     if (config.readWrite)
       allClasses.find(c => classFile(c) == classFile(topClass) && isRecursive(c)).foreach { c =>
-        fail(c.path, s"`--read-write` for type ${c.nameAsStr}, which contains itself")
+        if (userTypesOf(c).exists(_ eq c)) fail(c.path, s"`--read-write` for type ${c.nameAsStr}, which contains itself")
+        else fail(c.path, s"`--read-write` for type ${c.nameAsStr}, which is part of a cycle of types that contain each other")
       }
     if (topClass.meta.isOpaque)
       fail(topClass.path, "opaque types")
     if (topAdaName == "Kaitai" || Reserved.contains(topAdaName.toLowerCase) || topAdaName.contains("__"))
       fail(topClass.meta.path ++ List("id"), s"description id `${topClass.name.head}` is a reserved name in Ada")
     checkRecursion()
+    lateParts.clear(); lateNames.clear()
     checkParentKey()
     checkBitStart()
     checkBitOrder()
@@ -2404,9 +2774,53 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       List(
         CompileLog.FileSuccess(s"${file}.ads", specText.mkString("\n") + "\n"),
         CompileLog.FileSuccess(s"${file}.adb", bodyText.mkString("\n") + "\n")
-      )
+      ) ++ deferredChild(header, spec)
     )
   }
+
+  /** The child package `Deferred` of the description, where the late parts are that use a type of another description */
+  private def deferredChild(header: List[String], parent: List[String]): List[CompileLog.FileSuccess] =
+    if (!lateInChild || lateParts.isEmpty) Nil
+    else {
+      val pkg = s"$topAdaName.Deferred"
+      val file = topClass.name.head
+      val spec = lateParts.toList.flatMap(_.spec)
+      val priv = lateParts.toList.flatMap(_.priv)
+      val body = lateParts.toList.flatMap(_.body)
+      val specLines = ListBuffer[String]()
+      val intro = render(List(P(s"The operations of ${q(topClass.name.head)} that parse a field or the elements of a repeated field late, since the types of the descriptions contain each other. The section \"Types that contain each other\" of docs/codegen.md says why and how to use them.")), 3)
+      specLines += s"package $pkg"
+      specLines += "  with SPARK_Mode, Always_Terminates"
+      specLines += "is"
+      specLines += ""
+      specLines ++= intro
+      specLines += ""
+      val text = (spec ++ priv).mkString("\n")
+      // what the specification of the description has is in effect in its children too
+      def inParent(t: String) = parent.exists(_.trim == s"use type $KT$t;")
+      if (text.contains("Remaining (Position) >") && !inParent("Length")) specLines += s"   use type ${KT}Length;"
+      if (text.contains("Outcome = ") && !inParent("Status_Kind")) specLines += s"   use type ${KT}Status_Kind;"
+      if (specLines.last.startsWith("   use type")) specLines += ""
+      specLines ++= ind(spec)
+      if (priv.nonEmpty) { specLines += "private"; specLines += ""; specLines ++= ind(priv) }
+      specLines += ""
+      specLines += s"end $pkg;"
+      val bodyLines = ListBuffer[String]()
+      bodyLines += s"package body $pkg"
+      bodyLines += "  with SPARK_Mode"
+      bodyLines += "is"
+      bodyLines += ""
+      bodyLines ++= ind(body)
+      bodyLines += s"end $pkg;"
+      val withsSpec = importedWiths(specLines.toList)
+      val specAll = header ++ withsSpec ++ withClauses(specLines.toList, Nil) ++ specLines
+      val specLibs = usedLibs(specLines.mkString("\n"))
+      val bodyAll = header ++ importedWiths(bodyLines.toList, withsSpec) ++ withClauses(bodyLines.toList, specLibs.toList) ++ bodyLines
+      List(
+        CompileLog.FileSuccess(s"$file-deferred.ads", specAll.map(_.replaceAll("\\s+$", "")).mkString("\n") + "\n"),
+        CompileLog.FileSuccess(s"$file-deferred.adb", bodyAll.map(_.replaceAll("\\s+$", "")).mkString("\n") + "\n")
+      )
+    }
 
   /** The names that a caller gives `Parse` between the stream and the result */
   private def parseArgNames(cs: ClassSpec): List[String] =
@@ -2583,7 +2997,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
       (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (isRecursive(cs)) "," else ";")
-    if (isRecursive(cs)) specB += "  Subprogram_Variant => (Decreases => Depth, Decreases => 1);"
+    if (isRecursive(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
     if (config.readWrite) {
@@ -2592,6 +3006,18 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       specB += "   with"
       specB += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
       specB += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W);"
+      specB += ""
+    }
+    if (isTop && lateParts.nonEmpty && !lateInChild) {
+      specB ++= render(List(P("The operations that parse a field or the elements of a repeated field late, since the types of the description contain each other. They are declared here, after the types. The section \"Types that contain each other\" of docs/codegen.md says why and how to use them.")))
+      specB += "package Deferred is"
+      specB += ""
+      val text = lateParts.toList.flatMap(l => l.spec ++ l.priv)
+      specB ++= ind(lateParts.toList.flatMap(_.spec))
+      val priv = lateParts.toList.flatMap(_.priv)
+      if (priv.nonEmpty) { specB += "private"; specB += ""; specB ++= ind(priv) }
+      specB += ""
+      specB += "end Deferred;"
       specB += ""
     }
     specB += "private"
@@ -2656,6 +3082,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     bodyB ++= o.bodyConsts
     if (o.bodyConsts.nonEmpty) bodyB += ""
     childOut.foreach { case (_, _, bd) => bodyB ++= bd; bodyB += "" }
+    if (isTop && lateParts.nonEmpty && !lateInChild) {
+      bodyB += "package body Deferred is"
+      bodyB += ""
+      bodyB ++= ind(lateParts.toList.flatMap(_.body))
+      bodyB += "end Deferred;"
+      bodyB += ""
+    }
     bodyB ++= o.steps
     bodyB ++= o.bodyBefore
     bodyB ++= bodyParse
@@ -3563,9 +3996,145 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       List(s"This.${bs}_Io := S;", s"$helper (Buffer, S, This, $el);", s"if not Valid ($el) then", "   " + failStmt(rc, "Limit_Exceeded"), "end if;"), rc)
   }
 
+  // ---------------------------------------------------------------- late parts
+
+  /** The late parts of the description of the type are in a child package of the description, not in a nested package */
+  private def lateInChildOf(cs: ClassSpec): Boolean = cycles.homeChild.contains(classFile(cs))
+
+  /** The late parts of the description are in a child package of the description, not in a nested package */
+  private def lateInChild: Boolean = lateInChildOf(topClass)
+
+  /** The operations of a late part read the private part of the type: it is the top-level type, and they are in a child */
+  private def lateDirect(cs: ClassSpec): Boolean = cs.name.size == 1 && lateInChildOf(cs)
+
+  /** How the package `Deferred` names the package of a type: a type of this description by its package, one of another by its full name */
+  private def lateQual(c: ClassSpec): String =
+    if (lateInChild || classFile(c) != classFile(topClass)) fullPackageOf(c) + "."
+    else if (c eq topClass) ""
+    else packageOf(c) + "."
+
+  /** The prefix of the names in `Deferred` for the parts of a type: its package name, none for the top-level type in a child package */
+  private def latePfx(cs: ClassSpec): String =
+    if (cs.name.size > 1) cs.name.tail.map(base).mkString("_") + "_"
+    else if (lateInChildOf(cs)) ""
+    else base(cs.name.head) + "_"
+
+  /** The type has the parameter `Depth` (it contains itself, or is one of a group of types that contain each other) */
+  def hasDepth(cs: ClassSpec): Boolean = isRecursive(cs)
+
+  /** The names of the operations of the package `Deferred` that parse a field, or the elements of a repeated field, late */
+  case class LateNames(pkg: String, isLibraryUnit: Boolean, accessor: String, cursor: String, first: String, hasElement: String, next: String, belongsTo: String)
+
+  /** For the dump programs of the tests: where a field or repeated field is parsed late, and what the operations are called */
+  def lateNames(cs: ClassSpec, a: AttrLikeSpec): Option[LateNames] =
+    if (!(isConverted(cs, a) || isLate(cs, a))) None
+    else {
+      val bs = base(idRaw(a.id))
+      val pfx = latePfx(cs)
+      val p = pfx + bs
+      Some(LateNames(base(classFile(cs)) + ".Deferred", lateInChildOf(cs), if (lateDirect(cs)) plainIn(cs, idRaw(a.id)) else p, s"${p}_Cursor", s"${p}_First",
+        s"${p}_Has_Element", s"${p}_Next", s"${p}_Belongs_To"))
+    }
+
+  /** The text of the visible part, the private part and the body that the late parts of the types contribute */
+  private case class LatePart(owner: ClassSpec, spec: List[String], priv: List[String], body: List[String])
+  private val lateParts = ListBuffer[LatePart]()
+
+  /** The names that the operations of the late parts took, to see that none is taken twice */
+  private val lateNames = mutable.Set[String]()
+
+  private def takeLateName(path: List[String], n: String): String = {
+    if (!lateNames.add(n.toLowerCase)) fail(path, s"the name `$n` of an operation of the package Deferred is taken twice (a type and a field whose names run together)")
+    n
+  }
+
+  /** The argument for `Depth` of a parser whose type is not in the group of types that parse each other with the caller */
+  private def maxDepthArg(caller: ClassSpec, callee: ClassSpec): List[String] =
+    if (!isRecursive(callee)) Nil
+    else List(if (classFile(callee) == classFile(caller)) "Max_Depth" else base(classFile(callee)) + ".Max_Depth")
+
+  /** `X_Start` and `Depth` of a type that has a late part: what the operations of `Deferred` need of it, where they cannot see the private part */
+  private def lateExports(cs: ClassSpec, o: Out, bs: String, pre: String, what: String, deep: Boolean): Unit = {
+    if (!lateDirect(cs)) {
+      o.pub ++= ind(render(List(P(s"Where the $what ${q(bs.toLowerCase)} starts. The operations of the package Deferred need it, since they cannot see the private part of this package"))) ++ List(
+        s"function ${bs}_Start (This : T) return ${KS}Stream", s"with Pre => $pre;", ""))
+      o.privFuncs += s"function ${bs}_Start (This : T) return ${KS}Stream"
+      o.privFuncs += s"is (This.${bs}_Io);"
+      o.privFuncs += ""
+      if (deep && !o.depthExported) {
+        o.depthExported = true
+        o.pub ++= ind(render(List(P("How many levels of nesting are left below This. The operations of the package Deferred pass it on, reduced by one, to the parsers that they call"))) ++ List(
+          "function Depth (This : T) return Natural", "with Pre => Valid (This);", ""))
+        o.privFuncs += "function Depth (This : T) return Natural"
+        o.privFuncs += "is (This.Depth);"
+        o.privFuncs += ""
+      }
+    }
+  }
+
+  /**
+    * A field with `if` of another type that is not kept: the types contain each other, and this is the use that is
+    * made when it is asked for (see `cycles`). `T` keeps the stream as it was before the field, and a procedure of the
+    * package `Deferred` parses the field. `Parse` parses it once, so that a value that is not valid is not accepted.
+    */
+  private def genLateField(cs: ClassSpec, a: AttrSpec, ut: UserType, o: Out, rc: RC): Unit = {
+    val nm = plain(idRaw(a.id))
+    val bs = base(idRaw(a.id))
+    val k = idRaw(a.id)
+    val y = ut.classSpec.get
+    val (pre, hasName) = condParts(cs, a, o)
+    opTypes += "Status_Kind"
+    o.comps += s"${bs}_Io : ${KS}Stream;"
+    o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
+    o.rereads += nm
+    val name = takeLateName(a.path, if (lateDirect(cs)) nm else latePfx(cs) + bs)
+    val deep = sameCycle(cs, y)
+    val yArgs = if (deep) Nil else maxDepthArg(cs, y)
+    lateExports(cs, o, bs, pre, "field", deep)
+    val oq = lateQual(cs)
+    val yq = lateQual(y)
+    val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there (${hasName})")
+    val start = if (lateDirect(cs)) "This." + bs + "_Io" else s"$oq${bs}_Start (This)"
+    val depth = if (lateDirect(cs)) "This.Depth" else s"${oq}Depth (This)"
+    val preQ = s"${oq}Valid (This)" + (if (hasName.isEmpty) "" else s" and then $oq$hasName (This)") + s" and then ${oq}Belongs_To (This, Buffer)"
+    val postQ = s"${yq}Valid (Result) = (Outcome = ${KT}Success)" + (if (hasBelongs(y)) s" and then ${yq}Belongs_To (Result, Buffer)" else "")
+    val sig = s"procedure $name (This : ${oq}T; Buffer : ${KT}Bytes; Result : out ${yq}T; Outcome : out ${KT}Status_Kind)"
+    val spec = ind(describe(List(s"Field ${q(k)} of ${q(cs.nameAsStr)}, ${whatIs(ut)}"), a.doc,
+      List("It is not kept in This: Parse has gone over it once, and this procedure parses it again at every call", lateWhy(cs, a)) ++ there) ++
+      tag("param", "This", "The value that has the field") ++
+      tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      tag("param", "Result", "The field. Valid if and only if Outcome is Success") ++
+      tag("param", "Outcome", "Success, or why the value was not accepted") ++ List(
+      sig, "with", s"  Pre  => $preQ,", s"  Post => $postQ;", ""))
+    val body = List(
+      s"$sig is",
+      s"   L : ${KS}Stream := $start;",
+      "begin") ++ (if (deep) List(
+      s"   if $depth > 0 then",
+      s"      ${yq}Parse (Result, Buffer, L, $depth - 1);",
+      "   else",
+      s"      ${KS}Fail (L, ${KT}Limit_Exceeded);",
+      s"      ${yq}Parse (Result, Buffer, L, 0);",
+      "   end if;")
+      else List(s"   ${yq}Parse (${(List("Result", "Buffer", "L") ++ yArgs).mkString(", ")});")) ++ List(
+      s"   Outcome := ${KS}Status (L);",
+      s"end $name;", "")
+    lateParts += LatePart(cs, spec, Nil, body)
+    val el = rc.scope.fresh("Element")
+    rc.scope.decls += s"$el : ${userPkg(ut)}.T;"
+    rc.scope.passesThis = true
+    val fail1 = failStmt(rc, "Limit_Exceeded")
+    val checkEl = List(s"if not ${userPkg(ut)}.Valid ($el) then", "   " + fail1, "end if;")
+    o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName),
+      List(s"This.${bs}_Io := S;") ++ (if (deep)
+        List("if Depth > 0 then", s"   ${qualOf(y)}Parse ($el, Buffer, S, Depth - 1);") ++ ind(checkEl) ++ List("else", "   " + fail1, "end if;")
+      else List(s"${qualOf(y)}Parse (${(List(el, "Buffer", "S") ++ yArgs).mkString(", ")});") ++ checkEl), rc)
+  }
+
   private def genScalar(cs: ClassSpec, a: AttrSpec, dt: DataType, firstAlign: List[String], o: Out, rc: RC): Unit = {
     dt match {
       case ut: UserType if ut.classSpec.get eq cs => return genSelfField(cs, a, ut, o, rc)
+      case ut: UserType if isConverted(cs, a) => return genLateField(cs, a, ut, o, rc)
       case _ =>
     }
     if (AdaTranslator.hasProcess(dt)) return genProcessed(cs, a, dt, o, rc)
@@ -3602,7 +4171,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ =>
         accessor(o, nm, stored, pre, None, s"This.$nm", comment = describe(List(s"Field ${q(k)}, ${whatIs(dt)}"), a.doc, there))
     }
-    val reads = readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc))
+    heldCall = dt.isInstanceOf[UserType]
+    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally heldCall = false
     o.parse ++= firstAlign
     o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), reads, rc)
   }
@@ -4256,6 +4826,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val swBelongs = swBelongCases.nonEmpty
     val swValid = variants.collect { case (ut: UserType, n) => (userPkg(ut), n) }
     val isSlice = !dt.isInstanceOf[UserType] && !isSwitch
+    val late = isLate(cs, a)
+    if (late) dt match {
+      case _: UserTypeInstream =>
+        val y = dt.asInstanceOf[UserType].classSpec.get
+        if (needsFromOutside(y) || dt.asInstanceOf[UserType].args.nonEmpty)
+          throw new AdaUnsupported(s"the repeated field is parsed late, since the types contain each other, and its type ${y.nameAsStr} needs arguments or values from `_parent` or `_root`")
+      case _ => throw new AdaUnsupported("the repeated field is parsed late, since the types contain each other, and its elements are cut out of the stream (`size`, `terminator` or `process`)")
+    }
     // a bit field: the element is an integer or a boolean, and the stream of the cursor carries the bit position
     val isScalar = dt match { case _: BitsType | _: BitsType1 | EnumType(_, _, _: BitsType) => true; case _ => false }
     opTypes += "Length"
@@ -4278,7 +4856,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.comps += s"${bs}_Io : ${KS}Stream;"
       o.comps += s"${bs}_Count : ${KT}Length := 0;"
       o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
-      o.rereads += s"$bs (see ${bs}_First)"
+      o.rereads += (if (late) s"$bs (see Deferred.${latePfx(cs)}${bs}_First)" else s"$bs (see ${bs}_First)")
     }
     // the elements that expressions use are kept in the record
     val keptKeys = if (inst) Nil else if (keptElems(cs).getOrElse(bs, Nil).forall(k => keptElement(cs, a.asInstanceOf[AttrSpec], k).isEmpty)) keptElems(cs).getOrElse(bs, Nil) else Nil
@@ -4326,7 +4904,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val usesIndex = tr.usedIndex
     tr.usedIndex = false
     if (usesIndex) indexUsers += a.path.mkString("/")
-    o.privTypes ++= List(s"type $cur is record", s"   Io   : ${KS}Stream;", s"   Left : ${KT}Length := 0;") ++
+    if (late && usesIndex) throw new AdaUnsupported("the repeated field is parsed late, since the types contain each other, and its elements use `_index`")
+    if (!late) o.privTypes ++= List(s"type $cur is record", s"   Io   : ${KS}Stream;", s"   Left : ${KT}Length := 0;") ++
       (if (usesIndex) List(s"   Index : ${KT}Length := 0;") else Nil) ++ List("end record;", "")
     // the elements of an index-dependent repetition cannot all be taken to be the same after an empty one
     rep match {
@@ -4443,7 +5022,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         List(instSpec, s"with Pre => $pre, Post => Belongs_To (Position, Buffer) and then (if Outcome /= ${KT}Success then not Has_Element (Position));", "")
     }
     if (inst) opTypes += "Status_Kind"
-    o.pub ++= ind(
+    if (late) o.pub ++= ind(
+      describe(List(s"Number of elements of the repeated field ${q(k)}"), doc,
+        List(s"The elements are not kept in This: Parse has gone over them once, and the operations of the package Deferred, ${latePfx(cs)}${bs}_First with ${latePfx(cs)}${bs}_Next, or ${latePfx(cs)}Get_$bs, parse them again from the buffer") ++ there) ++
+      List(s"function ${bs}_Count (This : T) return ${KT}Length", s"with Pre => $pre;", ""))
+    else o.pub ++= ind(
       (if (inst) Nil else describe(List(s"Number of elements of the repeated field ${q(k)}"), doc,
         List(s"The elements are not kept in This: Parse has gone over them once, and ${bs}_First with Next, or Get_$bs, parse them again from the buffer") ++ there) ++
       List(s"function ${bs}_Count (This : T) return ${KT}Length", s"with Pre => $pre;", "")) ++
@@ -4477,17 +5060,21 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.privFuncs += s"is (This.${bs}_Count);"
       o.privFuncs += ""
     }
-    o.privFuncs += s"function Belongs_To (Position : $cur; Buffer : ${KT}Bytes) return Boolean"
-    o.privFuncs += s"is (${KS}Is_Valid (Position.Io, Buffer));"
-    o.privFuncs += ""
-    if (!inst) {
+    if (!late) {
+      o.privFuncs += s"function Belongs_To (Position : $cur; Buffer : ${KT}Bytes) return Boolean"
+      o.privFuncs += s"is (${KS}Is_Valid (Position.Io, Buffer));"
+      o.privFuncs += ""
+    }
+    if (!inst && !late) {
       o.privFuncs += s"function ${bs}_First (This : T) return $cur"
       o.privFuncs += s"is (Io => This.${bs}_Io, Left => This.${bs}_Count${if (usesIndex) ", Index => 0" else ""});"
       o.privFuncs += ""
     }
-    o.privFuncs += s"function Remaining (Position : $cur) return ${KT}Length"
-    o.privFuncs += "is (Position.Left);"
-    o.privFuncs += ""
+    if (!late) {
+      o.privFuncs += s"function Remaining (Position : $cur) return ${KT}Length"
+      o.privFuncs += "is (Position.Left);"
+      o.privFuncs += ""
+    }
 
     // reading one element
     val usesThis = elemStmts0.exists(_.contains("This"))
@@ -4505,7 +5092,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       else s"${elemStmts0.head.replace("(Element, Buffer, S", s"(Element, Buffer, $stream")}"
     if (needsHelper) {
       o.bodyBefore ++= List(s"--  Parse one element of $nm", s"procedure $helper ($helperParams)", "with", s"  Pre  => ${KS}Is_Valid (S, Buffer)" + elemSlices.map(x => s" and then ${KT}Within ($x, Buffer)").mkString + ",") ++
-        (if (selfElem) List(s"  Post => $postElem,", "  Subprogram_Variant => (Decreases => This.Depth, Decreases => 0);", "") else List(s"  Post => $postElem;", ""))
+        (if (selfElem || (dt.isInstanceOf[UserType] && sameCycle(cs, dt.asInstanceOf[UserType].classSpec.get))) List(s"  Post => $postElem,", "  Subprogram_Variant => (Decreases => This.Depth, Decreases => 0);", "") else List(s"  Post => $postElem;", ""))
       val declLines = elScope.decls.toList ++ (if (elScope.bit) List(s"Bit : ${KT}U64;") else Nil)
       // where the value that is switched on may be undefined the element is set before, so that it is defined whatever happens
       val body = (if (isSwitch && elScope.needsInit) List("Element := (others => <>);") else Nil) ++ elemStmts0
@@ -4541,8 +5128,97 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       "   Element := Result;",
       s"end Get_$bs;", ""
     )
-    o.bodyAfter ++= nextBody
-    if (!inst) o.bodyAfter ++= getBody
+    if (!late) {
+      o.bodyAfter ++= nextBody
+      if (!inst) o.bodyAfter ++= getBody
+    }
+    // a repeated field that is parsed late: its cursor and the operations on it are in the package Deferred
+    if (late) {
+      val y = dt.asInstanceOf[UserType].classSpec.get
+      val oq = lateQual(cs)
+      val yq = lateQual(y)
+      val pfx = latePfx(cs)
+      val p = takeLateName(a.path, pfx + bs)
+      val curL = s"${p}_Cursor"
+      val validO = s"${oq}Valid (This)" + hasOpt.map(h => s" and then $oq$h (This)").getOrElse("")
+      val start = if (lateDirect(cs)) s"This.${bs}_Io" else s"$oq${bs}_Start (This)"
+      val depth = if (lateDirect(cs)) "This.Depth" else s"${oq}Depth (This)"
+      val yBelongs = hasBelongs(y)
+      val deep = sameCycle(cs, y)
+      val yArgs = if (deep) Nil else maxDepthArg(cs, y)
+      val getName = takeLateName(a.path, s"${pfx}Get_$bs")
+      val why = lateWhy(cs, a)
+      def one2(text: String*): List[String] = render(List(P(sentences(text.toList))))
+      val spec = ind(
+        one2(s"A position in the repeated field ${q(k)} of ${q(cs.nameAsStr)}, for going through its elements in order",
+          "The repetition is parsed late", why) ++ List(
+        s"type $curL is private;", "") ++
+        one2("True if Position lies within Buffer", "It holds for the buffer of the value that Position was taken from") ++ List(
+        s"function ${p}_Belongs_To (Position : $curL; Buffer : ${KT}Bytes) return Boolean;", "") ++
+        describe(List(s"The position of the first element of the repeated field ${q(k)}"), DocSpec.EMPTY, there) ++ List(
+        s"function ${p}_First (This : ${oq}T) return $curL", s"with Pre => $validO;", "") ++
+        one2("Number of elements from Position to the end") ++ List(
+        s"function ${p}_Remaining (Position : $curL) return ${KT}Length;", "") ++
+        one2("True if there is an element at Position") ++ List(
+        s"function ${p}_Has_Element (Position : $curL) return Boolean", s"is (${p}_Remaining (Position) > 0);", "") ++
+        render(List(P("Parses the element at Position and moves Position to the next one:"), Gap)) ++
+        List(s"Position := ${p}_First (V);", s"while ${p}_Has_Element (Position) loop", s"   ${p}_Next (V, Buffer, Position, Element);",
+          s"   exit when not ${yq}Valid (Element);", "   ...", "end loop;").map("--     " + _) ++
+        render(List(Gap, P("Parse has accepted every element, and an element is accepted again as long as the buffer has not changed. That is not proven, so check that Element is valid."))) ++
+        (if (emptyElems) render(List(Gap, P(s"An element may read nothing, and the count is the one in the data, so the loop runs as often as ${bs}_Count (This) says, which can be far more often than the data are long."))) else Nil) ++
+        tag("param", "This", "The value that has the repetition") ++
+        tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+        tag("param", "Position", "Where to parse; moved to the next element") ++
+        tag("param", "Element", "The element. If it could not be parsed it is not valid, and Has_Element (Position) is False afterwards") ++ List(
+        s"procedure ${p}_Next (This : ${oq}T; Buffer : ${KT}Bytes; Position : in out $curL; Element : out ${yq}T)",
+        "with", s"  Pre  => ${oq}Valid (This) and then ${p}_Belongs_To (Position, Buffer) and then ${p}_Has_Element (Position),",
+        s"  Post => ${p}_Belongs_To (Position, Buffer) and then ${p}_Remaining (Position) < ${p}_Remaining (Position'Old)" +
+          (if (yBelongs) s"\n    and then ${yq}Belongs_To (Element, Buffer);" else ";"), "") ++
+        render(List(P(s"Parses the element with the number Index, counted from 0. The elements before it are parsed on the way, so going through all elements with this procedure takes time that grows with the square of their number; use ${p}_Next for that." +
+          (if (emptyElems) " An element that reads nothing ends the search, as it ends Parse: all that follow are the same, so it is the one that is delivered." else "")))) ++
+        tag("param", "This", "The value that has the repetition") ++
+        tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+        tag("param", "Index", s"The number of the element, less than ${bs}_Count (This)") ++
+        tag("param", "Element", "The element. If it could not be parsed it is not valid") ++ List(
+        s"procedure $getName (This : ${oq}T; Buffer : ${KT}Bytes; Index : ${KT}Length; Element : out ${yq}T)",
+        s"with Pre => $validO and then ${oq}Belongs_To (This, Buffer) and then Index < $oq${bs}_Count (This)" +
+          (if (yBelongs) s", Post => ${yq}Belongs_To (Element, Buffer);" else ";"), ""))
+      val priv = List(
+        s"type $curL is record", s"   Io    : ${KS}Stream;", s"   Left  : ${KT}Length := 0;") ++ (if (deep) List("   Depth : Natural := 0;") else Nil) ++ List("end record;", "",
+        s"function ${p}_Belongs_To (Position : $curL; Buffer : ${KT}Bytes) return Boolean",
+        s"is (${KS}Is_Valid (Position.Io, Buffer));", "",
+        s"function ${p}_First (This : ${oq}T) return $curL",
+        s"is (Io => $start, Left => $oq${bs}_Count (This)${if (deep) s", Depth => $depth" else ""});", "",
+        s"function ${p}_Remaining (Position : $curL) return ${KT}Length", "is (Position.Left);", "")
+      val body = List(
+        s"procedure ${p}_Next (This : ${oq}T; Buffer : ${KT}Bytes; Position : in out $curL; Element : out ${yq}T) is",
+        "   pragma Warnings (Off, This);",
+        "begin") ++ (if (deep) List(
+        "   if Position.Depth > 0 then",
+        s"      ${yq}Parse (Element, Buffer, Position.Io, Position.Depth - 1);",
+        "   else",
+        s"      ${KS}Fail (Position.Io, ${KT}Limit_Exceeded);",
+        s"      ${yq}Parse (Element, Buffer, Position.Io, 0);",
+        "   end if;") else List(s"   ${yq}Parse (${(List("Element", "Buffer", "Position.Io") ++ yArgs).mkString(", ")});")) ++ List(
+        s"   Position.Left := (if ${yq}Valid (Element) then Position.Left - 1 else 0);",
+        s"end ${p}_Next;", "",
+        s"procedure $getName (This : ${oq}T; Buffer : ${KT}Bytes; Index : ${KT}Length; Element : out ${yq}T) is",
+        s"   Position : $curL := ${p}_First (This);",
+        s"   Result   : ${yq}T;") ++ (if (emptyElems) List(s"   Before   : ${KS}Stream;") else Nil) ++ List(
+        "begin",
+        "   for I in 0 .. Index loop",
+        s"      pragma Loop_Invariant (${p}_Belongs_To (Position, Buffer)${if (yBelongs) s" and then ${yq}Belongs_To (Result, Buffer)" else ""});",
+        s"      exit when not ${p}_Has_Element (Position);") ++
+        (if (emptyElems) List("      Before := Position.Io;") else Nil) ++ List(
+        s"      ${p}_Next (This, Buffer, Position, Result);") ++
+        (if (emptyElems) List("      --  An element that read nothing: so will all that follow",
+          s"      exit when ${KS}Pos (Position.Io) = ${KS}Pos (Before) and then ${KS}Bits_Left (Position.Io) = ${KS}Bits_Left (Before);") else Nil) ++ List(
+        "   end loop;",
+        "   Element := Result;",
+        s"end $getName;", "")
+      lateExports(cs, o, bs, pre, "repeated field", deep)
+      lateParts += LatePart(cs, spec, priv, body)
+    }
 
     // Parse
     val el = rc.scope.fresh("Element")
@@ -4912,7 +5588,7 @@ object AdaClassCompiler extends LanguageCompilerStatic {
     "synchronized", "tagged", "task", "terminate", "then", "type", "until", "use", "when", "while", "with", "xor",
     // names the generated code uses itself
     "t", "parse", "valid", "belongs_to", "next", "has_element", "remaining", "max_depth", "write", "this", "buffer", "s", "order",
-    "is_valid", "io",
+    "is_valid", "io", "deferred",
     // Standard
     "kaitai", "boolean", "true", "false", "natural", "positive", "integer", "string", "character", "standard"
   )

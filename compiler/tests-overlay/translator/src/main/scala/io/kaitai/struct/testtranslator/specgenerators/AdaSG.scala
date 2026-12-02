@@ -202,10 +202,23 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         }
         val r = presence(a.cond.ifExpr.isDefined, obj)
         if (r != null) return r
-        if (a.cond.repeat != NoRepeat) AArr(cs, obj, a, buf)
-        else a.dataType match {
+        if (a.cond.repeat != NoRepeat) {
+          if (cc.lateNames(cs, a).isDefined) nt(s"`$name` is a repeated field that is parsed late, since the types contain each other")
+          AArr(cs, obj, a, buf)
+        } else a.dataType match {
           case st: SwitchType => switchOf(ctx, cs, obj, a, st, buf)
           case dt if AdaTranslator.hasProcess(dt) => processed(ctx, cs, obj, a, dt, buf)
+          case ut: UserType if cc.lateNames(cs, a).isDefined =>
+            // the types contain each other: the field is parsed late, by an operation of the package Deferred
+            val n = cc.lateNames(cs, a).get
+            if (n.isLibraryUnit) withPkgs += n.pkg
+            val l = ctx.name("L")
+            val o = ctx.name("Outcome")
+            ctx.step(List(s"$l : ${pkgOf(ut.classSpec.get)}.T;", s"$o : ${KT}Status_Kind;"), List(s"${n.pkg}.${n.accessor} ($obj, $buf, $l, $o);"))
+            useType(KT + "Status_Kind")
+            ctx.need(s"$o = ${KT}Success")
+            ctx.need(s"${pkgOf(ut.classSpec.get)}.Valid ($l)")
+            AUser(ut.classSpec.get, l, buf)
           case ut: UserType if ut.classSpec.exists(_ eq cs) =>
             // a field of the type itself is parsed again when asked for
             val l = ctx.name("L")
@@ -855,9 +868,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   private def parseArgs: String =
     topArgs.map(", " + _).getOrElse("") + (if (isRecursiveTop) ", " + topPkg + ".Max_Depth" else "")
 
-  private def isRecursiveTop: Boolean =
-    top.seq.exists(a => containsSelf(a.dataType)) ||
-      top.instances.values.exists { case pi: ParseInstanceSpec => containsSelf(pi.dataType); case _ => false }
+  private def isRecursiveTop: Boolean = cc.hasDepth(top)
 
   /**
     * Writes R with the `Write` of the top-level type into an array of 2 x input + 16 bytes, so that a longer
@@ -954,13 +965,6 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         "               end if;"
       )
 
-  /** The data type is, or chooses among, the type of the top-level class itself */
-  private def containsSelf(dt: DataType): Boolean = dt match {
-    case ut: UserType => ut.classSpec.exists(_ eq top)
-    case st: SwitchType => st.cases.values.exists(containsSelf)
-    case _ => false
-  }
-
   private def generate(): String = {
     if (top.params.nonEmpty && topArgs.isEmpty)
       nt("the top-level type has parameters, which a .kst cannot supply (ADA_SG_TOP_ARGS can, for experiments)")
@@ -1001,8 +1005,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         body += s"${indentStr * 2}end if;"
     }
 
-    val recursive = top.seq.exists(a => containsSelf(a.dataType)) ||
-      top.instances.values.exists { case pi: ParseInstanceSpec => containsSelf(pi.dataType); case _ => false }
+    val recursive = cc.hasDepth(top)
     val libs = (List("Streams", "Types") ++ usedLibs).distinct
     val sb = new StringBuilder
     def p(s: String): Unit = sb.append(s).append("\n")

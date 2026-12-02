@@ -196,8 +196,8 @@ more instructions.
 ## Limits to know about
 
 - The proof covers run-time errors and termination, not the size of the
-  stack. A type that contains itself is parsed recursively up to a fixed
-  depth; `docs/codegen.md` says what a level costs. `Kaitai.Zlib` needs about
+  stack. A type that contains itself, or is part of a cycle of types, is parsed
+  recursively up to a fixed depth; `docs/codegen.md` says what a level costs. `Kaitai.Zlib` needs about
   2 KiB of stack.
 - A light run-time library does not notice a stack overflow.
 - Generated parsers do not store repetitions and do not keep references to

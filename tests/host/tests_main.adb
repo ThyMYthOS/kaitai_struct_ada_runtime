@@ -14,6 +14,7 @@ with Repeat_Process_Tests;
 with Repeat_Second_Tests;
 with Repeat_Switch_Tests;
 with Test_Support;
+with Tree_Tests;
 
 procedure Tests_Main is
 begin
@@ -27,6 +28,7 @@ begin
    Repeat_Process_Tests.Run;
    Repeat_Second_Tests.Run;
    Repeat_Switch_Tests.Run;
+   Tree_Tests.Run;
    All_Tests;
    if Test_Support.Failures > 0 then
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);

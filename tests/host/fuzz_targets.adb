@@ -48,6 +48,7 @@ with Str_Literals_Latin1;
 with Str_Ordering;
 with Subscripts;
 with Timestamp;
+with Tree;
 with Switch_Bytearray;
 with Switch_Else_Only;
 with Switch_Manual_Int;
@@ -63,6 +64,9 @@ with Write_Model;
 with Yaml_Ints;
 
 package body Fuzz_Targets is
+
+   --  A directory with a file and a directory that holds a file, and a chain of two links
+   Tree_Data : constant Bytes := (2, 0, 5, 1, 6, 1, 0, 7, 9, 1, 8, 0);
 
    Showcase_Full : constant Bytes :=
      (16#53#,
@@ -427,6 +431,9 @@ package body Fuzz_Targets is
 
          when Imports0_Parser                  =>
             return Sample_Data.Fixed_Struct;
+
+         when Tree_Parser                      =>
+            return Tree_Data;
 
          when Term_Struct_Parser               =>
             return Sample_Data.Term_Strz;
@@ -891,6 +898,78 @@ package body Fuzz_Targets is
       pragma Assert (Kaitai.Writers.Pos (W) = Pos (S));
       pragma Assert (Output (1 .. Pos (S)) = Input (Input'First .. Input'First + Pos (S) - 1));
    end Run_Write_Model;
+
+   procedure Run_Tree (Input : Bytes; Fields : out Natural) is
+      S : Stream := Open (Input);
+      R : Tree.T;
+
+      --  The entries of a directory, and the directory of each that has one, down to a few levels
+      procedure Walk_Dir (D : Tree.Dir_Type.T; Level : Natural)
+      with Pre => Tree.Dir_Type.Valid (D) and then Tree.Dir_Type.Belongs_To (D, Input)
+      is
+         Pos : Tree.Deferred.Dir_Entries_Cursor := Tree.Deferred.Dir_Entries_First (D);
+         E   : Tree.Entry_Type.T;
+         N   : Natural := 0;
+      begin
+         if not Tree.Deferred.Dir_Entries_Belongs_To (Pos, Input) then
+            return;
+         end if;
+         while Tree.Deferred.Dir_Entries_Has_Element (Pos) and then N < 20 loop
+            pragma Loop_Invariant (Tree.Deferred.Dir_Entries_Belongs_To (Pos, Input));
+            Tree.Deferred.Dir_Entries_Next (D, Input, Pos, E);
+            exit when not Tree.Entry_Type.Valid (E) or else not Tree.Entry_Type.Belongs_To (E, Input);
+            N := N + 1;
+            Count (Fields, Tree.Entry_Type.Kind (E) <= 255);
+            Count (Fields, Tree.Entry_Type.Name (E) <= 255);
+            if Level < 4 and then Tree.Entry_Type.Has_Sub (E) then
+               declare
+                  Sub : constant Tree.Dir_Type.T := Tree.Entry_Type.Sub (E);
+               begin
+                  if Tree.Dir_Type.Belongs_To (Sub, Input) then
+                     Walk_Dir (Sub, Level + 1);
+                  end if;
+               end;
+            end if;
+         end loop;
+         if Tree.Dir_Type.Entries_Count (D) > 0 and then Tree.Dir_Type.Entries_Count (D) < 20 then
+            declare
+               First : Tree.Entry_Type.T;
+            begin
+               Tree.Deferred.Dir_Get_Entries (D, Input, 0, First);
+               Count (Fields, Tree.Entry_Type.Valid (First));
+            end;
+         end if;
+      end Walk_Dir;
+
+      --  The links of a chain, with Tail_Next, down to a few levels
+      procedure Walk_Link (L : Tree.Link_Type.T; Level : Natural)
+      with Pre => Tree.Link_Type.Valid (L) and then Tree.Link_Type.Belongs_To (L, Input)
+      is
+         T       : constant Tree.Tail_Type.T := Tree.Link_Type.Tail (L);
+         Next    : Tree.Link_Type.T;
+         Outcome : Status_Kind;
+      begin
+         Count (Fields, Tree.Link_Type.Value (L) <= 255);
+         if Level < 4 and then Tree.Tail_Type.Has_Next (T) and then Tree.Tail_Type.Belongs_To (T, Input) then
+            Tree.Deferred.Tail_Next (T, Input, Next, Outcome);
+            pragma Assert (Tree.Link_Type.Valid (Next) = (Outcome = Success));
+            if Tree.Link_Type.Valid (Next) and then Tree.Link_Type.Belongs_To (Next, Input) then
+               Walk_Link (Next, Level + 1);
+            end if;
+         end if;
+      end Walk_Link;
+   begin
+      Fields := 0;
+      Tree.Parse (R, Input, S);
+      pragma Assert (Tree.Valid (R) = OK (S));
+      if not Tree.Valid (R) then
+         return;
+      end if;
+      Fields := 1;
+      pragma Assert (Tree.Belongs_To (R, Input));
+      Walk_Dir (Tree.Root (R), 0);
+      Walk_Link (Tree.First (R), 0);
+   end Run_Tree;
 
    procedure Run_Imports0 (Input : Bytes; Fields : out Natural) is
       S : Stream := Open (Input);
@@ -1395,6 +1474,9 @@ package body Fuzz_Targets is
 
          when Imports0_Parser                  =>
             Run_Imports0 (Input, Fields);
+
+         when Tree_Parser                      =>
+            Run_Tree (Input, Fields);
 
          when Term_Struct_Parser               =>
             Run_Term_Struct (Input, Fields);

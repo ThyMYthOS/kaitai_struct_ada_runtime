@@ -235,6 +235,16 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           else a.dataType match {
             case st: SwitchType => adaSwitch(cs, a, st, obj, buf, path)
             case dt if AdaTranslator.hasProcess(dt) => adaProcessed(cs, a, dt, obj, buf, path)
+            case ut: UserType if cc.lateNames(cs, a).isDefined =>
+              val n = cc.lateNames(cs, a).get
+              if (n.isLibraryUnit) withs += n.pkg
+              val l = nm("L")
+              val o = nm("Outcome")
+              blk(List(s"$l : ${pkgOf(ut.classSpec.get)}.T;", s"$o : ${KT}Status_Kind;"), List(
+                s"${n.pkg}.${n.accessor} ($obj, $buf, $l, $o);",
+                s"if $o /= ${KT}Success then",
+                s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
+                "else") ++ ind(adaLeaf(ut, l, buf, path)) ++ List("end if;"))
             case ut: UserType if ut.classSpec.exists(_ eq cs) =>
               val l = nm("L")
               val o = nm("Outcome")
@@ -357,12 +367,20 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           case st: SwitchType => adaSwitchElement(st, pkg, bs, e, buf, elemPath)
           case _ => adaLeaf(dt, e, buf, elemPath)
         }
-        blk(List(s"$pos : $pkg.${bs}_Cursor := $pkg.${bs}_First ($obj);", s"$i : ${KT}Length := 0;", s"$e : $elT;"), List(
-          s"if not $pkg.Belongs_To ($pos, $buf) then",
+        // a repeated field that is parsed late has its cursor and the operations on it in the package Deferred
+        val ln = cc.lateNames(cs, a)
+        ln.foreach(n => if (n.isLibraryUnit) withs += n.pkg)
+        val cur = ln.map(n => s"${n.pkg}.${n.cursor}").getOrElse(s"$pkg.${bs}_Cursor")
+        val first = ln.map(n => s"${n.pkg}.${n.first}").getOrElse(s"$pkg.${bs}_First")
+        val belongsTo = ln.map(n => s"${n.pkg}.${n.belongsTo}").getOrElse(s"$pkg.Belongs_To")
+        val hasElement = ln.map(n => s"${n.pkg}.${n.hasElement}").getOrElse(s"$pkg.Has_Element")
+        val next = ln.map(n => s"${n.pkg}.${n.next}").getOrElse(s"$pkg.Next")
+        blk(List(s"$pos : $cur := $first ($obj);", s"$i : ${KT}Length := 0;", s"$e : $elT;"), List(
+          s"if not $belongsTo ($pos, $buf) then",
           s"   Fail (\"cursor \" & $path);",
           "else",
-          s"   while $pkg.Has_Element ($pos) and then not Failed loop") ++ ind(List(
-            s"$pkg.Next ($obj, $buf, $pos, $e);") ++ leaf ++ List(s"$i := $i + 1;"), 2) ++ List(
+          s"   while $hasElement ($pos) and then not Failed loop") ++ ind(List(
+            s"$next ($obj, $buf, $pos, $e);") ++ leaf ++ List(s"$i := $i + 1;"), 2) ++ List(
           "   end loop;",
           s"   if not Failed and then $i /= $pkg.${bs}_Count ($obj) then",
           s"      Fail (\"count \" & $path);",
@@ -560,8 +578,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       pyProcs += pyProc(cs)
     }
     val topPkg = pkgOf(top)
-    val recursiveTop = top.seq.exists(a => containsSelf(a.dataType)) ||
-      top.instances.values.exists { case pi: ParseInstanceSpec => containsSelf(pi.dataType); case _ => false }
+    val recursiveTop = cc.hasDepth(top)
     val parseArgs = if (recursiveTop) s", $topPkg.Max_Depth" else ""
 
     val sb = new StringBuilder
@@ -836,12 +853,5 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     q("")
     q("main()")
     pyText = py.toString
-  }
-
-  /** The data type is, or chooses among, the type of the top-level class itself */
-  private def containsSelf(dt: DataType): Boolean = dt match {
-    case ut: UserType => ut.classSpec.exists(_ eq top)
-    case st: SwitchType => st.cases.values.exists(containsSelf)
-    case _ => false
   }
 }

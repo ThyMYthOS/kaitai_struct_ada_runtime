@@ -27,7 +27,7 @@ name, which descriptions have all the time (`header` of type `header`).
 A name gets the suffix `_Field` if it is
 - a reserved word of Ada,
 - used by the generated code itself (`T`, `Parse`, `Valid`, `Belongs_To`,
-  `Next`, `Has_Element`, `Remaining`, `Max_Depth`, `Depth`, `Is_Valid`, `Io`, and the
+  `Next`, `Has_Element`, `Remaining`, `Max_Depth`, `Depth`, `Deferred`, `Is_Valid`, `Io`, and the
   names `This`, `Buffer`, `S`, `Order` of parameters),
 - `Kaitai`, the name of the package of an imported description, the first name of a package of foreign code (an
   opaque type, a custom `process`; see "Foreign code"), or an identifier of package Standard that the code uses
@@ -1314,9 +1314,157 @@ it, like the accessor of a parse instance. A type that contains itself only
 through a repetition needs nothing more, since repetitions are not held
 either.
 
-Types that contain each other, a field whose type depends on a value and
-can be the type itself, and a `valid` on a field of its own type are
-rejected.
+A field whose type depends on a value and can be the type itself, and a
+`valid` on a field of its own type, are rejected. Types that contain each
+other are the subject of the next section.
+
+## Types that contain each other
+
+Nested types that hold each other, directly or through others (`a` has a field of
+type `b` and `b` one of type `a`), are generated when the cycle can be broken in
+one of the two ways below. `Parse` of every type in such a cycle has the parameter
+`Depth` of a type that contains itself (see the previous section), with the
+variant that proves the recursion ends. A cycle that cannot be broken is
+rejected, and the message names the cycle, its types and its fields.
+
+**Why a cycle has to be broken.** A record cannot hold itself, and a nested
+package can use only the packages declared before it. So one use in the cycle is
+not made in the package of the type that has it. Two kinds of use can be left
+out, since they are parsed again when they are asked for anyway:
+
+- a repetition: its elements are parsed with the cursor, never kept;
+- a field with `if`, which is then not kept either: `T` keeps the stream as it
+  was before the field, `Parse` goes over the field once, and an operation
+  parses it again when it is asked for, as the field of a type of its own type
+  (see the previous section).
+
+**Which use is left out.** In this order:
+
+1. If the cycle has a repetition, no field is changed: the repetition is the use
+   that is left out where the type of its elements has to be declared after the
+   type that has it, and the other repetitions stay as they are. A cycle that is
+   already open through a repetition needs no other change. (A parse instance is
+   parsed when it is asked for as well, but it is never left out: its accessor
+   would need what the record keeps for its position, which a nested package
+   cannot see.)
+2. Otherwise a field with `if`.
+3. Never a field whose content an expression reads: `a.x` in an `if`, a `size`,
+   a `repeat-expr`, an instance, a `valid` or an argument, in any type of the
+   description. The check is by the name of the field, so a member of another
+   type with the same name rules it out as well.
+4. Among several candidates: the types sorted by their full names, and the
+   fields in their order in `seq`. The order of the types in the file plays no
+   role: where some use is left out, the nested packages that hold it are ordered
+   by the names of the types, each after those it holds, and a description with
+   its types in another order gives the same code (the first line of a file, which
+   names the description file, is the only difference). Where nothing is left out
+   the order is what it always was: each type after those it uses, in the order
+   of the file.
+5. If no candidate is left, the description is rejected, with the types and the
+   fields of the cycle and the reason each one cannot be left out.
+
+The code carries a comment at every operation of `Deferred` that says which use
+was chosen and why.
+
+**What is generated.** The operations of a use that is left out are declared in a
+package `Deferred`, nested in the library-level package and written last in its
+visible part, after all types, including the top-level one:
+
+```ada
+package Deferred is
+   procedure B_A
+     (This    : B_Type.T;
+      Buffer  : Kaitai.Types.Bytes;
+      Result  : out A_Type.T;
+      Outcome : out Kaitai.Types.Status_Kind)
+   with
+     Pre  => B_Type.Valid (This) and then B_Type.Has_A (This) and then B_Type.Belongs_To (This, Buffer),
+     Post => A_Type.Valid (Result) = (Outcome = Kaitai.Types.Success) and then A_Type.Belongs_To (Result, Buffer);
+end Deferred;
+```
+
+- A field is `<Type>_<Field>`: the field `a` of `b` is `Deferred.B_A`, with the
+  parameters of the procedure of a field of its own type: `This` first, then
+  `Buffer`, `Result` and `Outcome`. It parses at every call, needs the buffer and
+  can fail, and `Valid (This)` does not tell any more that the field is valid.
+  The type is written as the name of its package without `_Type`; a nested type
+  of a nested type is joined: `A_Inner_X`. Two names that run together (the field
+  `a_x` of `b`, the field `x` of `b_a`) are rejected.
+- A repetition has its cursor and operations there, with the same prefix:
+  `A_Bs_Cursor`, `A_Bs_First`, `A_Bs_Next (This, Buffer, Position, Element)`,
+  `A_Bs_Has_Element`, `A_Bs_Remaining`, `A_Bs_Belongs_To` and
+  `A_Get_Bs (This, Buffer, Index, Element)`. `Bs_Count` stays in the package of
+  the type.
+- The package of the type declares two functions for the operations of
+  `Deferred`, which cannot see its private part: `<Field>_Start (This)`, where
+  the field starts, and `Depth (This)`, how many levels of nesting are left.
+  They are public, since a nested package has no way to share its private part
+  with a sibling.
+- `Parse` of the type goes over the field once, so that a value that is not
+  valid is not accepted. The accessor of a field with a cycle that was not
+  broken there is what it was.
+- A name `deferred` of a type, a field or a description is handled like the other
+  reserved names: a field gets the suffix `_Field`.
+
+**Depth.** A field that is held in `Parse` passes the `Depth` that it has to the
+type it holds. Every other use costs a level, as for the type that contains
+itself: a repetition, a field that is parsed late, a parse instance. At zero the
+stream fails with `Limit_Exceeded`. `Parse` of the types of one cycle has the
+variant `(Decreases => Depth, Decreases => Rank)`, where the rank is the place
+of the type among those of its cycle in the order of the packages, so a type that
+holds another has the higher one, and the procedure that parses one element has
+`(This.Depth, 0)`. The operations of `Deferred` are not part of the cycle and
+need no variant. A type outside the cycle that uses one passes `Max_Depth`.
+
+**What it costs.** Every level takes room on the stack, and a cycle takes the
+frames of all its types (and of the procedures that parse one element) for each
+level that it costs. Measured with `-fstack-usage` for an STM32F4 (Cortex-M4,
+light run-time library, `-O1`, run-time checks on, contracts on), in bytes per
+level of `Depth`, the sum of the frames of one round trip divided by what a round
+trip costs in levels:
+
+| Description | Round trip | Levels | Bytes per level |
+|---|---|---|---|
+| `examples/extras`, a type that contains itself through a repetition | `Parse` 144 + element 80 | 1 | 224 |
+| two types, `b` parses `a` late | 64 + 104 | 1 | 168 |
+| the top-level type and a nested one | 64 + 104 | 1 | 168 |
+| three types, one field late | 64 + 64 + 120 | 1 | 248 |
+| two types, a repetition parsed late (`examples/tree` has this) | 192 + 64 | 1 | 256 |
+| two repetitions, one early, one late | 144 + 80 + 176 | 2 | 200 |
+| three repetitions | 144 + 80 + 144 + 80 + 176 | 3 | 208 |
+
+With the default `Max_Depth` of 8 that is 1.3 KiB to 2 KiB, plus the frames of
+the types outside the cycle. The default stays; a program that parses a cycle on a
+light run-time library, which gives the main program 4 KiB and does not notice
+when they are used up, checks the number that its own types give.
+
+**What a user changes.** `Parse` of every type in a cycle, the top-level type
+included, has the parameter `Depth`; users outside the cycle pass `Max_Depth`.
+A field that has become an operation of `Deferred` is read with it, not with a
+function, and a repetition is walked with the cursor of `Deferred`.
+
+**Still rejected,** each with an error that names the construct:
+
+- a `switch-on` whose cases are in the cycle;
+- a field that is parsed late and has `valid`, or whose content an expression
+  reads, or whose type needs arguments, a byte order or values from `_parent` or
+  `_root`: it is no candidate, and a cycle with no other is rejected;
+- a field that is parsed late and has `size`, `terminator` or `process` (its
+  bytes would have to be cut out again);
+- `_root.x` where the top-level type is part of a cycle, as for a type that
+  contains itself;
+- a cycle in which every field is read in every value (no `if`, no repetition),
+  and a cycle that goes through a parse instance or a parameter of a user type
+  (the parameter is not supported at all: `enum_to_i_class_border_1` and `_2`
+  are rejected for it, and the message says so);
+- a repetition that is parsed late and uses `_index`, has `process`, or has
+  elements that need arguments; a repetition whose elements depend on a value
+  (`switch-on`) in a cycle;
+- a parse instance, with or without `repeat`, that would have to be parsed late;
+  one whose type is declared before the type that has it is generated as always;
+- `--read-write` for a description with such a cycle: `Write` would need a
+  variant for the late operations that the library cannot prove, as for a type
+  that contains itself.
 
 ## References to the parent and the root
 
@@ -1377,8 +1525,8 @@ or to a type that is not passed by value is rejected by the compiler. So is
 `_parent` in the top-level type of a description, which has no parent.
 `_root` means the top-level type of the description in which the type is
 written; a type of another description that uses `_root` is rejected. So is
-`_root.x` in a description whose top-level type contains itself: for the
-nested value it would have to be the field of the outermost value, which the
+`_root.x` in a description whose top-level type contains itself or is part of
+a cycle of types: for the nested value it would have to be the field of the outermost value, which the
 nested value does not know.
 The key `parent` is rejected on a field whose type calculates its byte order
 from `_parent` (see "Rules of the compiler").
@@ -1590,7 +1738,7 @@ Where the rules above are silent, the compiler does the following.
   arguments: they are arguments of `Decode`. What the foreign code needs from
   the parent is an argument of the type. `Write` does not call an `encode` of a
   custom process; it writes the bytes of the input (see "Foreign code").
-- A type that contains itself can be nested only up to a fixed depth.
+- A type that contains itself, or is part of a cycle of types, can be nested only up to a fixed depth.
 - A failure is not an exception. It is the status of the stream.
 - `contents` fields are checked but not stored.
 - Seeking beyond the end of the stream fails at once, not at the next read.
@@ -1720,7 +1868,7 @@ Where the section was silent, the compiler does the following.
   `Arithmetic_Error`.
 - The unit of a type that contains itself would need a `Subprogram_Variant`
   for `Write` that the library cannot prove from what `Next` delivers; the
-  compiler rejects `--read-write` for such a type. It also rejects a
+  compiler rejects `--read-write` for such a type, and for a type that is part of a cycle of types that contain each other (the operations of `Deferred` have no `Write`). It also rejects a
   terminator of more than one byte, a terminator that is included but not
   consumed, a value cut from bytes with both a size and a terminator or
   padding, `contents` with a condition, a field with a condition whose type

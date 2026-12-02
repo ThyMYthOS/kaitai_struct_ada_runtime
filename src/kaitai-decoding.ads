@@ -5,7 +5,8 @@
 --  built in.  Use the functions here after one check for a whole block of
 --  fixed size, which saves the check per field.
 
-with Kaitai.Types; use Kaitai.Types;
+with Kaitai.Floats; use Kaitai.Floats;
+with Kaitai.Types;  use Kaitai.Types;
 
 package Kaitai.Decoding
   with Pure, SPARK_Mode
@@ -136,5 +137,57 @@ is
           Max_Element'Result >= Element (Buffer, Items.First + J * Width, Width, Signed, Order))
        and then (for some J in 0 .. Size (Items) / Width - 1 =>
                    Max_Element'Result = Element (Buffer, Items.First + J * Width, Width, Signed, Order));
+
+   --  Floats in a block of elements of one size, as they lie in a repetition of Kaitai Struct.  A float is an element
+   --  only if it is finite, as everywhere in the generated code: the least and the largest of the elements are
+   --  defined only if every element is finite.
+
+   --  True if Items holds at least one whole element of Width bytes in Buffer, and Width is 4 (f4) or 8 (f8)
+   function Float_Elements_OK (Buffer : Bytes; Items : Slice; Width : Length) return Boolean
+   is (Within (Items, Buffer)
+       and then (Width = 4 or else Width = 8)
+       and then Size (Items) >= Width
+       and then Size (Items) mod Width = 0);
+
+   --  True if the float of Width bytes at From, with the byte order Order, is finite
+   function Float_Is_Finite (Buffer : Bytes; From : Index; Width : Length; Order : Byte_Order) return Boolean
+   is (if Width = 4
+       then Is_Finite (if Order = Little_Endian then U32_LE (Buffer, From) else U32_BE (Buffer, From))
+       else Is_Finite (if Order = Little_Endian then U64_LE (Buffer, From) else U64_BE (Buffer, From)))
+   with Pre => (Width = 4 or else Width = 8) and then Has (Buffer, From, Width);
+
+   --  The float of Width bytes at From, with the byte order Order, as an F64 (an f4 is widened); 0.0 if the bits are
+   --  not a finite number, which the functions that use it have excluded.  Its body is not visible to the provers:
+   --  the proofs of Min_Float and Max_Float are about the order of F64 values and hold for any function of this
+   --  name, and that this one decodes the float is shown by the tests (tests/host/float_array_tests.adb) and by its
+   --  short body.
+   function Float_Element (Buffer : Bytes; From : Index; Width : Length; Order : Byte_Order) return F64
+   with Pre => (Width = 4 or else Width = 8) and then Has (Buffer, From, Width);
+
+   --  True if every float of Width bytes in Items is finite
+   function Floats_Finite (Buffer : Bytes; Items : Slice; Width : Length; Order : Byte_Order) return Boolean
+   is (for all J in 0 .. Size (Items) / Width - 1 => Float_Is_Finite (Buffer, Items.First + J * Width, Width, Order))
+   with Pre => Float_Elements_OK (Buffer, Items, Width);
+
+   --  The smallest of the floats of Width bytes in Items.  Of elements that are equal, as 0.0 and -0.0, the first is
+   --  the result, as the minimum of Python is.
+   function Min_Float (Buffer : Bytes; Items : Slice; Width : Length; Order : Byte_Order) return F64
+   with
+     Pre  => Float_Elements_OK (Buffer, Items, Width) and then Floats_Finite (Buffer, Items, Width, Order),
+     Post =>
+       (for all J in 0 .. Size (Items) / Width - 1 =>
+          Min_Float'Result <= Float_Element (Buffer, Items.First + J * Width, Width, Order))
+       and then (for some J in 0 .. Size (Items) / Width - 1 =>
+                   Min_Float'Result = Float_Element (Buffer, Items.First + J * Width, Width, Order));
+
+   --  The largest of the floats of Width bytes in Items.  Of elements that are equal the first is the result.
+   function Max_Float (Buffer : Bytes; Items : Slice; Width : Length; Order : Byte_Order) return F64
+   with
+     Pre  => Float_Elements_OK (Buffer, Items, Width) and then Floats_Finite (Buffer, Items, Width, Order),
+     Post =>
+       (for all J in 0 .. Size (Items) / Width - 1 =>
+          Max_Float'Result >= Float_Element (Buffer, Items.First + J * Width, Width, Order))
+       and then (for some J in 0 .. Size (Items) / Width - 1 =>
+                   Max_Float'Result = Float_Element (Buffer, Items.First + J * Width, Width, Order));
 
 end Kaitai.Decoding;

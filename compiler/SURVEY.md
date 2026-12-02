@@ -23,7 +23,7 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | 4 | `_io` of a value from outside other than `.size` | instance_io_user, process_repeat_usertype_dynarg_custom, process_repeat_usertype_dynarg_rotate, process_repeat_usertype_dynarg_xor |
 | 4 | value instance that is an array, other than a repeated field under another name | expr_calc_array_ops, params_pass_array_int, params_pass_array_str, params_pass_array_struct |
 | 3 | a value of `_parent` or `_root` that is not an integer, a boolean or an enumeration | index_to_param_eos, index_to_param_expr, index_to_param_until |
-| 2 | parse instance with `repeat` | instance_std_array, instance_user_array |
+| 3 | parse instance with `repeat` | instance_std_array, instance_user_array, valid_fail_repeat_inst |
 | 2 | repetition of bit fields or of a field whose type depends on a value | switch_repeat_expr, switch_repeat_expr_invalid |
 | 2 | parameter of a type other than integer, boolean or enumeration | cast_to_imported2, imports_cast_to_imported2 |
 | 2 | `process` on a repeated field | process_repeat_bytes, process_repeat_usertype |
@@ -32,7 +32,6 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | 2 | `_root` used as a value | nav_parent2, nav_parent3 |
 | 2 | string literal with a character that a string in Shift_JIS cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE and UTF-16BE, and for other encodings only ASCII characters) | expr_str_encodings, valid_eq_str_encodings |
 | 2 | subscript of a repeated member that is not a numbered element the description uses | imports_params_def_array_usertype_imported, params_pass_array_usertype |
-| 1 | repeated field (only `.size` is supported) | valid_fail_repeat_inst |
 | 1 | `.reverse` of a string | expr_str_ops |
 | 1 | `_io` in a value instance | expr_io_eof |
 | 1 | `_root` in a description whose top-level type contains itself | nav_root_recursive |
@@ -62,7 +61,7 @@ These five formats used to fail before the backend. None of them failed in the f
 
 ## Compilation and proof of the generated parsers
 
-Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1`, by the same script (`scripts/survey.sh --prove`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run took the results of provers from the cache that `GNATPROVE_CACHE` names where it met a check it had proved before.
+Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1`, by the same script (`scripts/survey.sh --prove --no-cache`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used no answers of provers from an earlier run (`--no-cache`).
 
 - Compiled without a message: **262 of 262**.
 - Proved without a message (no unproved check, no warning): **262 of 262**.
@@ -70,9 +69,11 @@ Every generated parser (and every imported description that came with it) was co
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
+The 23 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 23 generate and compile without a message, and 21 are proved without a message. In `x_kept` and in `x_rep_self` the provers reach their time limit of one second on one postcondition of `Parse` (`Within (This.Items, Buffer)` and `Is_Valid (This.Recs_Io, Buffer)`); no check of these two is refuted.
+
 ## With `--read-write`
 
-`scripts/survey.sh --read-write --prove` gives the compiler the
+`scripts/survey.sh --read-write --prove --no-cache` gives the compiler the
 option that makes it generate `Write` for every type.
 
 | Result | Formats |

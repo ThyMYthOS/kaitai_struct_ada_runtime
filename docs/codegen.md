@@ -1013,8 +1013,37 @@ A value inside processed bytes is therefore parsed only when it is asked
 for, and an error in it shows only then. `Parse` cannot use such a value;
 the compiler rejects a description in which an expression, a `valid`, a
 `switch-on` or another field depends on one. A process of a string, of a
-repeated field, of a field whose type depends on a value, and of a parse
-instance are rejected.
+field whose type depends on a value, and of a parse instance are rejected;
+a repeated field with `process` is described below.
+
+### A repeated field with `process`
+
+In the other targets each element is cut from the input as raw bytes (`self._raw_bufs.append(read_bytes (5))`) and
+the element of the list is its processed copy, or the structure parsed from it. Here every element is a copy of the
+same few bytes that the processing would produce, and no element needs a buffer of its own: the cursor of the
+repetition (see "Other elements") delivers the raw bytes, a slice of the input, and a procedure that has the name of the
+field undoes the processing of *one* of them into an array that the caller gives, the same as for a field of a single
+value. The caller uses one array for one element at a time and may reuse it for the next; an element that has to stay is
+copied out of it, as a processed value has to be (the array is the caller's, not `This`'s).
+
+```ada
+procedure Next (This : T; Buffer : Bytes; Position : in out Bufs_Cursor; Element : out Slice);
+
+procedure Bufs (This : T; Buffer : Bytes; Raw : Slice; Target : in out Bytes; Last : out Length; Outcome : out Status_Kind)
+with Pre => Valid (This) and then Belongs_To (This, Buffer) and then Within (Raw, Buffer) and then Target'First >= 1;
+
+procedure Blocks
+  (This : T; Buffer : Bytes; Raw : Slice; Storage : in out Bytes; Result : out Block_Type.T; Outcome : out Status_Kind);
+```
+
+`Raw` is an element that `Next` or `Get_X` of the field delivered. `Parse` goes over the raw elements as it does over
+those of a field of bytes (the loops, their bounds and the stop at an element that reads nothing are the same), and
+does not process them, as for a field of a single value; so an error in the processing or in the structure shows when
+the procedure is called. The keys and amounts of the processing are the same for every element: an expression that uses
+`_index` or `_io` (`process_repeat_usertype_dynarg_*` are of this kind) is rejected. `Write` writes the raw bytes of the
+elements, as it does for a field of a single value; the processed value is not written back, so `--read-write` of such
+a field is generated and a round trip gives the input. `valid` on such a field, a use of an element in an expression
+(`x[k]`, `x.first`) and a process of strings stay rejected. `x.size` is the number of elements.
 
 One thing of a processed value an expression may use: a byte, `x[i]` of bytes
 with `xor` or `rol`/`ror`. These work byte by byte, so the byte `i` is computed

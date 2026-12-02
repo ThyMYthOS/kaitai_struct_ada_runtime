@@ -10,6 +10,7 @@ with Float_Steps_Tests;
 with Repeat_Bits_Use_Tests;
 with Repeat_Elements_Tests;
 with Repeat_Instance_Tests;
+with Repeat_Process_Tests;
 with Repeat_Second_Tests;
 with Repeat_Switch_Tests;
 with Test_Support;
@@ -23,6 +24,7 @@ begin
    Repeat_Bits_Use_Tests.Run;
    Repeat_Elements_Tests.Run;
    Repeat_Instance_Tests.Run;
+   Repeat_Process_Tests.Run;
    Repeat_Second_Tests.Run;
    Repeat_Switch_Tests.Run;
    All_Tests;

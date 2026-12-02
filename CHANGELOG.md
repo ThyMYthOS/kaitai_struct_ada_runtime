@@ -18,6 +18,12 @@
   the `seq` needs, with `repeat-expr` or `repeat-eos` of integers of a fixed size,
   is kept by `Parse` as a slice, with `X_Count` and `.size`. The rest is rejected
   with a message that names it.
+- **`process` on a repeated field.** A repeated field of bytes or structures with
+  `process` is generated (`process_repeat_bytes`, `process_repeat_usertype`).
+  `Next` delivers the raw element, and a procedure `X (This, Buffer, Raw, Target,
+  Last, Outcome)` (`Storage` and `Result` for structures) undoes the processing of
+  one element into an array of the caller, as for a field of a single value.
+  `Write` writes the raw bytes. A key that uses `_index` or `_io` is rejected.
 
 ## 0.3.0 (2026-12-02)
 

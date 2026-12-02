@@ -202,10 +202,8 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         }
         val r = presence(a.cond.ifExpr.isDefined, obj)
         if (r != null) return r
-        if (a.cond.repeat != NoRepeat) {
-          if (AdaTranslator.hasProcess(a.dataType)) nt(s"`$name` is a repeated field with `process`")
-          AArr(cs, obj, a, buf)
-        } else a.dataType match {
+        if (a.cond.repeat != NoRepeat) AArr(cs, obj, a, buf)
+        else a.dataType match {
           case st: SwitchType => switchOf(ctx, cs, obj, a, st, buf)
           case dt if AdaTranslator.hasProcess(dt) => processed(ctx, cs, obj, a, dt, buf)
           case ut: UserType if ut.classSpec.exists(_ eq cs) =>
@@ -273,7 +271,8 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     * caller. The array is on the heap, as large as the input for xor and rotate, generously larger for zlib.
     * What is read from a processed field of a type refers to that array.
     */
-  private def processed(ctx: Ctx, cs: ClassSpec, obj: String, a: AttrSpec, dt: DataType, buf: String): AV = {
+  private def processed(ctx: Ctx, cs: ClassSpec, obj: String, a: AttrLikeSpec, dt: DataType, buf: String, rawArg: Option[String] = None): AV = {
+    val rawA = rawArg.map(r => s"$r, ").getOrElse("")
     val pkg = pkgOf(cs)
     val nm = cc.memberName(cs, a.id)
     // the result of zlib is larger than the input, and a custom process may do what it likes
@@ -293,12 +292,12 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         val last = ctx.name("Last")
         val sl = ctx.name("Item")
         ctx.step(decls ++ List(s"$last : ${KT}Length;", s"$sl : ${KT}Slice;"),
-          List(s"$pkg.$nm ($obj, $buf, $work.all, $last, $o);", s"$sl := (First => $work.all'First, Last => $last);"), cleanup)
+          List(s"$pkg.$nm ($obj, $buf, ${rawA}$work.all, $last, $o);", s"$sl := (First => $work.all'First, Last => $last);"), cleanup)
         ctx.need(s"$o = ${KT}Success")
         ABytes(sl, s"$work.all")
       case ut: UserTypeFromBytes =>
         val l = ctx.name("L")
-        ctx.step(decls ++ List(s"$l : ${pkgOf(ut.classSpec.get)}.T;"), List(s"$pkg.$nm ($obj, $buf, $work.all, $l, $o);"), cleanup)
+        ctx.step(decls ++ List(s"$l : ${pkgOf(ut.classSpec.get)}.T;"), List(s"$pkg.$nm ($obj, $buf, ${rawA}$work.all, $l, $o);"), cleanup)
         ctx.need(s"$o = ${KT}Success")
         ctx.need(s"${pkgOf(ut.classSpec.get)}.Valid ($l)")
         AUser(ut.classSpec.get, l, s"$work.all")
@@ -517,6 +516,12 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     useType(KT + "Length")
     ctx.need(if (pos.isDefined) s"$ix < $pkg.Remaining (${pos.get})" else s"$ix < $pkg.${bs}_Count ($obj)")
     val dt = a.dataType
+    if (AdaTranslator.hasProcess(dt)) {
+      // the cursor delivers the bytes as they are in the input, and the procedure of the field undoes the processing
+      val raw = ctx.name("Raw")
+      ctx.step(List(s"$raw : ${KT}Slice;"), List(s"$pkg.Get_$bs ($obj, $buf, $ix, $raw);"))
+      return processed(ctx, cs, obj, a, dt, buf, Some(raw))
+    }
     AdaTranslator.fixedElement(dt) match {
       case Some(_) =>
         dt match {

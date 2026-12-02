@@ -2966,7 +2966,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         if (hasCond(a)) throw new AdaUnsupported("`contents` with a condition")
         List(s"${KW}Write_Bytes (Target, W, ${bs}_Expected);")
       } else if (AdaTranslator.hasProcess(a.dataType)) {
-        if (a.cond.repeat != NoRepeat) throw new AdaUnsupported("`process` on a repeated field")
+        // the elements of a repeated field are the bytes of the input, which are written as they are
+        if (a.cond.repeat != NoRepeat) {
+          o.write ++= wrapIf(writeRepeat(cs, a, nm, bs, rc, Some(rawTypeOf(a.dataType))))
+          return
+        }
         wrapIf(a.dataType match {
           case b: BytesType => writeBytes(b, s"This.$nm", rc)
           case ut: UserTypeFromBytes => writeBytes(ut.bytes, s"This.$nm", rc)
@@ -3003,8 +3007,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
   }
 
-  private def writeRepeat(cs: ClassSpec, a: AttrSpec, nm: String, bs: String, rc: RC): List[String] = {
-    val dt = a.dataType
+  private def writeRepeat(cs: ClassSpec, a: AttrSpec, nm: String, bs: String, rc: RC, dtOverride: Option[DataType] = None): List[String] = {
+    val dt = dtOverride.getOrElse(a.dataType)
     if (AdaTranslator.fixedElement(dt).isDefined)
       return List(s"${KW}Write_Bytes (Target, W, Buffer (This.$nm.First .. This.$nm.Last));")
     val switchOf: Option[SwitchType] = dt match { case st: SwitchType => Some(st); case _ => None }
@@ -3247,7 +3251,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       if (a.cond.repeat != NoRepeat && !sliceInts && !perElement)
         throw new AdaUnsupported("`valid` on a repeated field that is not a repetition of integers of a fixed size, bytes, strings or bit fields")
     }
-    if (a.cond.repeat != NoRepeat && AdaTranslator.hasProcess(a.dataType)) throw new AdaUnsupported("`process` on a repeated field")
+    if (a.cond.repeat != NoRepeat && AdaTranslator.hasProcess(a.dataType)) {
+      genProcessedRepeat(cs, a, a.cond.repeat, o, rc)
+      return
+    }
     a.cond.repeat match {
       case NoRepeat =>
         a.dataType match {
@@ -3262,10 +3269,34 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   // -------------------------------------------------------------- processing
 
   /**
+    * A repeated field with `process`: the elements that `Parse` goes over and the cursor delivers are the bytes of the
+    * input, as for a field of bytes, and the procedure `X` of the field undoes the processing of one of them into an
+    * array of the caller (and, for a field of a type, parses the value from there).
+    */
+  /** The bytes of a processed field as they are in the input: what a cursor of the repetition delivers and `Write` writes */
+  private def rawTypeOf(dt: DataType): DataType = dt match {
+    case ut: UserTypeFromBytes => ut.bytes
+    case b: BytesType =>
+      b match {
+        case x: BytesLimitType => x.copy(process = None)
+        case x: BytesEosType => x.copy(process = None)
+        case x: BytesTerminatedType => x.copy(process = None)
+      }
+    case _ => unsupported("`process` on a string")
+  }
+
+  private def genProcessedRepeat(cs: ClassSpec, a: AttrSpec, rep: RepeatSpec, o: Out, rc: RC): Unit = {
+    val rawT = rawTypeOf(a.dataType)
+    val (pre, hasName) = condParts(cs, a, o)
+    genRepeatCursor(cs, a, rawT, rep, pre, if (hasName.isEmpty) None else Some(hasName), a.doc, o, rc)
+    genProcessed(cs, a, a.dataType, o, rc, repeated = true, preIn = pre, hasNameIn = hasName)
+  }
+
+  /**
     * A field with `process`: the bytes of the input are kept, and the accessor `X` undoes the processing into
     * an array of the caller; for a field of a type it parses the value from there.
     */
-  private def genProcessed(cs: ClassSpec, a: AttrSpec, dt: DataType, o: Out, rc: RC): Unit = {
+  private def genProcessed(cs: ClassSpec, a: AttrSpec, dt: DataType, o: Out, rc: RC, repeated: Boolean = false, preIn: String = "", hasNameIn: String = ""): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
     val (proc, bytesT, userT): (ProcessExpr, BytesType, Option[UserType]) = dt match {
@@ -3274,10 +3305,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ => unsupported("`process` on a string")
     }
     if (a.valid.isDefined) unsupported("`valid` on a field with `process`")
-    val (pre, hasName) = condParts(cs, a, o)
-    val raw = s"This.$nm"
-    o.comps += s"$nm : ${KT}Slice;"
-    o.belongs += s"${KT}Within ($raw, Buffer)"
+    val (pre, hasName) = if (repeated) (preIn, hasNameIn) else condParts(cs, a, o)
+    // for a repeated field the bytes are an element that the cursor delivered, and the procedure takes it
+    val raw = if (repeated) "Raw" else s"This.$nm"
+    val rawParam = if (repeated) s"Raw : ${KT}Slice; " else ""
+    val rawSize = if (repeated) s"${KT}Size (Raw)" else s"${KT}Size (${bs}_Raw (This))"
+    val rawName = if (repeated) "the raw element" else s"${bs}_Raw"
+    val withinRaw = if (repeated) s" and then ${KT}Within (Raw, Buffer)" else ""
+    if (!repeated) {
+      o.comps += s"$nm : ${KT}Slice;"
+      o.belongs += s"${KT}Within ($raw, Buffer)"
+    }
     opTypes += "Length"
     val k = idRaw(a.id)
     val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")
@@ -3288,12 +3326,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case ProcessCustom(name, _) => name.mkString(".")
       case _ => "zlib"
     }
-    o.unread += nm
-    val rawIs = userT.map(u => s"the bytes of ${whatIs(u)}").getOrElse("bytes")
-    accessor(o, s"${bs}_Raw", KT + "Slice", pre, None, raw,
-      comment = describe(List(s"Field ${q(k)}, $rawIs as they are in the input, before the processing (`process: $procName`) is undone, " +
-        s"as the slice of the buffer that holds them${coverText(bytesT)}"), DocSpec.EMPTY, List(s"$nm undoes the processing") ++ there))
-    o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), readBytes(bytesT, raw, rc, defaultTarget = false), rc)
+    if (!repeated) {
+      o.unread += nm
+      val rawIs = userT.map(u => s"the bytes of ${whatIs(u)}").getOrElse("bytes")
+      accessor(o, s"${bs}_Raw", KT + "Slice", pre, None, raw,
+        comment = describe(List(s"Field ${q(k)}, $rawIs as they are in the input, before the processing (`process: $procName`) is undone, " +
+          s"as the slice of the buffer that holds them${coverText(bytesT)}"), DocSpec.EMPTY, List(s"$nm undoes the processing") ++ there))
+      o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), readBytes(bytesT, raw, rc, defaultTarget = false), rc)
+    }
 
     // the procedure
     val sc = new Scope
@@ -3370,28 +3410,29 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     userT match {
       case None =>
         val dst = "Target (Target'First .. Last)"
-        val params = s"This : T; Buffer : ${KT}Bytes; Target : in out ${KT}Bytes; Last : out ${KT}Length; Outcome : out ${KT}Status_Kind"
+        val params = s"This : T; Buffer : ${KT}Bytes; ${rawParam}Target : in out ${KT}Bytes; Last : out ${KT}Length; Outcome : out ${KT}Status_Kind"
         val post =
           if (isZlib || isCustom)
             s"Last >= Target'First - 1 and then Last - (Target'First - 1) <= ${KT}Length (Target'Length) and then (if Outcome /= ${KT}Success then Last = Target'First - 1)"
-          else s"(if Outcome = ${KT}Success then Last = Target'First + ${KT}Size (${bs}_Raw (This)) - 1 else Last = Target'First - 1)"
+          else s"(if Outcome = ${KT}Success then Last = Target'First + $rawSize - 1 else Last = Target'First - 1)"
         opTypes += "Status_Kind"
         val notUsable = if (isZlib) "Illegal_Sequence if the data are not valid zlib data"
                         else if (isCustom) "Arithmetic_Error if an argument of the process is not defined"
                         else if (procName == "xor") "Arithmetic_Error if the key is not defined or not usable (an integer outside 0 .. 255, or no bytes)"
                         else "Arithmetic_Error if the expression of the amount is not defined"
-        o.pub ++= ind(describe(List(s"Field ${q(k)}, the bytes of ${bs}_Raw with the processing (`process: $procName`) undone, written to Target (Target'First .. Last)"),
+        o.pub ++= ind(describe(List(s"Field ${q(k)}, the bytes of $rawName with the processing (`process: $procName`) undone, written to Target (Target'First .. Last)"),
           a.doc, List(s"Parse does not do this: the procedure does it at every call, and This does not keep the result") ++ there) ++
           tag("param", "This", "The value that has the field") ++
           tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+          (if (repeated) tag("param", "Raw", "An element that Next of the field delivered") else Nil) ++
           tag("param", "Target", "Where the result goes, from Target'First, which must be at least 1. It must have room for " +
-            (if (isZlib) "the inflated bytes" else if (isCustom) s"the bytes that Decode of ${processPackage(procNames)} delivers" else s"as many bytes as ${bs}_Raw has")) ++
+            (if (isZlib) "the inflated bytes" else if (isCustom) s"the bytes that Decode of ${processPackage(procNames)} delivers" else s"as many bytes as $rawName has")) ++
           tag("param", "Last", "The index in Target of the last byte of the result: Target'First - 1 if the result is empty or Outcome is not Success") ++
           tag("param", "Outcome", (List("Success", "Capacity_Exceeded if Target is too small") ++
             (if (isZlib || keyGuards.nonEmpty) List(notUsable) else Nil) ++
             (if (isCustom) List(s"or else why Decode of ${processPackage(procNames)} did not accept the bytes") else Nil)).mkString(", ")) ++ List(
           s"procedure $nm ($params)", "with",
-          s"  Pre  => $pre and then Belongs_To (This, Buffer) and then Target'First >= 1,",
+          s"  Pre  => $pre and then Belongs_To (This, Buffer)$withinRaw and then Target'First >= 1,",
           s"  Post => $post;", ""))
         val stmts: List[String] =
           if (isZlib)
@@ -3418,23 +3459,25 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
               s"   Last := Target'First + (${KT}Size ($raw) - 1);") ++ ind(work) ++ List("end if;")
           }
         val decls = (if (isZlib) List(s"Inflated : ${zlibKinds}Result_Kind;") else Nil) ++ sc.decls.toList
-        val unref = if (stmts.exists(_.contains("Buffer"))) Nil else List("pragma Warnings (Off, Buffer);")
+        val unref = (if (stmts.exists(_.contains("Buffer"))) Nil else List("pragma Warnings (Off, Buffer);")) ++
+          (if (repeated && !stmts.exists(_.contains("This"))) List("pragma Warnings (Off, This);") else Nil)
         o.bodyAfter ++= List(s"procedure $nm ($params) is") ++ ind(decls ++ unref) ++ List("begin") ++ ind(stmts) ++ List(s"end $nm;", "")
       case Some(ut) =>
         val pkg = qualOf(ut.classSpec.get)
         val belongsOk = hasBelongs(ut.classSpec.get)
-        val params = s"This : T; Buffer : ${KT}Bytes; Storage : in out ${KT}Bytes; Result : out ${userPkg(ut)}.T; Outcome : out ${KT}Status_Kind"
+        val params = s"This : T; Buffer : ${KT}Bytes; ${rawParam}Storage : in out ${KT}Bytes; Result : out ${userPkg(ut)}.T; Outcome : out ${KT}Status_Kind"
         opTypes += "Status_Kind"
         val notUsable = if (isZlib) "Illegal_Sequence if the data are not valid zlib data"
                         else if (isCustom) "Arithmetic_Error if an argument of the process is not defined"
                         else if (procName == "xor") "Arithmetic_Error if the key is not defined or not usable (an integer outside 0 .. 255, or no bytes)"
                         else "Arithmetic_Error if the expression of the amount is not defined"
-        o.pub ++= ind(describe(List(s"Field ${q(k)}, ${whatIs(ut)}: the bytes of ${bs}_Raw with the processing (`process: $procName`) undone into Storage, and the value parsed from there"),
+        o.pub ++= ind(describe(List(s"Field ${q(k)}, ${whatIs(ut)}: the bytes of $rawName with the processing (`process: $procName`) undone into Storage, and the value parsed from there"),
           a.doc, List(s"Parse does not do this: the procedure does it at every call, and This does not keep the result") ++ there) ++
           tag("param", "This", "The value that has the field") ++
           tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+          (if (repeated) tag("param", "Raw", "An element that Next of the field delivered") else Nil) ++
           tag("param", "Storage", "Where the processed bytes go, from Storage'First, which must be at least 1. It must have room for " +
-            (if (isZlib) "the inflated bytes" else if (isCustom) s"the bytes that Decode of ${processPackage(procNames)} delivers" else s"as many bytes as ${bs}_Raw has")) ++
+            (if (isZlib) "the inflated bytes" else if (isCustom) s"the bytes that Decode of ${processPackage(procNames)} delivers" else s"as many bytes as $rawName has")) ++
           tag("param", "Result", "The value. Valid if and only if Outcome is Success" +
             (if (belongsOk) ". It refers to Storage, not to Buffer, so Storage must stay unchanged while Result is used" else "")) ++
           tag("param", "Outcome", "Success, Capacity_Exceeded if Storage is too small, " +
@@ -3442,7 +3485,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             (if (isCustom) s"why Decode of ${processPackage(procNames)} did not accept the bytes, or else why" else "or else why") +
             " the value was not accepted") ++ List(
           s"procedure $nm ($params)", "with",
-          s"  Pre  => $pre and then Belongs_To (This, Buffer) and then Storage'First >= 1,",
+          s"  Pre  => $pre and then Belongs_To (This, Buffer)$withinRaw and then Storage'First >= 1,",
           s"  Post => $pkg" + s"Valid (Result) = (Outcome = ${KT}Success)" + (if (belongsOk) s" and then ${pkg}Belongs_To (Result, Storage);" else ";"), ""))
         val dst = "Storage (Storage'First .. Last)"
         val (pcs, args) = callArgs(ut, rcP)
@@ -3468,7 +3511,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
               s"   Last := Storage'First + ${KT}Size ($raw) - 1;") ++ ind(guardedWork) ++ List("end if;")
           }
         val decls = List(s"Last : ${KT}Length;", s"Sub : ${KS}Stream;", s"None : ${userPkg(ut)}.T;") ++
-          (if (isZlib) List(s"Inflated : ${zlibKinds}Result_Kind;") else Nil) ++ sc.decls.toList
+          (if (isZlib) List(s"Inflated : ${zlibKinds}Result_Kind;") else Nil) ++ sc.decls.toList ++
+          (if (repeated && !stmts.exists(_.contains("This"))) List("pragma Warnings (Off, This);") else Nil)
         o.bodyAfter ++= List(s"procedure $nm ($params) is") ++ ind(decls) ++ List("begin") ++ ind(stmts) ++ List(s"end $nm;", "")
     }
     if (o.bodyAfter.exists(_.contains("Unavailable_Stream"))) unsupported("`_io` in an argument of a processed field")

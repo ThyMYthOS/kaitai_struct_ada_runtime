@@ -317,7 +317,23 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     val pkg = pkgOf(cs)
     val bs = cc.memberBase(a.id)
     val mname = cc.memberName(cs, a.id)
-    if (AdaTranslator.hasProcess(a.dataType)) skip("a repeated field with `process`")
+    if (AdaTranslator.hasProcess(a.dataType)) {
+      // the cursor delivers the bytes as they are in the input; the procedure of the field undoes the processing
+      val pos = nm("Pos")
+      val e = nm("E")
+      val ii = nm("I")
+      val elemPathP = s"$path & \"[\" & Img ($ii) & \"]\""
+      val inner = adaProcessed(cs, a, a.dataType, obj, buf, elemPathP, Some(e))
+      return List(s"Put_U ($path & \".size\", ${KT}U64 ($pkg.${bs}_Count ($obj)));") ++
+        blk(List(s"$pos : $pkg.${bs}_Cursor := $pkg.${bs}_First ($obj);", s"$ii : ${KT}Length := 0;", s"$e : ${KT}Slice;"), List(
+          s"if not $pkg.Belongs_To ($pos, $buf) then",
+          s"   Fail (\"cursor \" & $path);",
+          "else",
+          s"   while $pkg.Has_Element ($pos) and then not Failed loop") ++ ind(List(
+            s"$pkg.Next ($obj, $buf, $pos, $e);") ++ inner ++ List(s"$ii := $ii + 1;"), 2) ++ List(
+          "   end loop;",
+          "end if;"))
+    }
     val i = nm("I")
     val fixed = AdaTranslator.fixedElement(a.dataType).isDefined
     val ix = if (fixed) s"($i - 1)" else i
@@ -388,7 +404,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     }
   }
 
-  private def adaProcessed(cs: ClassSpec, a: AttrSpec, dt: DataType, obj: String, buf: String, path: String): List[String] = {
+  private def adaProcessed(cs: ClassSpec, a: AttrLikeSpec, dt: DataType, obj: String, buf: String, path: String, rawArg: Option[String] = None): List[String] = {
+    val rawA = rawArg.map(r => s"$r, ").getOrElse("")
     val pkg = pkgOf(cs)
     val mname = cc.memberName(cs, a.id)
     // the result of zlib is larger than the input, and a custom process may do what it likes
@@ -407,7 +424,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
         val last = nm("Last")
         val sl = nm("Item")
         blk(decls ++ List(s"$last : ${KT}Length;"), List(
-          s"$pkg.$mname ($obj, $buf, $work.all, $last, $o);",
+          s"$pkg.$mname ($obj, $buf, ${rawA}$work.all, $last, $o);",
           s"if $o /= ${KT}Success then") ++ ind(fail) ++ List(
           "else",
           s"   Put_Hex ($path, $work.all, (First => $work.all'First, Last => $last));",
@@ -417,7 +434,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
         val l = nm("L")
         val cs2 = ut.classSpec.get
         blk(decls ++ List(s"$l : ${pkgOf(cs2)}.T;"), List(
-          s"$pkg.$mname ($obj, $buf, $work.all, $l, $o);",
+          s"$pkg.$mname ($obj, $buf, ${rawA}$work.all, $l, $o);",
           s"if $o /= ${KT}Success then") ++ ind(fail) ++ List("else") ++
           ind(adaLeaf(ut, l, s"$work.all", path)) ++ List("end if;", s"Free ($work);"))
       case other => skip(s"process on $other")
@@ -479,7 +496,10 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
               List("else:", s"   raise AssertionError('unexpected case ' + type($e).__qualname__)")
           case _ => pyLeaf(dt, enc, e, s"$path + '[' + str($i) + ']'")
         }
-        List(s"$v = $obj.$attr", s"put_int($path + '.size', len($v))", s"for $i, $e in enumerate($v):") ++ ind(elemBody)
+        val loop = List(s"put_int($path + '.size', len($v))", s"for $i, $e in enumerate($v):") ++ ind(elemBody)
+        // a field with `if` is not set at all if the condition does not hold
+        if (a.cond.ifExpr.isDefined) List(s"$v = getattr($obj, '$attr', None)", s"if $v is None:", s"   put_absent($path)", "else:") ++ ind(loop)
+        else List(s"$v = $obj.$attr") ++ loop
       case a: AttrSpec if a.dataType.isInstanceOf[SwitchType] =>
         val st = a.dataType.asInstanceOf[SwitchType]
         if (st.cases.values.forall(isIntCase))

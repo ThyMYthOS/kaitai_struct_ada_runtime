@@ -314,12 +314,17 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       case None =>
         val pos = nm("Pos")
         val e = nm("E")
-        blk(List(s"$pos : $pkg.${bs}_Cursor := $pkg.${bs}_First ($obj);", s"$i : ${KT}Length := 0;", s"$e : ${storedAda(dt)};"), List(
+        val elT = dt match { case _: SwitchType => s"$pkg.${bs}_Element"; case _ => storedAda(dt) }
+        val leaf = dt match {
+          case st: SwitchType => adaSwitchElement(st, pkg, bs, e, buf, elemPath)
+          case _ => adaLeaf(dt, e, buf, elemPath)
+        }
+        blk(List(s"$pos : $pkg.${bs}_Cursor := $pkg.${bs}_First ($obj);", s"$i : ${KT}Length := 0;", s"$e : $elT;"), List(
           s"if not $pkg.Belongs_To ($pos, $buf) then",
           s"   Fail (\"cursor \" & $path);",
           "else",
           s"   while $pkg.Has_Element ($pos) and then not Failed loop") ++ ind(List(
-            s"$pkg.Next ($obj, $buf, $pos, $e);") ++ adaLeaf(dt, e, buf, elemPath) ++ List(s"$i := $i + 1;"), 2) ++ List(
+            s"$pkg.Next ($obj, $buf, $pos, $e);") ++ leaf ++ List(s"$i := $i + 1;"), 2) ++ List(
           "   end loop;",
           s"   if not Failed and then $i /= $pkg.${bs}_Count ($obj) then",
           s"      Fail (\"count \" & $path);",
@@ -327,6 +332,17 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           "end if;"))
     }
     head ++ loop
+  }
+
+  /** An element of a repetition whose type depends on a value: the case it is, and what it holds */
+  private def adaSwitchElement(st: SwitchType, pkg: String, bs: String, e: String, buf: String, path: String): List[String] = {
+    val vs = try cc.switchVariants(st) catch { case u: AdaUnsupported => skip(u.getMessage) }
+    val arms = vs.flatMap { case (dt, n) =>
+      List(s"when $pkg.${bs}_Is_$n =>", s"   Put_Line ($path & \".case\", \"$n\");") ++ ind(adaLeaf(dt, s"$pkg.${bs}_As_$n ($e)", buf, path))
+    }
+    val cases = List(s"case $pkg.${bs}_Case ($e) is") ++ ind(arms ++ List(s"when $pkg.${bs}_Is_None =>", "   Put_Absent (" + path + ");")) ++ List("end case;")
+    if (vs.exists(_._1.isInstanceOf[UserType])) List(s"if not $pkg.Valid ($e) then", s"   Fail (\"invalid \" & $path);", "else") ++ ind(cases) ++ List("end if;")
+    else cases
   }
 
   private def adaSwitch(cs: ClassSpec, a: AttrSpec, st: SwitchType, obj: String, buf: String, path: String): List[String] = {
@@ -426,8 +442,22 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
         val e = nm("e")
         val i = nm("i")
         val enc = encodingOf(cs, m, dt)
-        List(s"$v = $obj.$attr", s"put_int($path + '.size', len($v))", s"for $i, $e in enumerate($v):") ++
-          ind(pyLeaf(dt, enc, e, s"$path + '[' + str($i) + ']'"))
+        val elemBody = dt match {
+          case st: SwitchType =>
+            val ep = s"$path + '[' + str($i) + ']'"
+            val arms = cc.switchVariants(st).map { case (vt, n) =>
+              val test = vt match {
+                case ut: UserType => s"type($e).__qualname__ == '${pyClassName(ut.classSpec.get)}'"
+                case _: BytesType => s"isinstance($e, bytes)"
+                case _ => s"isinstance($e, str)"
+              }
+              (test, List(s"put_line($ep + '.case', '$n')") ++ pyLeaf(vt, encodingOf(cs, m, vt), e, ep))
+            }
+            arms.zipWithIndex.flatMap { case ((t, body), k) => List(s"${if (k == 0) "if" else "elif"} $t:") ++ ind(body) } ++
+              List("else:", s"   raise AssertionError('unexpected case ' + type($e).__qualname__)")
+          case _ => pyLeaf(dt, enc, e, s"$path + '[' + str($i) + ']'")
+        }
+        List(s"$v = $obj.$attr", s"put_int($path + '.size', len($v))", s"for $i, $e in enumerate($v):") ++ ind(elemBody)
       case a: AttrSpec if a.dataType.isInstanceOf[SwitchType] =>
         val st = a.dataType.asInstanceOf[SwitchType]
         if (st.cases.values.forall(isIntCase))

@@ -541,6 +541,41 @@ subscript of a repetition of structures, bytes or strings, `x[_index - 1]`
 included: such an access would parse the elements before it again for each
 element.
 
+#### Elements whose type depends on a value
+
+A repeated field with `switch-on` has a cursor like the others. The element is a variant record of the visible
+type `X_Element`, with the kinds `X_Is_<Case>` and `X_Is_None`, `X_Case (Element)` and `X_As_<Case> (Element)` as for
+a field of such a type (see "Types that depend on a value"), and the functions `Valid (Element)` (where a case is a
+structure) and `Belongs_To (Element, Buffer)` (where a case holds a slice). `Next` and `Get_X` deliver it. The record
+is wrapped in one without a discriminant, so that a procedure with an `out` parameter of the type may assign any case.
+
+The value that is switched on is evaluated once per element, in the procedure of the body that parses it, so `_index`
+is the number of the element and `codes[_index]` is the code of an earlier repetition at the same number. A switch on
+an earlier field or on `_index` itself is the same. The cases are chosen as for a field (`case`, or `if` for a
+negative choice, strings and bytes compared one after the other).
+
+What the other targets do, and so what is generated:
+
+- Every other target reads each element with the same `if`/`elif` chain and appends what it read. An element for
+  which no case applies is appended as the bytes of the size, if the field has one (the compiler adds that case
+  itself): `else: self.body.append(self._io.read_bytes(4))`, which is `X_Is_Bytes` here. Without a size and without a
+  `_` case nothing is appended at all, so the elements after it are numbered one lower and `x.size` is smaller than
+  the count. `Parse` counts every turn of its loop, so such a description is rejected with an error that says so.
+- A switch whose cases are all integers has no type for the elements and is rejected; `valid` on a repetition of a
+  field of this kind is rejected as it is for structures.
+- A case that is the type itself, a `process` in a case and a float in `switch-on` are rejected as for a field.
+
+A case that has a size reads at least that many bytes, so a repetition whose cases all have a size that is a number and
+that has a `_` case or a size on the field (which gives the `_` case) is bounded by the data like any other whose
+elements read a byte. A switch with a case that may read nothing (a type without fields, a size from an expression) is
+treated as elements that may read nothing: with a count from the data, `Parse` and `Get_X` end at the first element that
+reads nothing, and the description is rejected if the value that is switched on uses `_index` too (the elements after an
+empty one are then not all the same).
+
+Cost: as for a repetition of structures, plus the selection of the case once per element (a `case` on an integer or a
+few comparisons); `T` is no larger, since the elements are not kept (`x.first` of such a field is rejected, with the
+message that the type of the elements depends on a value).
+
 #### Values of a whole repetition in expressions
 
 `x.size` is the number of elements. `x.first`, `x.last` and `x[k]` with a constant `k` are an element and have no value

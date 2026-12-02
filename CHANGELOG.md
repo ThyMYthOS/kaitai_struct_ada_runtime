@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Elements whose type depends on a value.** A repeated field with `switch-on`
+  is generated (`switch_repeat_expr`, `switch_repeat_expr_invalid`): the element
+  is a variant record `X_Element` with `X_Case` and `X_As_<Case>`, which `Next`
+  and `Get_X` deliver; the value may use `_index` (`codes[_index]`). A switch
+  with no `_` case and no size, and one whose cases are all integers, are
+  rejected with an error that names it. With `--read-write` the elements are
+  written as they were parsed.
+
 ## 0.3.0 (2026-12-02)
 
 The compiler backend generates floating-point expressions, elements of

@@ -91,7 +91,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   /** A repeated member */
   private case class AArr(cs: ClassSpec, obj: String, a: AttrLikeSpec, buf: String) extends AV
   /** A member whose type depends on a value */
-  private case class ASwitch(cs: ClassSpec, obj: String, a: AttrSpec, st: SwitchType, buf: String) extends AV
+  private case class ASwitch(cs: ClassSpec, obj: String, a: AttrLikeSpec, st: SwitchType, buf: String) extends AV
   /** The stream the root was parsed from */
   private case class AIo(code: String) extends AV
   /** A member of a value of an opaque type, read with the accessor that the hand-written package is assumed to have; its type is not known */
@@ -511,6 +511,14 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
           case et: EnumType => AInt(s"$pkg.$nm ($obj, $buf, $ix)", adaInt(et.basedOn), et.enumSpec)
           case _ => AInt(s"$pkg.$nm ($obj, $buf, $ix)", adaInt(dt), None)
         }
+      case None if dt.isInstanceOf[SwitchType] =>
+        // the element is a variant record, and `as<type>` takes the case; its accessors have the element as the object
+        val e = ctx.name("E")
+        val st = dt.asInstanceOf[SwitchType]
+        useType(s"$pkg.${bs}_Kind")
+        ctx.step(List(s"$e : $pkg.${bs}_Element;"), List(s"$pkg.Get_$bs ($obj, $buf, $ix, $e);"))
+        if (variants(st).exists(_._1.isInstanceOf[UserType])) ctx.need(s"$pkg.Valid ($e)")
+        ASwitch(cs, e, a, st, buf)
       case None =>
         val e = ctx.name("E")
         ctx.step(List(s"$e : ${storedAda(dt)};"), List(s"$pkg.Get_$bs ($obj, $buf, $ix, $e);"))

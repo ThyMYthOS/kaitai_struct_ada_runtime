@@ -2994,16 +2994,28 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val dt = a.dataType
     if (AdaTranslator.fixedElement(dt).isDefined)
       return List(s"${KW}Write_Bytes (Target, W, Buffer (This.$nm.First .. This.$nm.Last));")
+    val switchOf: Option[SwitchType] = dt match { case st: SwitchType => Some(st); case _ => None }
     val (elT, elPkg) = dt match {
       case ut: UserType => (userPkg(ut) + ".T", qualOf(ut.classSpec.get))
+      case _: SwitchType => (s"${bs}_Element", "")
       case _: BytesType | _: StrType => (KT + "Slice", "")
       case _: BitsType | _: BitsType1 | EnumType(_, _, _: BitsType) => (bitsElementType(bs, dt), "")
       case other => throw new AdaUnsupported(s"repetition of $other")
     }
-    val isSlice = !dt.isInstanceOf[UserType]
+    val swValid = switchOf.exists(st => switchVariants(st).exists(_._1.isInstanceOf[UserType]))
+    val isSlice = !dt.isInstanceOf[UserType] && (switchOf.isEmpty || !swValid)
     val indexed = indexUsers.contains(a.path.mkString("/"))
     tr.indexCode = if (indexed) Some("Number") else None
-    val body = try writeValue(dt, "Element", rc) finally tr.indexCode = None
+    val body = try {
+      switchOf match {
+        case Some(st) =>
+          val branches = switchVariants(st).flatMap { case (vt, n) =>
+            List(s"when ${bs}_Is_$n =>") ++ ind(writeValue(vt, s"Element.Value.$n", rc))
+          }
+          List("case Element.Value.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
+        case None => writeValue(dt, "Element", rc)
+      }
+    } finally tr.indexCode = None
     // the number is kept only where what is written needs it
     val usesIndex = indexed && body.exists(_.contains("Number"))
     val cur = s"${bs}_Cursor"
@@ -3609,30 +3621,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case _ => false
   }
 
-  private def genSwitch(cs: ClassSpec, a: AttrSpec, st: SwitchType, o: Out, rc: RC): Unit = {
-    val nm = plain(idRaw(a.id))
-    val bs = base(idRaw(a.id))
-    val cases = st.cases.toList
-    a.valid.foreach { v =>
-      if (!cases.forall(c => isIntCase(c._2)))
-        unsupported("`valid` on a field whose type depends on a value and has cases that are not integers")
-      if (!cases.exists(_._1 == SwitchType.ELSE_CONST))
-        unsupported("`valid` on a field whose type depends on a value and has no `_` case: the value does not exist where no case matches")
-      if (v.isInstanceOf[ValidationInEnum])
-        unsupported("`valid: in-enum` on a field whose type depends on a value")
-    }
-    if (cases.exists(c => AdaTranslator.hasProcess(c._2))) unsupported("`process` in a field whose type depends on a value")
-    if (cases.exists { case (_, ut: UserType) => ut.classSpec.get eq cs; case _ => false })
-      unsupported("a field whose type depends on a value and can be the type itself")
-    val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST).map(_._2)
-    val labeled = cases.filter(_._1 != SwitchType.ELSE_CONST)
-    val allInt = cases.forall(c => isIntCase(c._2))
-    val onT = T(st.on, rc, "On")
-    val (pre, hasName) = condParts(cs, a, o)
-    val k = idRaw(a.id)
-    val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")
-
-    // the way the cases are selected
+  /**
+    * The statements that select the case of `st` by the value of `onT` and run the branches (in order; None is the else
+    * branch).
+    */
+  private def switchChoose(st: SwitchType, onT: ATr, rc: RC, branches0: List[(Option[Ast.expr], List[String])]): List[String] = {
+    val labeled = st.cases.toList.filter(_._1 != SwitchType.ELSE_CONST)
     def labelCode(e: Ast.expr): String = {
       val t = T(e, rc)
       if (!t.isLiteral) throw new AdaUnsupported("case of a switch that is not a literal")
@@ -3695,6 +3689,35 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case other => throw new AdaUnsupported(s"switch on $other")
       }
     }
+
+    choose(branches0)
+  }
+
+  private def genSwitch(cs: ClassSpec, a: AttrSpec, st: SwitchType, o: Out, rc: RC): Unit = {
+    val nm = plain(idRaw(a.id))
+    val bs = base(idRaw(a.id))
+    val cases = st.cases.toList
+    a.valid.foreach { v =>
+      if (!cases.forall(c => isIntCase(c._2)))
+        unsupported("`valid` on a field whose type depends on a value and has cases that are not integers")
+      if (!cases.exists(_._1 == SwitchType.ELSE_CONST))
+        unsupported("`valid` on a field whose type depends on a value and has no `_` case: the value does not exist where no case matches")
+      if (v.isInstanceOf[ValidationInEnum])
+        unsupported("`valid: in-enum` on a field whose type depends on a value")
+    }
+    if (cases.exists(c => AdaTranslator.hasProcess(c._2))) unsupported("`process` in a field whose type depends on a value")
+    if (cases.exists { case (_, ut: UserType) => ut.classSpec.get eq cs; case _ => false })
+      unsupported("a field whose type depends on a value and can be the type itself")
+    val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST).map(_._2)
+    val labeled = cases.filter(_._1 != SwitchType.ELSE_CONST)
+    val allInt = cases.forall(c => isIntCase(c._2))
+    val onT = T(st.on, rc, "On")
+    val (pre, hasName) = condParts(cs, a, o)
+    val k = idRaw(a.id)
+    val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")
+
+    // the way the cases are selected
+    def choose(branches: List[(Option[Ast.expr], List[String])]): List[String] = switchChoose(st, onT, rc, branches)
 
     if (allInt) {
       // one component of the widest type
@@ -3852,11 +3875,31 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
   }
 
-  private def variantBranch(dt: DataType, nm: String, bs: String, vn: String, rc: RC): List[String] = {
+  private def variantBranch(dt: DataType, nm: String, bs: String, vn: String, rc: RC, into: String = ""): List[String] = {
     val ty = dt match { case ut: UserType => userPkg(ut) + ".T"; case _ => KT + "Slice" }
     val v = "Value"
     val reads = readValue(dt, v, rc, defaultTarget = true)
-    List("declare", s"   $v : $ty;", "begin") ++ ind(reads ++ List(s"This.$nm := (Kind => ${bs}_Is_$vn, $vn => $v);")) ++ List("end;")
+    val target = if (into.isEmpty) s"This.$nm" else into
+    List("declare", s"   $v : $ty;", "begin") ++ ind(reads ++ List(s"$target := (Kind => ${bs}_Is_$vn, $vn => $v);")) ++ List("end;")
+  }
+
+  /**
+    * The statements that read one element of a repetition whose type depends on a value into `target`, a variant record
+    * of the type `<bs>_Element`: the case is chosen by the value of `switch-on` (in which `_index` is the number of the
+    * element) and the element holds what that case read, or nothing where no case applies.
+    */
+  private def readSwitchElement(st: SwitchType, bs: String, target: String, rc: RC): List[String] = {
+    val cases = st.cases.toList
+    val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST).map(_._2)
+    val labeled = cases.filter(_._1 != SwitchType.ELSE_CONST)
+    val variants = switchVariants(st)
+    def variantOf(dt: DataType): String = variants.find(_._1 == dt).get._2
+    val onT = T(st.on, rc, "On")
+    val branches: List[(Option[Ast.expr], List[String])] =
+      labeled.map { case (k, dt) => (Some(k), variantBranch(dt, "", bs, variantOf(dt), rc, target)) } ++
+        elseCase.toList.map(dt => (None, variantBranch(dt, "", bs, variantOf(dt), rc, target))) ++
+        (if (elseCase.isEmpty) List((None, List(s"$target := (Kind => ${bs}_Is_None);"))) else Nil)
+    switchChoose(st, onT, rc, branches)
   }
 
   // ------------------------------------------------------------------ repeats
@@ -3904,6 +3947,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case ut: UserType if ut.classSpec.exists(c => (c eq cs) || reaches(c, cs)) =>
         Some("its type contains the type that has the repetition, so the record could not hold one")
       case EnumType(_, _, _: BitsType) => Some("the elements are enumerations over bit fields")
+      case _: SwitchType => Some("the type of the elements depends on a value")
       case _ => None
     }
 
@@ -3924,6 +3968,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case _: UserType => genRepeatCursor(cs, a, dt, rep, pre, hasOpt, comment, o, rc)
           case _: BytesType | _: StrType => genRepeatCursor(cs, a, dt, rep, pre, hasOpt, comment, o, rc)
           case _: BitsType | _: BitsType1 | EnumType(_, _, _: BitsType) => genRepeatCursor(cs, a, dt, rep, pre, hasOpt, comment, o, rc)
+          case _: SwitchType => genRepeatCursor(cs, a, dt, rep, pre, hasOpt, comment, o, rc)
           case other => throw new AdaUnsupported(s"repetition of $other")
         }
     }
@@ -4075,8 +4120,24 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
   }
 
+  /** The least number of bytes that a case of a switch reads: a size that is a number counts, as for a field of its own */
+  private def caseMinBytes(dt: DataType): Int = {
+    def sized(bt: BytesType): Option[Int] = bt match {
+      case BytesLimitType(Ast.expr.IntNum(n), _, _, _, _) => Some(n.min(1 << 20).toInt)
+      case _ => None
+    }
+    dt match {
+      case bt: BytesType => sized(bt).getOrElse(0)
+      case StrFromBytesType(bt, _, _) => sized(bt).getOrElse(0)
+      case ut: UserTypeFromBytes => sized(ut.bytes).getOrElse(0)
+      case other => minBytes(other)
+    }
+  }
+
   private def mayBeEmpty(dt: DataType): Boolean = dt match {
     case _: BitsType | _: BitsType1 | EnumType(_, _, _: BitsType) => false
+    // every case reads at least a byte, and there is one for each value
+    case st: SwitchType => !(st.cases.contains(SwitchType.ELSE_CONST) && st.cases.values.forall(caseMinBytes(_) >= 1))
     case _ => minBytes(dt) == 0
   }
 
@@ -4100,18 +4161,46 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val bs = base(idRaw(a.id))
     val k = idRaw(a.id)
     val there = hasOpt.toList.map(h => s"Requires that it is there ($h)")
-    val isSlice = !dt.isInstanceOf[UserType]
+    // a type that depends on a value: the element is a variant record, `X_Element`, of the case that the value chose
+    val switchOf: Option[SwitchType] = dt match { case st: SwitchType => Some(st); case _ => None }
+    switchOf.foreach { st =>
+      val cases = st.cases.toList
+      if (cases.forall(c => isIntCase(c._2)))
+        unsupported("repetition of a field whose type depends on a value and has only integer cases: the elements would have no type of their own")
+      if (!cases.exists(_._1 == SwitchType.ELSE_CONST))
+        unsupported("repetition of a field whose type depends on a value, with no `_` case and no size: the other targets leave out an element that no case names, so the elements would not be numbered as the loop counts them")
+      if (cases.exists(c => AdaTranslator.hasProcess(c._2))) unsupported("`process` in a repetition of a field whose type depends on a value")
+      if (cases.exists { case (_, ut: UserType) => ut.classSpec.get eq cs; case _ => false })
+        unsupported("a repetition of a field whose type depends on a value and can be the type itself")
+      if (exprHasFloat(st.on)) unsupported("a float in the `switch-on` of a repetition")
+      // the other targets evaluate it with the elements up to the current one in the field; here the field is whole or empty then
+      if (namesField(cs, st.on :: cases.flatMap(c => dtExprs(c._2)), a))
+        unsupported(s"`switch-on` or an argument of a case of the repeated field `${idRaw(a.id)}` that uses the field itself (its size or one of its elements)")
+    }
+    val variants: List[(DataType, String)] = switchOf.map(switchVariants).getOrElse(Nil)
+    val isSwitch = switchOf.isDefined
+    val swBelongCases = variants.collect {
+      case (ut: UserType, n) if hasBelongs(ut.classSpec.get) => s"when ${bs}_Is_$n => ${userPkg(ut)}.Belongs_To (Element.Value.$n, Buffer)"
+      case (_: BytesType | _: StrType, n) => s"when ${bs}_Is_$n => ${KT}Within (Element.Value.$n, Buffer)"
+    }
+    val swBelongs = swBelongCases.nonEmpty
+    val swValid = variants.collect { case (ut: UserType, n) => (userPkg(ut), n) }
+    val isSlice = !dt.isInstanceOf[UserType] && !isSwitch
     // a bit field: the element is an integer or a boolean, and the stream of the cursor carries the bit position
     val isScalar = dt match { case _: BitsType | _: BitsType1 | EnumType(_, _, _: BitsType) => true; case _ => false }
     opTypes += "Length"
     val selfElem = dt match { case ut: UserType => ut.classSpec.get eq cs; case _ => false }
     val (elT, elPkg, elBelongs) = dt match {
+      case _: SwitchType => (s"${bs}_Element", "", swBelongs)
       case ut: UserType if selfElem => ("T", "", true)
       case ut: UserType => (userPkg(ut) + ".T", userPkg(ut) + ".", hasBelongs(ut.classSpec.get))
       case _ if isScalar => (bitsElementType(bs, dt), "", false)
       case _ => (KT + "Slice", "", true)
     }
-    def valid(x: String) = if (isSlice) s"${KS}OK (S)" else s"${elPkg}Valid ($x)"
+    def valid(x: String) =
+      if (isSlice || (isSwitch && swValid.isEmpty)) s"${KS}OK (S)"
+      else if (isSwitch) s"(${KS}OK (S) and then Valid ($x))"
+      else s"${elPkg}Valid ($x)"
     val cur = s"${bs}_Cursor"
     o.comps += s"${bs}_Io : ${KS}Stream;"
     o.comps += s"${bs}_Count : ${KT}Length := 0;"
@@ -4151,7 +4240,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val inHelperRc = RC("S", if (storesOrder(cs)) "This.Order" else "", elScope, a.path)
     tr.iterator = None
     tr.indexCode = Some("Index"); tr.usedIndex = false; tr.sliceUses.clear()
-    val elemStmts0 = try readValue(dt, "Element", inHelperRc, defaultTarget = true) finally tr.indexCode = None
+    val elemStmts0 = try {
+      switchOf match {
+        case Some(st) => readSwitchElement(st, bs, "Element.Value", inHelperRc)
+        case None => readValue(dt, "Element", inHelperRc, defaultTarget = true)
+      }
+    } finally tr.indexCode = None
     // the slices of This that the element decodes from: they must lie in the buffer
     val elemSlices = tr.sliceUses.toList.sorted
     tr.sliceUses.clear()
@@ -4169,18 +4263,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ =>
     }
     val elemValid = if (selfElem) "Valid" else s"${elPkg}Valid"
+    val noValid = isSlice || (isSwitch && swValid.isEmpty)
     val elemTag =
       if (isScalar) "The element. If it could not be read, Has_Element (Position) is False afterwards"
       else if (isSlice) "The element, a slice of Buffer. If it could not be read, Has_Element (Position) is False afterwards"
+      else if (isSwitch) "The element, of the case that its value chose. If it could not be parsed, Has_Element (Position) is False afterwards"
       else "The element. If it could not be parsed it is not valid, and Has_Element (Position) is False afterwards"
     // an element may read nothing: the count can be far larger than the data
     val emptyElems = rep.isInstanceOf[RepeatExpr] && mayBeEmpty(dt) && !usesIndex
     val nextDoc = render(List(P("Parses the element at Position and moves Position to the next one:"), Gap)) ++
       List(s"Position := ${bs}_First (V);", "while Has_Element (Position) loop", "   Next (V, Buffer, Position, Element);") .map("--     " + _) ++
-      (if (isSlice) Nil else List(s"   exit when not $elemValid (Element);").map("--     " + _)) ++
+      (if (noValid) Nil else List(s"   exit when not $elemValid (Element);").map("--     " + _)) ++
       List("   ...", "end loop;").map("--     " + _) ++
       render(List(Gap, P(
-        if (isSlice) "Parse has accepted every element, and an element is read again as long as the buffer has not changed"
+        if (noValid) "Parse has accepted every element, and an element is read again as long as the buffer has not changed"
         else "Parse has accepted every element, and an element is accepted again as long as the buffer has not changed. That is not proven, so check that Element is valid."))) ++
       (if (emptyElems) render(List(Gap, P(s"An element may read nothing, and the count is the one in the data, so the loop runs as often as ${bs}_Count (This) says, which can be far more often than the data are long."))) else Nil) ++
       tag("param", "This", "The value that has the repetition") ++
@@ -4192,8 +4288,73 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       tag("param", "This", "The value that has the repetition") ++
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
       tag("param", "Index", s"The number of the element, less than ${bs}_Count (This)") ++
-      tag("param", "Element", if (isScalar) "The element" else if (isSlice) "The element, a slice of Buffer" else "The element. If it could not be parsed it is not valid")
+      tag("param", "Element", if (isScalar) "The element" else if (isSlice) "The element, a slice of Buffer" else if (isSwitch) "The element, of the case that its value chose" else "The element. If it could not be parsed it is not valid")
     def one(text: String*): List[String] = render(List(P(sentences(text.toList))))
+    // an element whose type depends on a value is a record with variants, as the field would be
+    switchOf.foreach { st =>
+      val none = s"${bs}_Is_None"
+      val kindT = s"${bs}_Kind"
+      val kindTags = variants.flatMap { case (vt, n) =>
+        val keys = st.cases.toList.filter(_._2 == vt).map(c => caseKey(c._1))
+        val cased = if (keys.nonEmpty && keys.forall(_.isDefined)) s", ${if (keys.size == 1) "case" else "cases"} ${keys.flatten.mkString(", ")}" else ""
+        tag("enum", s"${bs}_Is_$n", s"${whatIs(vt)}$cased")
+      } ++ tag("enum", none,
+        if (st.cases.toList.exists(_._1 == SwitchType.ELSE_CONST)) "never in a valid value, since the `_` case applies where no other does"
+        else "no case applies to the value that is switched on, and nothing is read for the element")
+      o.pub ++= ind(render(List(P(s"What an element of the repeated field ${q(k)} is"))) ++ kindTags ++
+        List(s"type $kindT is (${(variants.map { case (_, n) => s"${bs}_Is_$n" } :+ none).mkString(", ")});", ""))
+      o.pub ++= ind(render(List(P(s"An element of the repeated field ${q(k)}, whose type depends on a value: what the case that applies to it read"))) ++
+        List(s"type $elT is private;", ""))
+      val validPre = if (swValid.isEmpty) "" else s"Valid (Element) and then "
+      if (swValid.nonEmpty) {
+        o.pub ++= ind(render(List(P("True if the element holds no structure that is not valid"))) ++
+          List(s"function Valid (Element : $elT) return Boolean;", ""))
+        o.privFuncs ++= List(s"function Valid (Element : $elT) return Boolean",
+          s"is (case Element.Value.Kind is ${(swValid.map { case (pkg, n) => s"when ${bs}_Is_$n => $pkg.Valid (Element.Value.$n)" } :+ "when others => True").mkString(", ")});", "")
+      }
+      if (swBelongs) {
+        o.pub ++= ind(render(List(P("True if everything in the element that refers to the buffer lies within Buffer"))) ++
+          List(s"function Belongs_To (Element : $elT; Buffer : ${KT}Bytes) return Boolean;", ""))
+        o.privFuncs ++= List(s"function Belongs_To (Element : $elT; Buffer : ${KT}Bytes) return Boolean",
+          s"is (case Element.Value.Kind is ${(swBelongCases :+ "when others => True").mkString(", ")});", "")
+      }
+      o.pub ++= ind(render(List(P(s"What the element is"))) ++
+        List(s"function ${bs}_Case (Element : $elT) return $kindT;", ""))
+      o.privFuncs ++= List(s"function ${bs}_Case (Element : $elT) return $kindT", "is (Element.Value.Kind);", "")
+      variants.foreach { case (vt, n) =>
+        val (ty, post) = vt match {
+          case ut: UserType => (userPkg(ut) + ".T", s", Post => ${userPkg(ut)}.Valid (${bs}_As_$n'Result)")
+          case _ => (KT + "Slice", "")
+        }
+        val asWhat = vt match {
+          case _: UserType => whatIs(vt)
+          case _ => s"${whatIs(vt)}, as a slice of the buffer"
+        }
+        o.pub ++= ind(render(List(P(s"The element as $asWhat. Requires that ${bs}_Case (Element) = ${bs}_Is_$n"))) ++
+          List(s"function ${bs}_As_$n (Element : $elT) return $ty", s"with Pre => ${validPre}${bs}_Case (Element) = ${bs}_Is_$n$post;", ""))
+        o.privFuncs ++= List(s"function ${bs}_As_$n (Element : $elT) return $ty", s"is (Element.Value.$n);", "")
+      }
+      val rec = ListBuffer[String]()
+      val varT = s"${bs}_Variant"
+      rec += s"type $varT (Kind : $kindT := $none) is record"
+      rec += "   case Kind is"
+      variants.foreach { case (vt, n) =>
+        rec += s"      when ${bs}_Is_$n =>"
+        rec += s"         $n : ${vt match { case ut: UserType => userPkg(ut) + ".T"; case _ => KT + "Slice" }};"
+        rec += ""
+      }
+      rec += s"      when $none =>"
+      rec += "         null;"
+      rec += "   end case;"
+      rec += "end record;"
+      rec += ""
+      // a record without a discriminant holds it, so that the procedures that deliver an element may assign any case
+      rec += s"type $elT is record"
+      rec += s"   Value : $varT;"
+      rec += "end record;"
+      rec += ""
+      o.privTypes ++= rec
+    }
     o.pub ++= ind(
       describe(List(s"Number of elements of the repeated field ${q(k)}"), doc,
         List(s"The elements are not kept in This: Parse has gone over them once, and ${bs}_First with Next, or Get_$bs, parse them again from the buffer") ++ there) ++
@@ -4244,7 +4405,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       (if (usesIndex) s"Index : ${KT}Length; " else "") + s"Element : out $elT"
     val callThis = if (usesThis) "This, " else ""
     def callIndex(code: String) = if (usesIndex) s"$code, " else ""
-    val postElem = s"${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S)" + (if (isSlice) "" else s" and then (if ${valid("Element")} then ${KS}OK (S))") +
+    val postElem = s"${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S)" + (if (isSlice || isSwitch) "" else s" and then (if ${valid("Element")} then ${KS}OK (S))") +
       (if (elBelongs) s" and then ${if (isSlice) KT + "Within" else elPkg + "Belongs_To"} (Element, Buffer)" else "")
     def elemCall(stream: String, index: String): String =
       if (needsHelper) s"$helper (Buffer, $stream, ${callThis}${callIndex(index)}Element);"
@@ -4253,7 +4414,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.bodyBefore ++= List(s"--  Parse one element of $nm", s"procedure $helper ($helperParams)", "with", s"  Pre  => ${KS}Is_Valid (S, Buffer)" + elemSlices.map(x => s" and then ${KT}Within ($x, Buffer)").mkString + ",") ++
         (if (selfElem) List(s"  Post => $postElem,", "  Subprogram_Variant => (Decreases => This.Depth, Decreases => 0);", "") else List(s"  Post => $postElem;", ""))
       val declLines = elScope.decls.toList ++ (if (elScope.bit) List(s"Bit : ${KT}U64;") else Nil)
-      val body = elemStmts0
+      // where the value that is switched on may be undefined the element is set before, so that it is defined whatever happens
+      val body = (if (isSwitch && elScope.needsInit) List("Element := (others => <>);") else Nil) ++ elemStmts0
       val unref = if (body.exists(_.contains("Buffer"))) Nil else List("pragma Warnings (Off, Buffer);")
       o.bodyBefore ++= List(s"procedure $helper ($helperParams) is") ++ ind(declLines ++ unref) ++ List("begin") ++ ind(body) ++ List(s"end $helper;", "")
     }

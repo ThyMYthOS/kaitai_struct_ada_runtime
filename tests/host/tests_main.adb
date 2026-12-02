@@ -10,6 +10,7 @@ with Float_Steps_Tests;
 with Repeat_Bits_Use_Tests;
 with Repeat_Elements_Tests;
 with Repeat_Second_Tests;
+with Repeat_Switch_Tests;
 with Test_Support;
 
 procedure Tests_Main is
@@ -21,6 +22,7 @@ begin
    Repeat_Bits_Use_Tests.Run;
    Repeat_Elements_Tests.Run;
    Repeat_Second_Tests.Run;
+   Repeat_Switch_Tests.Run;
    All_Tests;
    if Test_Support.Failures > 0 then
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);

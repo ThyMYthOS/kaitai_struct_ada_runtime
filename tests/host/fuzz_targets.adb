@@ -31,6 +31,7 @@ with Params_Def;
 with Position_Abs;
 with Repeat_Bits;
 with Repeat_Elements;
+with Repeat_Switch;
 with Repeat_Eos_U4;
 with Repeat_Index;
 with Repeat_N_Empty;
@@ -177,6 +178,31 @@ package body Fuzz_Targets is
      (16#03#, 16#00#, 16#00#, 16#00#, 16#02#, 16#00#, 16#01#, 16#61#, 16#62#, 16#63#, 16#11#, 16#22#, 16#22#);
 
    Repeat_Valid_Data : constant Bytes := (16#4B#, 16#53#, 16#4B#, 16#53#, 16#01#, 16#02#, 16#03#, 16#04#);
+
+   Repeat_Switch_Data : constant Bytes :=
+     (16#02#,
+      16#00#,
+      16#00#,
+      16#00#,
+      16#01#,
+      16#02#,
+      16#11#,
+      16#22#,
+      16#33#,
+      16#44#,
+      16#55#,
+      16#66#,
+      16#01#,
+      16#02#,
+      16#00#,
+      16#00#,
+      16#00#,
+      16#71#,
+      16#72#,
+      16#73#,
+      16#81#,
+      16#82#,
+      16#83#);
 
    Repeat_Elements_Data : constant Bytes :=
      (16#03#,
@@ -330,6 +356,9 @@ package body Fuzz_Targets is
 
          when Repeat_Elements_Parser           =>
             return Repeat_Elements_Data;
+
+         when Repeat_Switch_Parser             =>
+            return Repeat_Switch_Data;
 
          when Repeat_Valid_Parser              =>
             return Repeat_Valid_Data;
@@ -723,6 +752,38 @@ package body Fuzz_Targets is
          Count (Fields, Repeat_Elements.W_Last_Len (R, Input) = Repeat_Elements.Second_Word_Len (R, Input));
       end if;
    end Run_Repeat_Elements;
+
+   --  Walk the first items with the cursor and by index, and the last extra by index, which stops at the first that
+   --  reads nothing
+   procedure Run_Repeat_Switch (Input : Bytes; Fields : out Natural);
+
+   procedure Run_Repeat_Switch (Input : Bytes; Fields : out Natural) is
+      use Repeat_Switch;
+      S     : Stream := Open (Input);
+      R     : Repeat_Switch.T;
+      Where : Items_Cursor;
+      Item  : Items_Element;
+      Extra : Extras_Element;
+   begin
+      Fields := 0;
+      Repeat_Switch.Parse (R, Input, S);
+      pragma Assert (Repeat_Switch.Valid (R) = OK (S));
+      if not Repeat_Switch.Valid (R) then
+         return;
+      end if;
+      Fields := 1;
+      pragma Assert (Repeat_Switch.Belongs_To (R, Input));
+      Where := Items_First (R);
+      while Has_Element (Where) loop
+         Next (R, Input, Where, Item);
+         pragma Assert (Valid (Item));
+         Count (Fields, Items_Case (Item) = Items_Is_Small);
+      end loop;
+      if Extras_Count (R) > 0 then
+         Get_Extras (R, Input, Extras_Count (R) - 1, Extra);
+         Count (Fields, Valid (Extra) and then Extras_Case (Extra) = Extras_Is_Nothing);
+      end if;
+   end Run_Repeat_Switch;
 
    procedure Run_Repeat_N_Empty is new Run_Parse_Only (Repeat_N_Empty.T, Repeat_N_Empty.Parse, Repeat_N_Empty.Valid);
    procedure Run_Repeat_Eos_U4 is new Run_Parse_Only (Repeat_Eos_U4.T, Repeat_Eos_U4.Parse, Repeat_Eos_U4.Valid);
@@ -1233,6 +1294,9 @@ package body Fuzz_Targets is
 
          when Repeat_Elements_Parser           =>
             Run_Repeat_Elements (Input, Fields);
+
+         when Repeat_Switch_Parser             =>
+            Run_Repeat_Switch (Input, Fields);
 
          when Repeat_Eos_U4_Parser             =>
             Run_Repeat_Eos_U4 (Input, Fields);

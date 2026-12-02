@@ -31,6 +31,7 @@ with Params_Def;
 with Position_Abs;
 with Repeat_Bits;
 with Repeat_Elements;
+with Repeat_Instance;
 with Repeat_Switch;
 with Repeat_Eos_U4;
 with Repeat_Index;
@@ -178,6 +179,28 @@ package body Fuzz_Targets is
      (16#03#, 16#00#, 16#00#, 16#00#, 16#02#, 16#00#, 16#01#, 16#61#, 16#62#, 16#63#, 16#11#, 16#22#, 16#22#);
 
    Repeat_Valid_Data : constant Bytes := (16#4B#, 16#53#, 16#4B#, 16#53#, 16#01#, 16#02#, 16#03#, 16#04#);
+
+   Repeat_Instance_Data : constant Bytes :=
+     (16#0C#,
+      16#00#,
+      16#00#,
+      16#00#,
+      16#04#,
+      16#00#,
+      16#00#,
+      16#00#,
+      16#02#,
+      16#00#,
+      16#00#,
+      16#00#,
+      16#11#,
+      16#11#,
+      16#11#,
+      16#11#,
+      16#22#,
+      16#22#,
+      16#22#,
+      16#22#);
 
    Repeat_Switch_Data : constant Bytes :=
      (16#02#,
@@ -359,6 +382,9 @@ package body Fuzz_Targets is
 
          when Repeat_Switch_Parser             =>
             return Repeat_Switch_Data;
+
+         when Repeat_Instance_Parser           =>
+            return Repeat_Instance_Data;
 
          when Repeat_Valid_Parser              =>
             return Repeat_Valid_Data;
@@ -784,6 +810,36 @@ package body Fuzz_Targets is
          Count (Fields, Valid (Extra) and then Extras_Case (Extra) = Extras_Is_Nothing);
       end if;
    end Run_Repeat_Switch;
+
+   --  The instances with `repeat`: the outcome says what Remaining means, and a cursor that is walked takes at most
+   --  as many steps as there are entries that read a byte
+   procedure Run_Repeat_Instance (Input : Bytes; Fields : out Natural);
+
+   procedure Run_Repeat_Instance (Input : Bytes; Fields : out Natural) is
+      use Repeat_Instance;
+      S       : Stream := Open (Input);
+      R       : Repeat_Instance.T;
+      Where   : Entries_Cursor;
+      Slot    : Slice;
+      Outcome : Status_Kind;
+   begin
+      Fields := 0;
+      Repeat_Instance.Parse (R, Input, S);
+      pragma Assert (Repeat_Instance.Valid (R) = OK (S));
+      if not Repeat_Instance.Valid (R) then
+         return;
+      end if;
+      Fields := 1;
+      pragma Assert (Repeat_Instance.Belongs_To (R, Input));
+      Entries (R, Input, Where, Outcome);
+      pragma Assert (Outcome = Success or else not Has_Element (Where));
+      if Outcome = Success and then Remaining (Where) <= 64 then
+         while Has_Element (Where) loop
+            Next (R, Input, Where, Slot);
+            Count (Fields, Size (Slot) = 0);
+         end loop;
+      end if;
+   end Run_Repeat_Instance;
 
    procedure Run_Repeat_N_Empty is new Run_Parse_Only (Repeat_N_Empty.T, Repeat_N_Empty.Parse, Repeat_N_Empty.Valid);
    procedure Run_Repeat_Eos_U4 is new Run_Parse_Only (Repeat_Eos_U4.T, Repeat_Eos_U4.Parse, Repeat_Eos_U4.Valid);
@@ -1297,6 +1353,9 @@ package body Fuzz_Targets is
 
          when Repeat_Switch_Parser             =>
             Run_Repeat_Switch (Input, Fields);
+
+         when Repeat_Instance_Parser           =>
+            Run_Repeat_Instance (Input, Fields);
 
          when Repeat_Eos_U4_Parser             =>
             Run_Repeat_Eos_U4 (Input, Fields);

@@ -272,6 +272,28 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
         else if (cc.valueInstanceHasGuard(cs, v))
           List(s"if $has ($args) then") ++ ind(leaf) ++ List("else", s"   Fail (\"undefined \" & $path);", "end if;")
         else leaf
+      case p: ParseInstanceSpec if p.cond.repeat != NoRepeat && cc.instanceNotKept(cs, p).isEmpty =>
+        // Parse kept the elements, which are of a fixed size and in a slice
+        adaRepeat(cs, p, obj, buf, path)
+      case p: ParseInstanceSpec if p.cond.repeat != NoRepeat =>
+        // a procedure checks all elements and gives the position of the first
+        val pos = nm("Pos")
+        val o = nm("Outcome")
+        val e = nm("E")
+        val i = nm("I")
+        val elemPath = s"$path & \"[\" & Img ($i) & \"]\""
+        val leaf = blk(List(s"$pos : $pkg.${bs}_Cursor;", s"$o : ${KT}Status_Kind;", s"$e : ${storedAda(p.dataType)};", s"$i : ${KT}Length := 0;"), List(
+          s"$pkg.$mname ($obj, $buf, $pos, $o);",
+          s"if $o /= ${KT}Success then",
+          s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
+          "else",
+          s"   Put_U ($path & \".size\", ${KT}U64 ($pkg.Remaining ($pos)));",
+          s"   while $pkg.Has_Element ($pos) and then not Failed loop") ++ ind(List(
+            s"$pkg.Next ($obj, $buf, $pos, $e);") ++ adaLeaf(p.dataType, e, buf, elemPath) ++ List(s"$i := $i + 1;"), 2) ++ List(
+          "   end loop;",
+          "end if;"))
+        if (p.cond.ifExpr.isDefined) List(s"if $has ($obj) then") ++ ind(leaf) ++ List("else") ++ ind(absent) ++ List("end if;")
+        else leaf
       case p: ParseInstanceSpec if cc.instanceNotKept(cs, p).isEmpty =>
         // Parse kept it, and the accessor is a function
         p.dataType match {
@@ -291,7 +313,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     }
   }
 
-  private def adaRepeat(cs: ClassSpec, a: AttrSpec, obj: String, buf: String, path: String): List[String] = {
+  private def adaRepeat(cs: ClassSpec, a: AttrLikeSpec, obj: String, buf: String, path: String): List[String] = {
     val pkg = pkgOf(cs)
     val bs = cc.memberBase(a.id)
     val mname = cc.memberName(cs, a.id)
@@ -486,6 +508,12 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
         // an instance of float type is an F64 in Ada, whatever width the type of the expression has in the compiler
         val vdt = vi.dataType match { case _: FloatType => CalcFloatType; case other => other }
         List(s"$v = $obj.$attr") ++ pyLeaf(vdt, encodingOf(cs, m, vi.dataType), v, path)
+      case pi: ParseInstanceSpec if pi.cond.repeat != NoRepeat =>
+        val e = nm("e")
+        val i = nm("i")
+        List(s"$v = $obj.$attr", s"if $v is None:", s"   put_absent($path)", "else:") ++ ind(
+          List(s"put_int($path + '.size', len($v))", s"for $i, $e in enumerate($v):") ++
+            ind(pyLeaf(pi.dataType, encodingOf(cs, m, pi.dataType), e, s"$path + '[' + str($i) + ']'")))
       case pi: ParseInstanceSpec =>
         List(s"$v = $obj.$attr") ++ pyLeaf(pi.dataType, encodingOf(cs, m, pi.dataType), v, path)
     }

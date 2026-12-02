@@ -88,8 +88,8 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   private case class ABytes(code: String, buf: String) extends AV
   private case class AStr(code: String, enc: String, buf: String) extends AV
   private case class AUser(cs: ClassSpec, code: String, buf: String) extends AV
-  /** A repeated member */
-  private case class AArr(cs: ClassSpec, obj: String, a: AttrLikeSpec, buf: String) extends AV
+  /** A repeated member; a parse instance that no expression of the `seq` needs has a cursor at its first element, `pos` */
+  private case class AArr(cs: ClassSpec, obj: String, a: AttrLikeSpec, buf: String, pos: Option[String] = None) extends AV
   /** A member whose type depends on a value */
   private case class ASwitch(cs: ClassSpec, obj: String, a: AttrLikeSpec, st: SwitchType, buf: String) extends AV
   /** The stream the root was parsed from */
@@ -234,6 +234,19 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
           case _: BytesType => ABytes(s"$pkg.$nm ($args)", buf)
           case _: StrType => AStr(s"$pkg.$nm ($args)", instanceEncoding(cs, v), buf)
           case other => nt(s"value instance of type $other")
+        }
+      case p: ParseInstanceSpec if p.cond.repeat != NoRepeat =>
+        val r = presence(p.cond.ifExpr.isDefined, obj)
+        if (r != null) return r
+        if (cc.instanceNotKept(cs, p).isEmpty) AArr(cs, obj, p, buf)
+        else {
+          // the procedure checks all elements and gives the cursor at the first
+          val pos = ctx.name("Pos")
+          val o = ctx.name("Outcome")
+          ctx.step(List(s"$pos : $pkg.${bs}_Cursor;", s"$o : ${KT}Status_Kind;"), List(s"$pkg.$nm ($obj, $buf, $pos, $o);"))
+          useType(KT + "Status_Kind")
+          ctx.need(s"$o = ${KT}Success")
+          AArr(cs, obj, p, buf, Some(pos))
         }
       case p: ParseInstanceSpec =>
         val r = presence(p.cond.ifExpr.isDefined, obj)
@@ -418,7 +431,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
       } else attribute(ctx, eval(ctx, v), attr)
     case Ast.expr.Subscript(v, i) =>
       eval(ctx, v) match {
-        case AArr(cs, obj, a, buf) => element(ctx, cs, obj, a, index(ctx, i), buf)
+        case AArr(cs, obj, a, buf, pos) => element(ctx, cs, obj, a, index(ctx, i), buf, pos)
         case ABytes(code, buf) =>
           val ix = index(ctx, i)
           ctx.need(s"$ix < ${KT}Size ($code)")
@@ -460,11 +473,11 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         case "eof" => usedLibs += "Streams"; ABool(s"Kaitai.Streams.Is_EOF ($s)")
         case _ => nt(s"`_io.$attr`")
       }
-    case AArr(cs, obj, a, _) =>
+    case AArr(cs, obj, a, _, pos) =>
       attr match {
         case "size" =>
           val bs = cc.memberBase(a.id)
-          AInt(s"${pkgOf(cs)}.${bs}_Count ($obj)", "Length", None)
+          AInt(if (pos.isDefined) s"${pkgOf(cs)}.Remaining (${pos.get})" else s"${pkgOf(cs)}.${bs}_Count ($obj)", "Length", None)
         case _ => nt(s"`.$attr` of an array")
       }
     case ABytes(code, buf) =>
@@ -497,12 +510,12 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     case _ => nt(s"`.$attr` of $v")
   }
 
-  private def element(ctx: Ctx, cs: ClassSpec, obj: String, a: AttrLikeSpec, ix: String, buf: String): AV = {
+  private def element(ctx: Ctx, cs: ClassSpec, obj: String, a: AttrLikeSpec, ix: String, buf: String, pos: Option[String] = None): AV = {
     val pkg = pkgOf(cs)
     val bs = cc.memberBase(a.id)
     val nm = cc.memberName(cs, a.id)
     useType(KT + "Length")
-    ctx.need(s"$ix < $pkg.${bs}_Count ($obj)")
+    ctx.need(if (pos.isDefined) s"$ix < $pkg.Remaining (${pos.get})" else s"$ix < $pkg.${bs}_Count ($obj)")
     val dt = a.dataType
     AdaTranslator.fixedElement(dt) match {
       case Some(_) =>
@@ -521,7 +534,15 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         ASwitch(cs, e, a, st, buf)
       case None =>
         val e = ctx.name("E")
-        ctx.step(List(s"$e : ${storedAda(dt)};"), List(s"$pkg.Get_$bs ($obj, $buf, $ix, $e);"))
+        pos match {
+          case Some(from) =>
+            // the cursor is moved over the elements before it
+            val q = ctx.name("Q")
+            val j = ctx.name("J")
+            ctx.step(List(s"$q : $pkg.${bs}_Cursor := $from;", s"$e : ${storedAda(dt)};"),
+              List(s"for $j in 0 .. $ix loop", s"   $pkg.Next ($obj, $buf, $q, $e);", "end loop;"))
+          case None => ctx.step(List(s"$e : ${storedAda(dt)};"), List(s"$pkg.Get_$bs ($obj, $buf, $ix, $e);"))
+        }
         val v = valueOf(dt, e, buf)
         v match {
           case AUser(c, code, _) => ctx.need(s"${pkgOf(c)}.Valid ($code)")
@@ -683,7 +704,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     val pkg = pkgOf(arr.cs)
     val bs = cc.memberBase(arr.a.id)
     useType(KT + "Length")
-    val countIs = s"$pkg.${bs}_Count (${arr.obj}) = ${elts.size}"
+    val countIs = if (arr.pos.isDefined) s"$pkg.Remaining (${arr.pos.get}) = ${elts.size}" else s"$pkg.${bs}_Count (${arr.obj}) = ${elts.size}"
     AdaTranslator.fixedElement(arr.a.dataType) match {
       case Some(_) =>
         val parts = elts.zipWithIndex.map { case (e, k) =>
@@ -696,10 +717,12 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         val vals = ListBuffer[AV]()
         val decls = ListBuffer[String]()
         val stmts = ListBuffer[String]()
+        val q = ctx.name("Q")
+        if (arr.pos.isDefined) decls += s"$q : $pkg.${bs}_Cursor := ${arr.pos.get};"
         elts.indices.foreach { k =>
           val e = ctx.name("E")
           decls += s"$e : ${storedAda(arr.a.dataType)};"
-          stmts += s"$pkg.Get_$bs (${arr.obj}, ${arr.buf}, $k, $e);"
+          stmts += (if (arr.pos.isDefined) s"$pkg.Next (${arr.obj}, ${arr.buf}, $q, $e);" else s"$pkg.Get_$bs (${arr.obj}, ${arr.buf}, $k, $e);")
           vals += valueOf(arr.a.dataType, e, arr.buf)
         }
         ctx.step(decls.toList, stmts.toList)

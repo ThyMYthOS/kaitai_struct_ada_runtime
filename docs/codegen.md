@@ -913,6 +913,57 @@ header that is needed by a count and an end condition is 54 % (x86-64) and 61 %
 costs 0 to 3 instructions instead of 70 to 96. `T` grows by the kept value:
 4 to 32 bytes in the models.
 
+### An instance with `repeat`
+
+An instance with `pos` and `repeat` is, in the other targets, a property that reads all its elements when it is first
+asked for and keeps them (`self._m_entries = []`, a loop with `append`, then the stream is put back where it was), and
+that raises where an element cannot be read or fails its `valid`. There are two cases here, as for an instance of a
+single value.
+
+**An instance that no expression of the `seq` needs** is a procedure that reads at every call, as the instance of a single value is
+(see above). It checks all its elements, as `Parse` checks the elements of a field, and gives the position of the first:
+
+```ada
+procedure Entries (This : T; Buffer : Bytes; Position : out Entries_Cursor; Outcome : out Status_Kind)
+with
+  Pre  => Valid (This) and then Belongs_To (This, Buffer),
+  Post => Belongs_To (Position, Buffer) and then (if Outcome /= Success then not Has_Element (Position));
+```
+
+`Position` is the cursor of a repeated field (see "Other elements"): `Remaining (Position)` is the number of elements,
+`Has_Element` and `Next (This, Buffer, Position, Element)` go through them, and `Element` is the same as for a field:
+a slice for bytes and strings, the record of the structure. `Outcome` is the status of the stream after the loop: the
+reason why an element could not be read or does not satisfy its `valid` or `contents`, or `Success`. If it is not
+`Success`, `Position` has no element, so a caller that does not look at it does not go through elements that were not
+checked. The elements are parsed again by `Next`, and a caller must check that each is valid, as for a field. There is no
+`Get_X` and no `X_Count`: the count is evaluated by the procedure, which may fail, and an access by number would parse
+the elements before it at every call (measured for fields in `bench/src/rep_use`: `Get_Items` costs about 160 + 118 per
+element before the one asked for, `Next` 118 per element in all). The loops are those of `Parse` (the same text, with the
+count in a local variable, and the stream a copy of `This.Io` or `Open (Buffer)`), so the same bounds hold: a count that
+comes from the data with elements that may read nothing ends at the first element that reads nothing, `eos` and `until`
+are bounded by the bytes that are left, and the cost of a call is the number of elements that the data hold. An
+instance that has an `if` has `Has_X (This)` as a precondition, as an instance of a single value has.
+
+A position beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
+checked, and `read_bytes (0)` and a loop that reads nothing succeed there). The procedure puts the stream at the end then
+(`Length'Min (pos, Size (S))`), so that a read fails with `End_Of_Stream` and a repetition that reads nothing succeeds, as
+there. A negative position fails in the other targets (`seek` raises) and here it is the end of the data too, which
+differs where nothing is read. (An instance of a single value, `size: 0` at such a position, still fails with
+`End_Of_Stream` in `Seek`; that is as before.)
+
+**An instance that an expression of the `seq` needs** is read by `Parse` where it is first needed and kept in `This` (see
+above). With `repeat` it is kept if its elements are integers, enumerations or booleans of a fixed size and the repetition is
+`repeat-expr` or `repeat-eos`: `T` holds the slice of the buffer that has them (`valid` of each element is checked as it
+is read, with a failure ending `Parse`), and the accessors are those of a repeated field of such elements,
+`X_Count (This)` and `X (This, Buffer, Index)`. `inst.size` is `X_Count`. The instance that is kept and has `repeat-until`, or
+elements that are not of a fixed size, is rejected with a message that names it: its elements would have to be kept as
+a cursor in `T`, and no description needs it. An unkept instance whose elements are integers of a fixed size is rejected
+too: the cursor does not hold integers, and a slice has no place in `This` for an instance that `Parse` does not read.
+
+An instance whose own expressions (`repeat-expr`, `repeat-until`, `valid`, an argument or a size) name the instance
+itself is rejected: the other targets evaluate the property while the list is being built, with the elements up to the
+current one, and here the instance is whole.
+
 ## Parameters
 
 The parameters of a type that are integers, booleans or enumerations are

@@ -9,6 +9,15 @@
   with no `_` case and no size, and one whose cases are all integers, are
   rejected with an error that names it. With `--read-write` the elements are
   written as they were parsed.
+- **Parse instances with `repeat`.** An instance with a position and `repeat`
+  is generated (`instance_std_array`, `instance_user_array`,
+  `valid_fail_repeat_inst`). One that the `seq` does not need and whose elements
+  are structures, bytes or strings is a procedure `X (This, Buffer, Position,
+  Outcome)` that checks all elements and gives the cursor of a repeated field;
+  `Remaining (Position)` is the count, and `Next` delivers the elements. One that
+  the `seq` needs, with `repeat-expr` or `repeat-eos` of integers of a fixed size,
+  is kept by `Parse` as a slice, with `X_Count` and `.size`. The rest is rejected
+  with a message that names it.
 
 ## 0.3.0 (2026-12-02)
 

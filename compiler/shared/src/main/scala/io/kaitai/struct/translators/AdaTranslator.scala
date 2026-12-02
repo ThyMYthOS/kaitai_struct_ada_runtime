@@ -848,7 +848,9 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     }
     val v = value match {
       case Ast.expr.Name(id) if isRepeatedParseInstance(provider.nowClass, id.name) =>
-        unsupported(s"parse instance `${id.name}` with `repeat`")
+        // the size of one that `Parse` keeps (the check that it is kept is in arraySize)
+        if (attr == "size") return arraySize(provider.nowClass, id.name, thisName, Nil)
+        unsupported(s"parse instance `${id.name}` with `repeat` (only `.size` of one that the `seq` needs is supported)")
       case Ast.expr.Name(id) if isRepeatedMember(provider.nowClass, id.name) =>
         unsupported(s"repeated field `${id.name}` (only `.size` is supported)")
       case _ => translate(value)
@@ -948,6 +950,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   /** Number of elements of repeated member `name` of `cs`, whose record is `obj`. */
   private def arraySize(cs: ClassSpec, name: String, obj: String, g: List[String]): ATr = {
     val a = provider.resolveMember(cs, name).asInstanceOf[AttrLikeSpec]
+    a match {
+      case p: ParseInstanceSpec =>
+        env.instanceNotKept(cs, p).foreach(why => unsupported(s"parse instance `$name` used in an expression ($why)"))
+      case _ =>
+    }
     val comp = env.memberName(cs, a.id)
     val bs = env.memberBase(a.id)
     val has = if (a.cond.ifExpr.isDefined) List(s"$obj.${env.presenceName(cs, a.id)}") else Nil

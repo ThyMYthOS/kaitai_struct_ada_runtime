@@ -1273,11 +1273,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * The expressions name the field `a` of `cs`: directly, as `_root.a` in the top type, or through the value
     * instances and the parse instances that they name.
     */
-  private def namesField(cs: ClassSpec, es: List[Ast.expr], a: AttrSpec): Boolean = {
+  private def namesField(cs: ClassSpec, es: List[Ast.expr], a: AttrLikeSpec): Boolean = {
     val seen = mutable.Set[String]()
     def named(n: String): Boolean =
       memberOpt(cs, n) match {
         case Some(m: AttrSpec) => m.id == a.id
+        case Some(p: ParseInstanceSpec) if p.id == a.id => true
         case Some(v: ValueInstanceSpec) if !seen.contains(n) =>
           seen += n
           (v.value :: v.ifExpr.toList).exists(walk)
@@ -1330,7 +1331,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** Why `Parse` cannot keep the parse instance; empty if it can. */
   private def keptShape(p: ParseInstanceSpec): String = {
     val reason: Option[String] =
-      if (p.cond.repeat != NoRepeat) Some("it has `repeat`")
+      if (p.cond.repeat.isInstanceOf[RepeatUntil]) Some("it has `repeat-until`")
+      else if (p.cond.repeat != NoRepeat && AdaTranslator.fixedElement(p.dataType).isEmpty) Some("it has `repeat` and its elements are not integers or floats of a fixed size")
       else if (AdaTranslator.hasProcess(p.dataType)) Some("it has `process`")
       else if (p.pos.isEmpty) Some("it has no `pos`")
       else if (p.cond.ifExpr.isDefined) Some("it has `if`")
@@ -1427,7 +1429,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val posT = T(p.pos.get, rcl, "Pos")
     val seek = guarded(posT.guards, List(s"${KS}Seek ($l, ${sizeCode(posT)});"), rcl, init = false)
     val target = s"This.$nm"
-    val reads = readValue(p.dataType, target, rcl) ++ p.valid.toList.flatMap(v => validate(v, p.dataType, target, rcl))
+    val reads =
+      if (p.cond.repeat != NoRepeat) sliceReadStatements(cs, p, p.dataType, AdaTranslator.fixedElement(p.dataType).get, p.cond.repeat, rcl)
+      else readValue(p.dataType, target, rcl) ++ p.valid.toList.flatMap(v => validate(v, p.dataType, target, rcl))
     val body = List(init) ++ seek ++ reads ++ List(s"${KS}Join (S, $l);")
     if (flag) List(s"if not This.${hasNm(bs)} then") ++ ind(body ++ List(s"This.${hasNm(bs)} := ${KS}OK (S);")) ++ List("end if;")
     else body
@@ -1504,6 +1508,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val bs = base(idRaw(p.id))
     val k = idRaw(p.id)
     val dt = p.dataType
+    if (p.cond.repeat != NoRepeat) {
+      // elements of a fixed size: the slice of the buffer that holds them, and the accessors of a repeated field
+      if (namesField(cs, attrExprs(p), p))
+        throw new AdaUnsupported(s"parse instance `$k` with `repeat` whose own expressions (`repeat-expr`, `valid` or `pos`) use the instance itself")
+      if (flagged.contains(k)) o.comps += s"${hasNm(bs)} : Boolean := False;"
+      genSliceMembers(cs, p, dt, AdaTranslator.fixedElement(dt).get, p.cond.repeat, "Valid (This)", None, p.doc, o)
+      o.kept += nm
+      return
+    }
     val (stored, default) = storedType(dt, p.path)
     o.comps += s"$nm : $stored${default.map(d => s" := $d").getOrElse("")};"
     if (flagged.contains(k)) o.comps += s"${hasNm(bs)} : Boolean := False;"
@@ -3975,6 +3988,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   private def genRepeatSlice(cs: ClassSpec, a: AttrSpec, dt: DataType, size: Int, rep: RepeatSpec, pre: String, hasOpt: Option[String], doc: DocSpec, o: Out, rc: RC): Unit = {
+    genSliceMembers(cs, a, dt, size, rep, pre, hasOpt, doc, o)
+    o.parse ++= wrapCond(a, hasOpt, sliceReadStatements(cs, a, dt, size, rep, rc), rc)
+  }
+
+  private def genSliceMembers(cs: ClassSpec, a: AttrLikeSpec, dt: DataType, size: Int, rep: RepeatSpec, pre: String, hasOpt: Option[String], doc: DocSpec, o: Out): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
     val k = idRaw(a.id)
@@ -4031,12 +4049,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             elemAfter ++ List(s"Requires that it is neither infinity nor not-a-number: Kaitai.Floats.Is_Finite (${bs}_Bits (This, Buffer, Index))")))
       case other => throw new AdaUnsupported(s"repetition of $other")
     }
+  }
+
+  /** The statements that read a repetition of integers or floats of a fixed size from the stream of `rc` into the slice `This.<a>` */
+  private def sliceReadStatements(cs: ClassSpec, a: AttrLikeSpec, dt: DataType, size: Int, rep: RepeatSpec, rc: RC): List[String] = {
+    val nm = plain(idRaw(a.id))
+    val bs = base(idRaw(a.id))
+    val base0 = dt match { case EnumType(_, _, b) => b; case x => x }
+    val dec = "Kaitai.Decoding."
     val target = s"This.$nm"
     val stmts: List[String] = rep match {
       case RepeatExpr(e) =>
         val t = T(e, rc, "Count")
-        guarded(t.guards, List(s"${KS}Read_Elements (S, ${countCode(t)}, $size, $target);"), rc)
-      case RepeatEos => List(s"${KS}Read_Elements_Full (S, $size, $target);")
+        guarded(t.guards, List(s"${KS}Read_Elements (${rc.s}, ${countCode(t)}, $size, $target);"), rc)
+      case RepeatEos => List(s"${KS}Read_Elements_Full (${rc.s}, $size, $target);")
       case RepeatUntil(cond) =>
         val start = rc.scope.fresh("Start")
         val done = rc.scope.fresh("Done")
@@ -4046,21 +4072,21 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         rc.scope.decls += s"$done : Boolean;"
         val (valT, _) = storedType(base0 match { case _: FloatMultiType => base0; case _ => base0 }, a.path)
         rc.scope.decls += s"$value : $valT;"
-        tr.buffer = Some("Buffer"); tr.io = Some("S"); tr.thisName = "This"; tr.knownValid = Set()
+        tr.buffer = Some("Buffer"); tr.io = Some(rc.s); tr.thisName = "This"; tr.knownValid = Set()
         tr.iterator = Some((dt, value))
         tr.iteratorTyped = false
         val ct = try floatStep(cond, guard(a.path)(tr.translate(cond)), rc, "Until", false) finally tr.iterator = None
         val check = guarded(ct.guards, List(s"$done := ${ct.code};"), rc, List(s"$done := True;"), init = false)
-        List(s"$start := S;", s"$done := False;", s"for I in 1 .. ${KS}Remaining (S) + 1 loop") ++
-          ind(readValue(base0, value, rc) ++ List(s"exit when not ${KS}OK (S);") ++ planLoop ++ a.valid.toList.flatMap(v => validate(v, dt, value, rc)) ++ check ++ List(
+        List(s"$start := ${rc.s};", s"$done := False;", s"for I in 1 .. ${KS}Remaining (${rc.s}) + 1 loop") ++
+          ind(readValue(base0, value, rc) ++ List(s"exit when not ${KS}OK (${rc.s});") ++ planLoop ++ a.valid.toList.flatMap(v => validate(v, dt, value, rc)) ++ check ++ List(
             s"exit when $done;",
-            s"pragma Loop_Invariant (${KS}Is_Valid (S, Buffer) and then ${KS}Advanced ($start, S) and then not $done${planInvariant});"
+            s"pragma Loop_Invariant (${KS}Is_Valid (${rc.s}, Buffer) and then ${KS}Advanced ($start, ${rc.s}) and then not $done${planInvariant});"
           )) ++ List(
           "end loop;",
-          s"if ${KS}OK (S) and then not $done then",
+          s"if ${KS}OK (${rc.s}) and then not $done then",
           "   " + failStmt(rc, "Limit_Exceeded"),
           "end if;",
-          s"$target := ${KS}Between ($start, S);"
+          s"$target := ${KS}Between ($start, ${rc.s});"
         )
     }
     // `valid` of a repetition holds for every element: the elements are decoded again and checked
@@ -4087,12 +4113,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             if (sg) s"${dec}To_S$bits ($r)" else r
           case other => throw new AdaUnsupported(s"`valid` on a repetition of $other")
         }
-        List(s"if ${KS}OK (S) then", s"   for J in 1 .. ${KT}Size ($target) / $size loop", s"      $value := $decoded;") ++
+        List(s"if ${KS}OK (${rc.s}) then", s"   for J in 1 .. ${KT}Size ($target) / $size loop", s"      $value := $decoded;") ++
           ind(validate(v, dt, value, rc), 2) ++
-          List(s"      pragma Loop_Invariant (${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Loop_Entry, S));", "   end loop;", "end if;")
+          List(s"      pragma Loop_Invariant (${KS}Is_Valid (${rc.s}, Buffer) and then ${KS}Advanced (${rc.s}'Loop_Entry, ${rc.s}));", "   end loop;", "end if;")
       case _ => Nil
     }
-    o.parse ++= wrapCond(a, hasOpt, stmts ++ validStmts, rc)
+    stmts ++ validStmts
   }
 
   /**
@@ -4156,7 +4182,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case _ => 0
   }
 
-  private def genRepeatCursor(cs: ClassSpec, a: AttrSpec, dt: DataType, rep: RepeatSpec, pre: String, hasOpt: Option[String], doc: DocSpec, o: Out, rc: RC): Unit = {
+  private def genRepeatCursor(cs: ClassSpec, a: AttrLikeSpec, dt: DataType, rep: RepeatSpec, pre: String, hasOpt: Option[String], doc: DocSpec, o: Out, rc: RC, inst: Boolean = false, rootIo: Boolean = false): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
     val k = idRaw(a.id)
@@ -4202,12 +4228,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       else if (isSwitch) s"(${KS}OK (S) and then Valid ($x))"
       else s"${elPkg}Valid ($x)"
     val cur = s"${bs}_Cursor"
-    o.comps += s"${bs}_Io : ${KS}Stream;"
-    o.comps += s"${bs}_Count : ${KT}Length := 0;"
-    o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
-    o.rereads += s"$bs (see ${bs}_First)"
+    // an instance is not part of the record: the procedure that parses it checks the elements and gives the cursor
+    if (inst) o.unread += nm
+    else {
+      o.comps += s"${bs}_Io : ${KS}Stream;"
+      o.comps += s"${bs}_Count : ${KT}Length := 0;"
+      o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
+      o.rereads += s"$bs (see ${bs}_First)"
+    }
     // the elements that expressions use are kept in the record
-    val keptKeys = if (keptElems(cs).getOrElse(bs, Nil).forall(k => keptElement(cs, a, k).isEmpty)) keptElems(cs).getOrElse(bs, Nil) else Nil
+    val keptKeys = if (inst) Nil else if (keptElems(cs).getOrElse(bs, Nil).forall(k => keptElement(cs, a.asInstanceOf[AttrSpec], k).isEmpty)) keptElems(cs).getOrElse(bs, Nil) else Nil
     def keptComp(key: Int) = key match { case 0 => s"${bs}_First_Element"; case -1 => s"${bs}_Last_Element"; case k => s"${bs}_Element_$k" }
     def keptAbsent(key: Int) = if (key <= 0) s"This.${bs}_Count = 0" else s"This.${bs}_Count <= $key"
     def keptOk(comp: String): List[String] =
@@ -4272,12 +4302,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // an element may read nothing: the count can be far larger than the data
     val emptyElems = rep.isInstanceOf[RepeatExpr] && mayBeEmpty(dt) && !usesIndex
     val nextDoc = render(List(P("Parses the element at Position and moves Position to the next one:"), Gap)) ++
-      List(s"Position := ${bs}_First (V);", "while Has_Element (Position) loop", "   Next (V, Buffer, Position, Element);") .map("--     " + _) ++
+      List(if (inst) s"$nm (V, Buffer, Position, Outcome);" else s"Position := ${bs}_First (V);", "while Has_Element (Position) loop", "   Next (V, Buffer, Position, Element);") .map("--     " + _) ++
       (if (noValid) Nil else List(s"   exit when not $elemValid (Element);").map("--     " + _)) ++
       List("   ...", "end loop;").map("--     " + _) ++
       render(List(Gap, P(
-        if (noValid) "Parse has accepted every element, and an element is read again as long as the buffer has not changed"
-        else "Parse has accepted every element, and an element is accepted again as long as the buffer has not changed. That is not proven, so check that Element is valid."))) ++
+        if (noValid) s"${if (inst) nm else "Parse"} has accepted every element, and an element is read again as long as the buffer has not changed"
+        else s"${if (inst) nm else "Parse"} has accepted every element, and an element is accepted again as long as the buffer has not changed. That is not proven, so check that Element is valid."))) ++
       (if (emptyElems) render(List(Gap, P(s"An element may read nothing, and the count is the one in the data, so the loop runs as often as ${bs}_Count (This) says, which can be far more often than the data are long."))) else Nil) ++
       tag("param", "This", "The value that has the repetition") ++
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
@@ -4355,10 +4385,24 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       rec += ""
       o.privTypes ++= rec
     }
+    // an instance: the procedure that parses it and gives the position of the first element
+    val instSpec = s"procedure $nm (This : T; Buffer : ${KT}Bytes; Position : out $cur; Outcome : out ${KT}Status_Kind)"
+    val instPub: List[String] = if (!inst) Nil else {
+      val instAfter = List("It has a position of its own in the data (`pos`), which Parse does not read: this procedure parses all its elements at every call, and This does not keep them. Next parses them again, one at a time, and Remaining (Position) is the number of elements") ++
+        (if (rootIo) List("It is read from the whole of Buffer (`io: _root._io`)") else Nil) ++
+        hasOpt.toList.map(h => s"Requires $h")
+      describe(List(s"Instance ${q(k)}, a repetition"), doc, instAfter) ++
+        tag("param", "This", "The value that has the instance") ++
+        tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+        tag("param", "Position", "The position of the first element. If Outcome is not Success it has no element") ++
+        tag("param", "Outcome", "Success, or why the elements could not be parsed: the same as for each element that Parse reads") ++
+        List(instSpec, s"with Pre => $pre, Post => Belongs_To (Position, Buffer) and then (if Outcome /= ${KT}Success then not Has_Element (Position));", "")
+    }
+    if (inst) opTypes += "Status_Kind"
     o.pub ++= ind(
-      describe(List(s"Number of elements of the repeated field ${q(k)}"), doc,
+      (if (inst) Nil else describe(List(s"Number of elements of the repeated field ${q(k)}"), doc,
         List(s"The elements are not kept in This: Parse has gone over them once, and ${bs}_First with Next, or Get_$bs, parse them again from the buffer") ++ there) ++
-      List(s"function ${bs}_Count (This : T) return ${KT}Length", s"with Pre => $pre;", "") ++
+      List(s"function ${bs}_Count (This : T) return ${KT}Length", s"with Pre => $pre;", "")) ++
       narrowBits(dt).toList.flatMap(w =>
         one(s"The value of an element of the repeated field ${q(k)}, a bit field of $w bits") ++ List(
         s"subtype ${bs}_Element is ${KT}U64 range 0 .. ${(BigInt(1) << w) - 1};", "")) ++
@@ -4366,32 +4410,37 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       s"type $cur is private;", "") ++
       one("True if Position lies within Buffer", "It holds for the buffer of the value that Position was taken from") ++ List(
       s"function Belongs_To (Position : $cur; Buffer : ${KT}Bytes) return Boolean;", "") ++
-      describe(List(s"The position of the first element of the repeated field ${q(k)}"), DocSpec.EMPTY, there) ++ List(
-      s"function ${bs}_First (This : T) return $cur", s"with Pre => $pre;", "") ++
+      (if (inst) Nil else describe(List(s"The position of the first element of the repeated field ${q(k)}"), DocSpec.EMPTY, there) ++ List(
+      s"function ${bs}_First (This : T) return $cur", s"with Pre => $pre;", "")) ++
       one("Number of elements from Position to the end") ++ List(
       s"function Remaining (Position : $cur) return ${KT}Length;", "") ++
       one("True if there is an element at Position") ++ List(
       s"function Has_Element (Position : $cur) return Boolean", "is (Remaining (Position) > 0);", "") ++
+      (if (inst) instPub else Nil) ++
       nextDoc ++ List(
       s"procedure Next (This : T; Buffer : ${KT}Bytes; Position : in out $cur; Element : out $elT)",
       "with", "  Pre  => Valid (This) and then Belongs_To (Position, Buffer) and then Has_Element (Position)" +
         (if (elemSlices.nonEmpty) " and then Belongs_To (This, Buffer)," else ","),
       "  Post =>", "    Belongs_To (Position, Buffer) and then Remaining (Position) < Remaining (Position'Old)" +
         (if (elBelongs) s"\n    and then ${if (isSlice) KT + "Within" else elPkg + "Belongs_To"} (Element, Buffer);" else ";"), "",
-      ) ++ getDoc ++ List(
+      ) ++ (if (inst) Nil else getDoc ++ List(
       s"procedure Get_$bs (This : T; Buffer : ${KT}Bytes; Index : ${KT}Length; Element : out $elT)",
       s"with Pre => $pre and then Belongs_To (This, Buffer) and then Index < ${bs}_Count (This)" +
         (if (elBelongs) s", Post => ${if (isSlice) KT + "Within" else elPkg + "Belongs_To"} (Element, Buffer);" else ";"), ""
-    ))
-    o.privFuncs += s"function ${bs}_Count (This : T) return ${KT}Length"
-    o.privFuncs += s"is (This.${bs}_Count);"
-    o.privFuncs += ""
+    )))
+    if (!inst) {
+      o.privFuncs += s"function ${bs}_Count (This : T) return ${KT}Length"
+      o.privFuncs += s"is (This.${bs}_Count);"
+      o.privFuncs += ""
+    }
     o.privFuncs += s"function Belongs_To (Position : $cur; Buffer : ${KT}Bytes) return Boolean"
     o.privFuncs += s"is (${KS}Is_Valid (Position.Io, Buffer));"
     o.privFuncs += ""
-    o.privFuncs += s"function ${bs}_First (This : T) return $cur"
-    o.privFuncs += s"is (Io => This.${bs}_Io, Left => This.${bs}_Count${if (usesIndex) ", Index => 0" else ""});"
-    o.privFuncs += ""
+    if (!inst) {
+      o.privFuncs += s"function ${bs}_First (This : T) return $cur"
+      o.privFuncs += s"is (Io => This.${bs}_Io, Left => This.${bs}_Count${if (usesIndex) ", Index => 0" else ""});"
+      o.privFuncs += ""
+    }
     o.privFuncs += s"function Remaining (Position : $cur) return ${KT}Length"
     o.privFuncs += "is (Position.Left);"
     o.privFuncs += ""
@@ -4449,7 +4498,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       s"end Get_$bs;", ""
     )
     o.bodyAfter ++= nextBody
-    o.bodyAfter ++= getBody
+    if (!inst) o.bodyAfter ++= getBody
 
     // Parse
     val el = rc.scope.fresh("Element")
@@ -4528,7 +4577,23 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           List("end loop;", s"if ${KS}OK (S) and then not $done then", "   " + failStmt(rc, "Limit_Exceeded"), "end if;")
       case NoRepeat => Nil
     }
-    o.parse ++= wrapCond(a, hasOpt, List(s"This.${bs}_Io := S;") ++ loop, rc)
+    if (inst) {
+      val p = a.asInstanceOf[ParseInstanceSpec]
+      // the position, then the same loop as `Parse` has, with the count in a variable; the stream that the elements are
+      // parsed from is the one that `Parse` was called with, or the whole buffer
+      val posT = T(p.pos.get, rc, "Pos")
+      // a position beyond the end is not an error in the other targets, only a read there is: the stream goes to the end
+      val seek = guarded(posT.guards, List(s"${KS}Seek (S, ${KT}Length'Min (${sizeCode(posT)}, ${KS}Size (S)));"), rc, init = false)
+      val loopI = loop.map(_.replace(s"This.${bs}_Count", "Count"))
+      val bodyStmts = seek ++ List("Start := S;") ++ loopI ++ List(
+        s"Position := (Io => Start, Left => (if ${KS}OK (S) then Count else 0)${if (usesIndex) ", Index => 0" else ""});",
+        s"Outcome := ${KS}Status (S);")
+      val unref = if (bodyStmts.exists(_.contains("This"))) Nil else List("pragma Warnings (Off, This);")
+      val bit = if (rc.scope.bit) List(s"Bit : ${KT}U64;") else Nil
+      val decls = List(s"S : ${KS}Stream := ${if (rootIo) KS + "Open (Buffer)" else "This.Io"};", s"Start : ${KS}Stream;", s"Count : ${KT}Length${if (loopI.headOption.exists(_.startsWith("if "))) " := 0" else ""};") ++
+        rc.scope.decls.toList ++ bit ++ unref
+      o.bodyAfter ++= List(s"$instSpec is") ++ ind(decls) ++ List("begin") ++ ind(bodyStmts) ++ List(s"end $nm;", "")
+    } else o.parse ++= wrapCond(a.asInstanceOf[AttrSpec], hasOpt, List(s"This.${bs}_Io := S;") ++ loop, rc)
   }
 
   // ---------------------------------------------------------------- instances
@@ -4639,7 +4704,6 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val nm = plain(idRaw(p.id))
     val bs = base(idRaw(p.id))
     val path = p.path
-    if (p.cond.repeat != NoRepeat) throw new AdaUnsupported("parse instance with `repeat`")
     if (AdaTranslator.hasProcess(p.dataType)) throw new AdaUnsupported("parse instance with `process`")
     if (p.pos.isEmpty) throw new AdaUnsupported("parse instance without `pos`")
     p.dataType match {
@@ -4670,6 +4734,21 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.privFuncs += ""
       pre = s"$pre0 and then ${hasNm(bs)} (This)"
       if (t.usesBuffer) throw new AdaUnsupported("condition of a parse instance that needs the buffer")
+    }
+    if (p.cond.repeat != NoRepeat) {
+      // the instance with `repeat`: the elements are those of a field, behind a procedure that checks them all
+      if (AdaTranslator.fixedElement(dt).isDefined)
+        throw new AdaUnsupported("parse instance with `repeat` whose elements are integers or floats of a fixed size, that the `seq` does not need")
+      dt match {
+        case _: UserType | _: BytesType | _: StrType =>
+        case other => throw new AdaUnsupported(s"parse instance with `repeat` of $other")
+      }
+      // the other targets read the instance when it is first asked for, with the elements up to the current one in it
+      if (namesField(cs, attrExprs(p), p))
+        throw new AdaUnsupported(s"parse instance `${idRaw(p.id)}` with `repeat` whose own expressions (`repeat-expr`, `repeat-until`, `valid`, an argument or a size) use the instance itself")
+      val comment = p.doc
+      genRepeatCursor(cs, p, dt, p.cond.repeat, pre, if (p.cond.ifExpr.isDefined) Some(hasNm(bs)) else None, comment, o, rc.copy(s = "S"), inst = true, rootIo = rootIo)
+      return
     }
     val post = dt match {
       case ut: UserType =>

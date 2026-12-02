@@ -580,7 +580,7 @@ message that the type of the elements depends on a value).
 
 `x.size` is the number of elements. `x.first`, `x.last` and `x[k]` with a constant `k` are an element and have no value
 if there is none (the expression is not defined, as a division by zero is not). `x.min` and `x.max` are the least and
-largest of integers of a fixed size. A subscript with an index that comes from the data is generated only for integers
+largest of integers or floats of a fixed size, and of strings. A subscript with an index that comes from the data is generated only for integers
 of a fixed size, which are a slice; for the others it is rejected, since finding the element would parse those before it
 at every use.
 
@@ -589,6 +589,26 @@ at every use.
   the number of elements at every evaluation, and an expression that is evaluated for every element of a repetition
   makes the cost grow with the square of the count. Unsigned integers of 8 bytes are rejected for them, since the result
   may not fit the signed 64 bits that expressions compute in.
+- Floats of a fixed size are a slice as well. `.first`, `.last` and `x[k]` decode the bits of one element, and the value
+  is defined only if they are finite, as for a float field (`Kaitai.Floats.Is_Finite`). `.min` and `.max` call
+  `Kaitai.Decoding.Min_Float` or `Max_Float`, an `F64` (an `f4` is widened), and are **defined only if every element is
+  finite**: the guard is `Kaitai.Decoding.Floats_Finite`, a second pass over the elements, so an evaluation costs two
+  walks. The other targets disagree about a not-a-number among the elements (Python: `min([nan, 1.0])` is `nan` and
+  `min([1.0, nan])` is `1.0`, the result depends on the order; Java compares as `Double.compareTo` does, in which
+  not-a-number is the largest value, so `max` is not-a-number whatever the order and `min` ignores it), so the one
+  definition that is exact is that of every float expression here, which has no infinity and no not-a-number in it.
+  An infinity among the elements makes the expression undefined as well, although the other targets give a value. Of
+  elements that compare equal, as `0.0` and `-0.0`, the result is the first, as the `min` and `max` of Python are (Java
+  orders `-0.0` below `0.0`; the two numbers are equal in every expression of this backend, and differ only in the sign
+  bit of the value of an instance that is just `x.min`). The result is not claimed to be an `f4` for an `f4`: an
+  operation on it asks `Add_OK` and the like as for any `f8`.
+  Like the integers, the value is computed when it is asked for and not kept by `Parse`. Measured on models of the two
+  ways (500 `f8` elements in one slice, `-O2 -gnatn`, checks left out, instructions per element): on x86-64
+  (Valgrind) `Floats_Finite` 30, `Min_Float` 37, `Min_Element` of `s8` 30, and a loop in `Parse` that decodes every
+  element, tests it and keeps the least 46; on a Cortex-M4 (Renode, `light-stm32f4`, where an `f8` is compared in
+  software) `Min_Float` 66, `Min_Element` 14 and that loop 71. An evaluation costs the guard and the walk, 67 on x86-64,
+  and keeping would cost 46 once in every `Parse` that has the field, used or not, so the difference is too small to
+  decide for keeping; the cost of an evaluation is stated above.
 - Structures, bytes, strings and bit fields: `Parse` keeps the elements that the description uses in the record,
   `X_First_Element` for `.first` and `x[0]`, `X_Last_Element` for `.last` and `X_Element_K` for `x[K]`, so that an
   expression that needs one is a component, in a value instance, in the condition of a `repeat-until` or elsewhere, and
@@ -600,6 +620,13 @@ at every use.
   walking again costs a second walk for every use (about 118 instructions per element on x86-64 and 112 on a Cortex-M4,
   as much as the parse itself), keeping it costs 3 instructions per element (2 on the Cortex-M4), and a use inside a
   loop, such as `repeat-until: _ == records1.last`, would make the walk grow with the square of the count.
+- The least and the largest of strings are kept the same way (`X_Min_Element`, `X_Max_Element`), by one comparison of
+  each element with the kept one in `Parse` (`Kaitai.Byte_Arrays.Compare`, strictly less or greater, so the first of
+  equal strings stays). They are generated only in encodings whose byte order is the order of the characters (ASCII,
+  UTF-8, ISO-8859-1), the rule of the comparison `a < b`; a string in another encoding, as UTF-16, is rejected with
+  a message that names the encoding. In UTF-8 the order of the bytes is the order of the code points, which is what Python
+  compares (U+FFFF is below U+10000), where Java compares UTF-16 units and puts U+10000 below U+FFFF. `.min` and `.max` of
+  bytes and of structures stay rejected.
 - An element kept has `Valid` (and `Belongs_To`) in the `Valid` and `Belongs_To` of the record if the field has at least
   that many elements; the components are set to their defaults at the start of `Parse`, so the ones that are not reached
   are not left undefined.

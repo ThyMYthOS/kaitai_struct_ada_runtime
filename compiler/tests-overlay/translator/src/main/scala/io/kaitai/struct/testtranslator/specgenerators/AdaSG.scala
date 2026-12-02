@@ -650,7 +650,9 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
 
   private def adaFloat(x: BigDecimal): String = {
     val s = x.bigDecimal.toPlainString
-    if (s.contains(".")) s else s + ".0"
+    val lit = if (s.contains(".")) s else s + ".0"
+    // an operand of `-` or `<=` needs parentheses around a negative literal
+    if (x.signum < 0) s"($lit)" else lit
   }
 
   /** Ada condition that says the value equals the expected expression. */

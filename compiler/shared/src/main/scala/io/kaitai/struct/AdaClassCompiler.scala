@@ -69,6 +69,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       out += s"parse_${b}_element".toLowerCase
       out += s"${b}_first_element".toLowerCase
       out += s"${b}_last_element".toLowerCase
+      out += s"${b}_min_element".toLowerCase
+      out += s"${b}_max_element".toLowerCase
       keptElems(cs).getOrElse(b, Nil).filter(_ > 0).foreach(k => out += s"${b}_element_$k".toLowerCase)
       dt match {
         case st: SwitchType =>
@@ -4556,6 +4558,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       e match {
         case Ast.expr.Attribute(r, Ast.identifier("first")) => repeatedOf(cs, r).foreach(note(_, 0))
         case Ast.expr.Attribute(r, Ast.identifier("last")) => repeatedOf(cs, r).foreach(note(_, -1))
+        case Ast.expr.Attribute(r, Ast.identifier("min")) => repeatedOf(cs, r).filter(_.dataType.isInstanceOf[StrFromBytesType]).foreach(note(_, -2))
+        case Ast.expr.Attribute(r, Ast.identifier("max")) => repeatedOf(cs, r).filter(_.dataType.isInstanceOf[StrFromBytesType]).foreach(note(_, -3))
         case Ast.expr.Subscript(r, Ast.expr.IntNum(k)) if k >= 0 && k < (BigInt(1) << 20) => repeatedOf(cs, r).foreach(note(_, k.toInt))
         case _ =>
       }
@@ -4568,6 +4572,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   override def keptElement(cs: ClassSpec, a: AttrSpec, key: Int): Option[String] =
     if (!keptElems(cs).getOrElse(base(idRaw(a.id)), Nil).contains(key)) Some("it is not one that the description uses")
     else a.dataType match {
+      // ordered as their bytes are only if the bytes are in the order of the characters
+      case StrFromBytesType(_, enc, _) if key < -1 && !AdaTranslator.byteOrderIsCharOrder(enc) =>
+        Some(s"ordering of a string in $enc, whose byte order is not the order of its characters")
       case ut: UserType if ut.classSpec.exists(c => (c eq cs) || reaches(c, cs)) =>
         Some("its type contains the type that has the repetition, so the record could not hold one")
       case EnumType(_, _, _: BitsType) => Some("the elements are enumerations over bit fields")
@@ -4857,7 +4864,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     // the elements that expressions use are kept in the record
     val keptKeys = if (inst) Nil else if (keptElems(cs).getOrElse(bs, Nil).forall(k => keptElement(cs, a.asInstanceOf[AttrSpec], k).isEmpty)) keptElems(cs).getOrElse(bs, Nil) else Nil
-    def keptComp(key: Int) = key match { case 0 => s"${bs}_First_Element"; case -1 => s"${bs}_Last_Element"; case k => s"${bs}_Element_$k" }
+    def keptComp(key: Int) = key match { case 0 => s"${bs}_First_Element"; case -1 => s"${bs}_Last_Element"; case -2 => s"${bs}_Min_Element"; case -3 => s"${bs}_Max_Element"; case k => s"${bs}_Element_$k" }
     def keptAbsent(key: Int) = if (key <= 0) s"This.${bs}_Count = 0" else s"This.${bs}_Count <= $key"
     def keptOk(comp: String): List[String] =
       if (isScalar) Nil
@@ -5245,6 +5252,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // after an element is read: the statements that keep it, and what is then true of the record
     def keptStmts(el: String, idx: String): List[String] = keptKeys.flatMap {
       case -1 => List(s"This.${keptComp(-1)} := $el;")
+      // the least and the largest: the first element, then an element that is strictly less or greater than the kept one
+      case m if m < -1 =>
+        val way = if (m == -2) "Less" else "Greater"
+        tr.ops += "Byte_Arrays.Order"
+        val kept = keptComp(m)
+        List(s"if $idx = 1 then", s"   This.$kept := $el;",
+          s"elsif ${KB}Compare (Buffer ($el.First .. $el.Last), Buffer (This.$kept.First .. This.$kept.Last)) = ${KB}$way then",
+          s"   This.$kept := $el;", "end if;")
       case 0 => List(s"if $idx = 1 then", s"   This.${keptComp(0)} := $el;", "end if;")
       case k =>
         // an element that read nothing ends the loop, and the numbers after it are all that element

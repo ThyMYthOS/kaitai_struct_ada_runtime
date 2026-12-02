@@ -134,6 +134,10 @@ object AdaTranslator {
   val TwoTo63: Double = math.pow(2, 63)
   val Half: (BigInt, BigInt) = (-(BigInt(1) << 31), (BigInt(1) << 31) - 1)
 
+  /** The encodings in which the order of the bytes of a string is the order of its characters (code points) */
+  def byteOrderIsCharOrder(enc: String): Boolean =
+    Set("ASCII", "US-ASCII", "UTF-8", "ISO-8859-1", "ISO8859-1", "LATIN1", "ISO_8859-1").contains(enc.toUpperCase)
+
   /** Size in bytes of an element that a repetition keeps as one slice */
   def fixedElement(dt: DataType): Option[Int] = dt match {
     case Int1Type(_) => Some(1)
@@ -480,10 +484,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       case other => other
     }
     base match {
-      case _: FloatMultiType | _: BitsType | _: BitsType1 => unsupported("element of a repetition of floats or of bit fields")
+      case _: BitsType | _: BitsType1 => unsupported("element of a repetition of bit fields")
       case _ =>
     }
     val size = fixedElement(m.dataType).getOrElse(unsupported(s"element of the repeated member `${id.humanReadable}`"))
+    ops += "S64"
     val comp = env.memberName(cs, m.id)
     val has = if (m.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, m.id)}") else Nil
     ops += "Length"
@@ -506,6 +511,16 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           case _ => ops += "Byte_Order"; s"(if $thisName.Order = Kaitai.Types.Little_Endian then $le else $be)"
         }
         if (sg) s"${dec}To_S$bits ($r)" else r
+      // a float: its bits, which `fromValue` turns into the value if they are finite
+      case FloatMultiType(w, fe) =>
+        val bits = w.width * 8
+        val le = s"${dec}U${bits}_LE (${useBuffer()}, $at)"
+        val be = s"${dec}U${bits}_BE (${useBuffer()}, $at)"
+        fe match {
+          case Some(LittleEndian) => le
+          case Some(BigEndian) => be
+          case _ => ops += "Byte_Order"; s"(if $thisName.Order = Kaitai.Types.Little_Endian then $le else $be)"
+        }
       case other => unsupported(s"subscript of a repetition of $other")
     }
     fromValue(m.dataType, decoded, guards).copy(usesBuffer = true)
@@ -539,7 +554,13 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
                 case Some(BigEndian) => "Kaitai.Types.Big_Endian"
                 case _ => s"$thisName.Order"
               })
-            case _ => unsupported(s"`.$attr` of the repeated member `$name`, whose elements are not integers")
+            case FloatMultiType(w, fe) =>
+              return floatMinMax(cs, m, attr, w.width, fe match {
+                case Some(LittleEndian) => "Kaitai.Types.Little_Endian"
+                case Some(BigEndian) => "Kaitai.Types.Big_Endian"
+                case _ => ops += "Byte_Order"; s"$thisName.Order"
+              })
+            case _ => unsupported(s"`.$attr` of the repeated member `$name`, whose elements are not integers or floats")
           }
           val (_, lo, hi) = intInfo(m.dataType).getOrElse(unsupported(s"`.$attr` of the repeated member `$name`"))
           val has = if (m.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, m.id)}") else Nil
@@ -555,8 +576,29 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     } else attr match {
       case "first" => keptElement(cs, m, 0)
       case "last" => keptElement(cs, m, -1)
-      case _ => unsupported(s"`.$attr` of the repeated member `$name`, whose elements are not integers of a fixed size")
+      // the least and the largest string are kept by `Parse`, which compares each element with them
+      case "min" if m.dataType.isInstanceOf[StrFromBytesType] => keptElement(cs, m, -2)
+      case "max" if m.dataType.isInstanceOf[StrFromBytesType] => keptElement(cs, m, -3)
+      case _ => unsupported(s"`.$attr` of the repeated member `$name`, whose elements are not integers, floats or strings")
     }
+  }
+
+  /**
+    * `.min` or `.max` of a repetition of floats: one pass over the elements at every evaluation, like the integers. It
+    * is defined only if every element is finite (the other targets disagree about a not-a-number among the elements,
+    * and an expression here has no infinity or not-a-number in it). The result is an F64 whatever the width: the
+    * library does not say that the result for an f4 is at most F32Max, so no such bound is claimed.
+    */
+  private def floatMinMax(cs: ClassSpec, m: AttrSpec, attr: String, width: Int, order: String): ATr = {
+    val comp = env.memberName(cs, m.id)
+    val has = if (m.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, m.id)}") else Nil
+    val b = useBuffer()
+    val items = s"$thisName.$comp"
+    sliceUses += items
+    val fn = if (attr == "min") "Min_Float" else "Max_Float"
+    val ok = s"Kaitai.Decoding.Float_Elements_OK ($b, $items, $width)"
+    flt(s"Kaitai.Decoding.$fn ($b, $items, $width, $order)", 0,
+      has ++ List(ok, s"Kaitai.Decoding.Floats_Finite ($b, $items, $width, $order)"), Double.MaxValue).copy(usesBuffer = true)
   }
 
   /** An element that `Parse` keeps in the record: component, and that it is there if the field has at least that many elements */
@@ -567,6 +609,8 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     val comp = key match {
       case 0 => s"${bs}_First_Element"
       case -1 => s"${bs}_Last_Element"
+      case -2 => s"${bs}_Min_Element"
+      case -3 => s"${bs}_Max_Element"
       case k => s"${bs}_Element_$k"
     }
     val has = if (m.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, m.id)}") else Nil
@@ -1355,7 +1399,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     * points and every byte of ISO-8859-1 is a code point. For other encodings it is not.
     */
   private def orderable(enc: String): Unit =
-    if (!Set("ASCII", "US-ASCII", "UTF-8", "ISO-8859-1", "ISO8859-1", "LATIN1", "ISO_8859-1").contains(enc.toUpperCase))
+    if (!AdaTranslator.byteOrderIsCharOrder(enc))
       unsupported(s"ordering of a string in $enc, whose byte order is not the order of its characters")
 
   private def orderCode(op: Ast.cmpop, left: String, right: String): String = {

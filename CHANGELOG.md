@@ -47,6 +47,15 @@
   The name `deferred` is reserved. `examples/tree` shows it; the section "Types
   that contain each other" of `docs/codegen.md` has the rules, the cost in stack
   (168 to 256 bytes per level on a Cortex-M4) and what stays rejected.
+- **Floats and strings in expressions over a repetition.** `.first`, `.last` and
+  `x[k]` of a repetition of floats are generated, defined if the element is
+  finite. `.min` and `.max` of floats are `Kaitai.Decoding.Min_Float` and
+  `Max_Float` (proven, with tests in `tests/host`) and are defined only if every
+  element is finite: Python and Java disagree about a not-a-number among the
+  elements. `.min` and `.max` of strings are kept by `Parse` (`X_Min_Element`,
+  `X_Max_Element`) in encodings whose byte order is the order of the characters
+  (`expr_array`); other encodings are rejected with a message that names the
+  encoding.
 
 ## 0.3.0 (2026-12-02)
 

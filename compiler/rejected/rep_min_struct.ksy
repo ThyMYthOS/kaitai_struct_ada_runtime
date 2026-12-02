@@ -1,8 +1,8 @@
-# error: `.min` of the repeated member `items`, whose elements are not integers of a fixed size
+# error: `.min` of the repeated member `items`, whose elements are not integers, floats or strings
 #
-# `.first`, `.last` and `x[constant]` of a repetition of structures, bytes or strings are kept by Parse, but the least
-# or largest of such elements has to compare them (bytes and strings differ between the targets in how they order
-# characters beyond the basic plane), and no description of the tests needs it.
+# `.first`, `.last` and `x[constant]` of a repetition of structures, bytes or strings are kept by Parse. The least
+# or largest of integers, floats and strings (in an encoding that is ordered as its bytes are) is generated; there is
+# no order of structures, and none of bytes that a description of the tests uses.
 meta:
   id: rep_min_struct
 seq:

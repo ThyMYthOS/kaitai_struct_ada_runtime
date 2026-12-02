@@ -25,6 +25,12 @@
   one element into an array of the caller, as for a field of a single value.
   `Write` writes the raw bytes. A key that uses `_index` or `_io` is rejected.
 
+- **Descriptions that import each other** are generated (`imports_circular_a`
+  and `_b` of the Kaitai Struct tests): the late parts of such a cycle are in a
+  child package `<Description>.Deferred`, since the specifications of two library
+  packages cannot `with` each other. This covers cycles of three or more
+  descriptions and a cycle of descriptions without a cycle of types. See
+  `examples/circular_a` and `circular_b`.
 - **Nested types that contain each other** are generated: directly, through one
   or more repetitions, in a cycle of three types, and with the top-level type in
   the cycle. One use in the cycle is parsed when it is asked for, in a nested

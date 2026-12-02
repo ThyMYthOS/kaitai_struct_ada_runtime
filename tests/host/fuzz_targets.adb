@@ -7,6 +7,9 @@ with Bits_In_Types;
 with Bits_Simple;
 with Bytes_Pad_Term;
 with Bytes_Pad_Term_Equal;
+with Circular_A;
+with Circular_B;
+with Circular_B.Deferred;
 with Default_Endian_Expr_Is_Le;
 with Enum_0;
 with Enum_Long_Range_U;
@@ -67,6 +70,9 @@ package body Fuzz_Targets is
 
    --  A directory with a file and a directory that holds a file, and a chain of two links
    Tree_Data : constant Bytes := (2, 0, 5, 1, 6, 1, 0, 7, 9, 1, 8, 0);
+
+   --  A circular_a whose circular_b has a back_ref that is a circular_a, which has none
+   Circular_Data : constant Bytes := (16#50#, 16#41#, 16#43#, 16#4B#);
 
    Showcase_Full : constant Bytes :=
      (16#53#,
@@ -434,6 +440,9 @@ package body Fuzz_Targets is
 
          when Tree_Parser                      =>
             return Tree_Data;
+
+         when Circular_A_Parser                =>
+            return Circular_Data;
 
          when Term_Struct_Parser               =>
             return Sample_Data.Term_Strz;
@@ -971,6 +980,36 @@ package body Fuzz_Targets is
       Walk_Link (Tree.First (R), 0);
    end Run_Tree;
 
+   procedure Run_Circular_A (Input : Bytes; Fields : out Natural) is
+      S : Stream := Open (Input);
+      R : Circular_A.T;
+   begin
+      Fields := 0;
+      Circular_A.Parse (R, Input, S, Circular_A.Max_Depth);
+      pragma Assert (Circular_A.Valid (R) = OK (S));
+      if not Circular_A.Valid (R) then
+         return;
+      end if;
+      Fields := 1;
+      pragma Assert (Circular_A.Belongs_To (R, Input));
+      Count (Fields, Circular_A.Code (R) <= 255);
+      declare
+         Two     : Circular_B.T := Circular_A.Two (R);
+         Back    : Circular_A.T;
+         Outcome : Status_Kind;
+         Level   : Natural := 0;
+      begin
+         while Level < 5 and then Circular_B.Has_Back_Ref (Two) and then Circular_B.Belongs_To (Two, Input) loop
+            Circular_B.Deferred.Back_Ref (Two, Input, Back, Outcome);
+            pragma Assert (Circular_A.Valid (Back) = (Outcome = Success));
+            exit when not Circular_A.Valid (Back) or else not Circular_A.Belongs_To (Back, Input);
+            Count (Fields, Circular_A.Code (Back) <= 255);
+            Two := Circular_A.Two (Back);
+            Level := Level + 1;
+         end loop;
+      end;
+   end Run_Circular_A;
+
    procedure Run_Imports0 (Input : Bytes; Fields : out Natural) is
       S : Stream := Open (Input);
       R : Imports0.T;
@@ -1477,6 +1516,9 @@ package body Fuzz_Targets is
 
          when Tree_Parser                      =>
             Run_Tree (Input, Fields);
+
+         when Circular_A_Parser                =>
+            Run_Circular_A (Input, Fields);
 
          when Term_Struct_Parser               =>
             Run_Term_Struct (Input, Fields);

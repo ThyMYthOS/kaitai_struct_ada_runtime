@@ -1406,6 +1406,31 @@ end Deferred;
 - A name `deferred` of a type, a field or a description is handled like the other
   reserved names: a field gets the suffix `_Field`.
 
+**Descriptions that import each other.** A description is a library package, and
+the `with` clauses of the specifications of library packages cannot be circular,
+so descriptions that use each other's types are a cycle of the same kind, even
+where no type contains itself: a description has a field of a type of another
+description, which has a field of a type of the first (the types need not
+contain each other: a nested type of the first may be the one that the second
+uses). The search is the same, with the descriptions as the places, and the
+same use is left out: a repetition, or else a field with `if` that no expression
+reads. The operations are then in a child package `<Description>.Deferred`, in
+the files `<description>-deferred.ads` and `.adb`, of the description that has
+the use; the specification of that description does not `with` the other one at
+all. For example `Imports_Circular_B.Deferred.Back_Ref (This, Buffer, Result,
+Outcome)` parses the field `back_ref` of `imports_circular_b`, a type of
+`imports_circular_a`. A child sees the private part of the top-level type of its
+parent, so the field of the top-level type is named `<Field>` and nothing is
+exported for it; for a nested type of the description the name is
+`<Type>_<Field>` and the two functions are exported, as above. A description
+that has such a child package has all its late parts in it, also those between
+its own nested types, and no nested `Deferred`. A user of the field writes
+`with <Description>.Deferred;`. The descriptions of a cycle must be compiled
+together, with the files of all of them in the import path: each decides the
+cycle from all of them, and the compiler writes the files of every description
+that it reads. Every description with a type in a cycle has `Max_Depth`, and
+`Parse` of its top-level type takes `Depth`.
+
 **Depth.** A field that is held in `Parse` passes the `Depth` that it has to the
 type it holds. Every other use costs a level, as for the type that contains
 itself: a repetition, a field that is parsed late, a parse instance. At zero the
@@ -1451,6 +1476,8 @@ function, and a repetition is walked with the cursor of `Deferred`.
   `_root`: it is no candidate, and a cycle with no other is rejected;
 - a field that is parsed late and has `size`, `terminator` or `process` (its
   bytes would have to be cut out again);
+- a cycle of descriptions in which no field can be parsed late, with the
+  descriptions and the fields in the message;
 - `_root.x` where the top-level type is part of a cycle, as for a type that
   contains itself;
 - a cycle in which every field is read in every value (no `if`, no repetition),

@@ -860,9 +860,6 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // the descriptions whose late parts are in a child package: a part whose type is in another description
     val keyed = edges.map(e => e.key -> e).toMap
     val home = (late ++ converted).flatMap(k => keyed.get(k)).filter(e => classFile(e.from) != classFile(e.to)).map(e => classFile(e.from)).toSet
-    (late ++ converted).flatMap(k => keyed.get(k)).find(e => classFile(e.from) != classFile(e.to)).foreach { e =>
-      fail(e.path, s"types of descriptions that import each other contain each other (${edgeWhere(e)} would have to be parsed late)")
-    }
     Cycles(late.toSet, converted.toSet, why.toMap, levels.toSet, levelEdges.toMap, unitOrder.toList, home, sccOf)
   }
 

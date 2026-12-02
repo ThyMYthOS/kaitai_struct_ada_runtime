@@ -3,6 +3,7 @@
 
 with Ada.Command_Line;
 with All_Tests;
+with Circular_Tests;
 with Bits_Arith_Tests;
 with Files_Tests;
 with Float_Reading_Tests;
@@ -19,6 +20,7 @@ with Tree_Tests;
 procedure Tests_Main is
 begin
    Bits_Arith_Tests.Run;
+   Circular_Tests.Run;
    Files_Tests.Run;
    Float_Reading_Tests.Run;
    Float_Steps_Tests.Run;

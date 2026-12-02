@@ -39,6 +39,7 @@ if [ "$check" = yes ]; then
       mkdir -p "$backup/$name"
       for ext in ads adb; do
          [ -f "$dir/$name.$ext" ] && cp "$dir/$name.$ext" "$backup/$name/$name.$ext"
+         [ -f "$dir/$name-deferred.$ext" ] && cp "$dir/$name-deferred.$ext" "$backup/$name/$name-deferred.$ext"
       done
    done
 fi
@@ -56,8 +57,15 @@ for ksy in examples/*/*.ksy; do
    # shellcheck disable=SC2086
    "$KSC" -t ada $opts --outdir "$tmp" "$ksy" 2>&1 | grep -v '^Picked up' || true
    cp "$tmp/$name.ads" "$tmp/$name.adb" "$dir/"
-   rm -rf "$tmp"
    files="$files $dir/$name.ads $dir/$name.adb"
+   # types that contain each other through imports have a child package Deferred
+   for ext in ads adb; do
+      if [ -f "$tmp/$name-deferred.$ext" ]; then
+         cp "$tmp/$name-deferred.$ext" "$dir/"
+         files="$files $dir/$name-deferred.$ext"
+      fi
+   done
+   rm -rf "$tmp"
 done
 
 # The formatting settings come from the project, which lists the examples
@@ -69,15 +77,18 @@ if [ "$check" = yes ]; then
       name=$(basename "$ksy" .ksy)
       dir=$(dirname "$ksy")
       case " $HANDWRITTEN " in *" $name "*) continue ;; esac
-      for ext in ads adb; do
-         if ! cmp -s "$dir/$name.$ext" "$backup/$name/$name.$ext"; then
-            echo "$dir/$name.$ext is not what the compiler generates" >&2
-            status=1
-         fi
-         # restore what was committed
-         if [ -f "$backup/$name/$name.$ext" ]; then
-            cp "$backup/$name/$name.$ext" "$dir/$name.$ext"
-         fi
+      for stem in "$name" "$name-deferred"; do
+         for ext in ads adb; do
+            [ -f "$dir/$stem.$ext" ] || [ -f "$backup/$name/$stem.$ext" ] || continue
+            if ! cmp -s "$dir/$stem.$ext" "$backup/$name/$stem.$ext"; then
+               echo "$dir/$stem.$ext is not what the compiler generates" >&2
+               status=1
+            fi
+            # restore what was committed
+            if [ -f "$backup/$name/$stem.$ext" ]; then
+               cp "$backup/$name/$stem.$ext" "$dir/$stem.$ext"
+            fi
+         done
       done
    done
    [ "$status" = 0 ] && echo "examples are up to date"

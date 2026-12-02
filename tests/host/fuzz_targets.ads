@@ -68,7 +68,8 @@ package Fuzz_Targets is
       Yaml_Ints_Parser,
       Enum_Long_Range_U_Parser,
       Foreign_Parser,
-      Tree_Parser);
+      Tree_Parser,
+      Circular_A_Parser);
 
    --  An input the parser accepts.  Round selects one where there are
    --  several.

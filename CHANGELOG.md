@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.3.0 (2026-12-02)
 
 The compiler backend generates floating-point expressions, elements of

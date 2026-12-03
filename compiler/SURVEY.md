@@ -4,8 +4,8 @@ The generator was run over all 334 `.ksy` files of `kaitai_struct_tests/formats`
 
 | Result | Formats |
 |---|---|
-| generated | 262 |
-| rejected by the Ada backend with a clear error | 72 |
+| generated | 272 |
+| rejected by the Ada backend with a clear error | 62 |
 | failed before the backend (an import was not found) | 0 |
 | crashed (stack trace or internal error) | 0 |
 
@@ -18,15 +18,12 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | 6 | cast (`.as<...>`) | cast_nested, cast_to_top, expr_bytes_non_literal, imports_abs, io_local_var, switch_cast |
 | 5 | expression that depends on a processed value | process_coerce_bytes, process_coerce_usertype1, process_coerce_usertype2, type_ternary, type_ternary_opaque |
 | 5 | `.to_s` of an integer | bcd_user_type_be, bcd_user_type_le, enum_to_i, enum_to_i_invalid, expr_ops_parens |
-| 4 | types that contain each other | enum_to_i_class_border_1, enum_to_i_class_border_2, imports_circular_a, imports_circular_b |
 | 4 | value instance of bytes or string that is not a field | combine_bytes, combine_str, expr_bytes_cmp, expr_bytes_ops |
 | 4 | `_io` of a value from outside other than `.size` | instance_io_user, process_repeat_usertype_dynarg_custom, process_repeat_usertype_dynarg_rotate, process_repeat_usertype_dynarg_xor |
 | 4 | value instance that is an array, other than a repeated field under another name | expr_calc_array_ops, params_pass_array_int, params_pass_array_str, params_pass_array_struct |
 | 3 | a value of `_parent` or `_root` that is not an integer, a boolean or an enumeration | index_to_param_eos, index_to_param_expr, index_to_param_until |
-| 3 | parse instance with `repeat` | instance_std_array, instance_user_array, valid_fail_repeat_inst |
-| 2 | repetition of bit fields or of a field whose type depends on a value | switch_repeat_expr, switch_repeat_expr_invalid |
+| 2 | types that contain each other | enum_to_i_class_border_1, enum_to_i_class_border_2 |
 | 2 | parameter of a type other than integer, boolean or enumeration | cast_to_imported2, imports_cast_to_imported2 |
-| 2 | `process` on a repeated field | process_repeat_bytes, process_repeat_usertype |
 | 2 | string concatenation | expr_0, expr_3 |
 | 2 | value instance that needs the buffer in a type without slices | str_literals, str_literals2 |
 | 2 | `_root` used as a value | nav_parent2, nav_parent3 |
@@ -49,7 +46,6 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | 1 | `_parent` or `_root` followed by a member that the type does not have or that cannot be passed | instance_io_user_earlier |
 | 1 | the key `parent: false` on a field of a type that uses `_parent` | nav_parent_false |
 | 1 | `_io.pos` in an expression of a parse instance | instance_in_sized |
-| 1 | element of a repetition of floats or of bit fields | expr_array |
 
 ## Formats that failed before the backend, and what happened to them
 
@@ -63,13 +59,13 @@ These five formats used to fail before the backend. None of them failed in the f
 
 Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1`, by the same script (`scripts/survey.sh --prove --no-cache`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used no answers of provers from an earlier run (`--no-cache`).
 
-- Compiled without a message: **262 of 262**.
-- Proved without a message (no unproved check, no warning): **262 of 262**.
+- Compiled without a message: **272 of 272**.
+- Proved without a message (no unproved check, no warning): **272 of 272**.
 - No parser has a message or an unproved check.
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 23 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 23 generate and compile without a message, and 21 are proved without a message. In `x_kept` and in `x_rep_self` the provers reach their time limit of one second on one postcondition of `Parse` (`Within (This.Items, Buffer)` and `Is_Valid (This.Recs_Io, Buffer)`); no check of these two is refuted.
+The 34 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 34 generate and compile without a message, and 31 are proved without a message. In `x_kept` and in `x_rep_self` the provers reach their time limit of one second on one postcondition of `Parse` each, as before; in the run above these were `Kaitai.Streams.Is_Valid (This.Io, Buffer)` (`x_kept.ads:203`) and `Next_Index (Before) <= Next_Index (After)` (`x_rep_self.ads:110`, with an assertion `Same_Window (Before, After)` at `x_rep_self.adb:130`). The third, new in this run, is `x_rep_minmax`: a postcondition of `Parse` (`x_rep_minmax.ads:67`), "provers reached time limit". In single runs the conjunct that is reported changes: `Size (This.D) mod 8 = 0` or `Within (This.D, Buffer)`; with `--timeout=10` the unchanged unit proved completely in two runs of 2 min 40 s and 2 min 50 s. No check of these three is refuted.
 
 ## With `--read-write`
 
@@ -78,22 +74,23 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 243 |
-| rejected by the Ada backend with a clear error | 91 |
+| generated | 250 |
+| rejected by the Ada backend with a clear error | 84 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 243 parsers, with their `Write`, compile without a message (243 of 243) and are
-proved without a message (243 of 243; no unproved check, no warning). Of the 262 formats that generate without the option,
-19 are rejected with it:
+All 250 parsers, with their `Write`, compile without a message (250 of 250) and are
+proved without a message (250 of 250; no unproved check, no warning). Of the 272 formats that generate without the option,
+22 are rejected with it:
 
 | Count | Reason | Formats |
 |---|---|---|
+| 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
 | 5 | a terminator of more than one byte | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
-| 5 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst |
 | 4 | a field whose type is an integer of different kinds, chosen by a value | non_standard, switch_integers, switch_multi_bool_ops, valid_switch |
 | 3 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param |
 | 2 | a value cut from bytes with a size and a terminator or padding | struct_pad_term, struct_pad_term_equal |
+| 2 | types that contain each other (`Write` is not generated for them) | imports_circular_a, imports_circular_b |
 
 Seven formats that are rejected without the option are rejected with another
 message: `cast_to_top`,

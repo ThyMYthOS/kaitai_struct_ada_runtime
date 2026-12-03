@@ -3,38 +3,38 @@
 Result of `scripts/diff-python.sh` (see `compiler/README.md`, "Comparing the
 Ada parsers with the Python parsers") with its defaults (200 changes of each
 data file, fixed seed) on the 334 formats of `kaitai_struct_tests` at commit
-`4108136c807f8df88df843de6571f1a7bf29c74e` and the 23 formats of
+`4108136c807f8df88df843de6571f1a7bf29c74e` and the 34 formats of
 `compiler/diff-formats`, with the backend and library of this commit and the
 Python runtime `kaitai_struct_python_runtime` at commit
 `54076c90b5c81348c0d4d005d769247d0497a007`. The Ada programs were built with
 run-time checks and with the contracts of the library and of the parsers
 executed. No program raised an exception and no contract failed. The script
-took about 17 minutes (`--jobs 3`). The test data are synthetic (files of the
+took about 19 minutes (`--jobs 2`, the default). The test data are synthetic (files of the
 Kaitai test suite and changes of them); they hold no personal data.
 
 | | |
 |---|---|
-| formats | 357 |
-| compared | 275 (252 of the suite, 23 of our own) |
-| skipped | 82 (67 rejected by the Ada backend, as in `SUITE.md`; 14 without a data file; 1 with an opaque type) |
+| formats | 368 |
+| compared | 295 (261 of the suite, 34 of our own) |
+| skipped | 73 (58 rejected by the Ada backend, as in `SUITE.md`; 14 without a data file; 1 with an opaque type) |
 | failed to build | 0 |
-| inputs | 55275 |
-| parsed by Ada / by Python | 33654 / 33739 |
-| leaves compared in inputs with the same dump | 221251 |
+| inputs | 59295 |
+| parsed by Ada / by Python | 36286 / 36514 |
+| leaves compared in inputs with the same dump | 262959 |
 
 | Class | Inputs |
 |---|---|
-| same dump | 33607 |
-| both fail (`FAILED` on both sides) | 21476 |
+| same dump | 36239 |
+| both fail (`FAILED` on both sides) | 22721 |
 | dump over the limit (8 MB; both gave up at the same line) | 26 |
 | Python timeout or out of memory (not compared) | 17 |
-| known difference | 149 |
+| known difference | 292 |
 | values differ | 0 |
 | only Ada fails | 0 |
 | only Python fails | 0 |
 | Ada exception | 0 |
 | no result | 0 |
-| total | 55275 |
+| total | 59295 |
 
 There is no difference that nothing explains: no input of the classes
 `values differ`, `only Ada fails`, `only Python fails`, `Ada exception` and
@@ -47,9 +47,9 @@ data file are the tests that the suite has no input for (`cast_to_imported`,
 `opaque_external_type_02_child`, `opaque_external_type_02_parent`,
 `opaque_with_param`, `params_def`, `params_def_array_usertype_imported`,
 `params_def_enum_imported`, `params_def_usertype_imported`, `str_literals`,
-`switch_cast`, `to_string_custom`); five of them are rejected by the backend as
-well (`cast_to_imported2`, `enum_to_i_class_border_2`, `imports_circular_b`,
-`str_literals`, `switch_cast`), which is why 67 and not 72 rejected formats are
+`switch_cast`, `to_string_custom`); four of them are rejected by the backend as
+well (`cast_to_imported2`, `enum_to_i_class_border_2`, `str_literals`, `switch_cast`), which is why 58 and not 62
+rejected formats are
 counted above. The one format with an opaque type that the survey generates and that has a
 data file, `opaque_external_type`, is skipped: its dump program would have to
 walk the members of `hello_world`, which are not known to it.
@@ -60,14 +60,15 @@ classes of `spec/python/extra` of the tests repository: of their 603 inputs Ada
 parses 383, and the dumps are the same on all of them.
 
 A format whose inputs all fail on both sides tests only what comes before the
-failure: of the 275 formats nine have no input that Ada parses
+failure: of the 295 formats nine have no input that Ada parses
 (`eos_exception_bytes`, `eos_exception_sized`, `eos_exception_u4`, whose data
 are made to fail at any length, `valid_fail_contents`, `valid_fail_contents_inst`, `valid_fail_eq_bytes`,
 `valid_fail_eq_str`, `valid_fail_inst`, and `expr_to_i_trailing`, whose instance raises an error
-for every input and whose data file is empty), and nine have fewer than ten
+for every input and whose data file is empty), and eleven have fewer than ten
 (`default_endian_expr_exception`, `valid_fail_anyof_int`,
 `valid_fail_range_bytes`, `valid_fail_range_float`, `valid_fail_range_int`, `valid_fail_range_str`,
-`valid_fail_repeat_contents`, `valid_fail_repeat_eq_int`, `zlib_with_header_78`). For these the comparison
+`valid_fail_repeat_contents`, `valid_fail_repeat_eq_int`, `valid_fail_repeat_inst`, `x_rep_minmax_nonfinite`,
+`zlib_with_header_78`). For these the comparison
 says little beyond "both fail on the same inputs": the 200 changes did not
 find the few bytes that make the data valid. `yaml_ints` has no field and an
 empty data file; its 201 inputs are all the same empty file, and it compares
@@ -83,9 +84,9 @@ has six entries.
 | `rotate-beyond-7` | 30 | `process_rotate` (`r.buf3`) | `rol` and `ror` rotate by the amount modulo 8 in Ada; for an amount of 8 or more the runtimes of the other targets give results that are not rotations and differ from each other (`docs/codegen.md`, What differs). Only if `key` is 8 or more |
 | `encoding-not-checked` | 17 | `str_encodings` (6), `str_encodings_default` (11) | Python raises `UnicodeDecodeError` for a string in Shift_JIS, Ada accepts every byte: only ASCII, UTF-8 and UTF-16 are checked (`docs/codegen.md`, Rules of the compiler) |
 | `overflow-64` | 74 | `x_expr` (`big` 12, `shl` 5), `float_to_i` (16), `x_floats` (4), `x_floats_rep` (`second` 4), `x_bits_arith` (`huge_plus` 33) | the Python value of the instance is outside S64, the Ada instance is not defined (`docs/codegen.md`, What differs). Only counted if the Python dump has such an integer at the path |
-| `float-limit` | 20 | `floating_points` (5), `x_floats` (1), `x_floats_rep` (3), `x_floats_seq` (8), `x_float_steps` (3) | an expression with a float that is infinity or not-a-number, or whose result would be, is not defined in Ada (the instance is undefined, or `Parse` ends with `ARITHMETIC_ERROR`), and neither is an operation that has an operand above 2**500 and whose result the library cannot show to be finite; the other targets compute on with infinity and not-a-number (`docs/codegen.md`, What differs). Only if the Python dump has a float that is infinity, not-a-number or above 2**500 |
+| `float-limit` | 158 | `floating_points` (5), `x_floats` (1), `x_floats_rep` (3), `x_floats_seq` (8), `x_float_steps` (3), `x_rep_minmax` (3), `x_rep_minmax_nonfinite` (135) | an expression with a float that is infinity or not-a-number, or whose result would be, is not defined in Ada (the instance is undefined, or `Parse` ends with `ARITHMETIC_ERROR`), and neither is an operation that has an operand above 2**500 and whose result the library cannot show to be finite; the other targets compute on with infinity and not-a-number (`docs/codegen.md`, What differs). Only if the Python dump has a float that is infinity, not-a-number or above 2**500 |
 | `mod-divisor-not-positive` | 8 | `x_expr` (`rest`) | `%` with a divisor that is not positive is not defined in Ada, as in the Java and C++ runtimes, where `mod` raises an error; the Python target computes a value (`docs/codegen.md`, What differs). Only if the divisor `b` is not positive |
-| `depth-or-repetition-limit` | 0 | | Ada `Limit_Exceeded` where Python parses: no input nested a type that contains itself deeper than 8 levels, and none made a repetition end without progress |
+| `depth-or-repetition-limit` | 5 | `x_cycle` (5) | Ada `Limit_Exceeded` where Python parses: a type that contains itself nested deeper than 8 levels (`Max_Depth`, `docs/codegen.md`, Types that contain themselves), or a repetition that ends without progress. All five inputs of this run are of `x_cycle`, whose data nest as deep as `Max_Depth` allows and whose changes go beyond; no other format has such an input |
 
 The documented difference "no partial results" cannot show, since a dump with
 any failure is `FAILED` on both sides. "ASCII strings with bytes >= 0x80" did
@@ -195,7 +196,7 @@ The unchanged parsers of the same formats gave no difference.
 
 ## Not covered
 
-- Only what the data files of the tests and our 23 formats reach through
+- Only what the data files of the tests and our 34 formats reach through
   changes of bytes. A format whose data fail at once on any change (the nine
   above) is hardly tested. A change that has to be right in several places at
   once (a checksum, a length that is also stored elsewhere) is rarely found.

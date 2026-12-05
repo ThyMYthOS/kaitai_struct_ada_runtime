@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Casts.** `x.as<t>` is generated where it is the identity (`cast_to_top`) or
+  picks a case: the field of a `switch-on` cast to the type of one of its cases
+  (`cast_nested`, `switch_cast`) is `X_As_<Case>` and has no value where the field
+  is another case (a known difference from Python, which returns the object of
+  the other case; `compiler/diff-formats/x_cast_wrong.ksy`). An integer cast is
+  accepted where its range lies within the type. A value instance that is a value
+  of a type (a field, a kept element, a case, another value instance) is a
+  function that returns it; one that is a parse instance that `Parse` does not
+  keep is a procedure that parses it at every call. A parse instance of the
+  top-level type in its own package no longer generates `.T`. A list made of
+  values cast to `bytes` (`expr_bytes_non_literal`) and a cast of a value to
+  another type are rejected with messages that name them. See `examples/casts`.
+- **Proofs.** A type that contains itself only in an instance that `Parse` does not read (`cast_to_top`) no longer
+  gets a `Subprogram_Variant` on `Parse`, which has no recursive call. A repetition with a count whose elements are
+  structures that `Parse` keeps (`items[1].x`) puts the element that failed into the kept ones, so that
+  `Belongs_To` of the record holds also when `Parse` fails.
+- **Known difference of `scripts/diff-python.sh`:** an argument outside the range
+  of its parameter (`Arithmetic_Error` before the call in Ada,
+  `compiler/diff-formats/x_param_range.ksy`).
 - **Elements whose type depends on a value.** A repeated field with `switch-on`
   is generated (`switch_repeat_expr`, `switch_repeat_expr_invalid`): the element
   is a variant record `X_Element` with `X_Case` and `X_As_<Case>`, which `Next`

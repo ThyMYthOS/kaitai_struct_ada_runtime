@@ -129,7 +129,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   /** The package of a type: nested in the package of the description, or a package of another description */
   override def packageOf(cs: ClassSpec): String =
-    if ((cs eq topClass) && !(provider.nowClass eq topClass)) topAdaName
+    // the top-level type inside its own package is also named by the package: `Pkg.T`, `Pkg.Valid`
+    if (cs eq topClass) topAdaName
     else if (cs.name.head == topClass.name.head) cs.name.tail.map(typePkg).mkString(".")
     else fullPackageOf(cs)
 
@@ -190,7 +191,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   override def valueInstanceIsU64(cs: ClassSpec, inst: ValueInstanceSpec): Boolean = bigLiteral(inst).isDefined
 
   private def valueInfo(cs: ClassSpec, v: ValueInstanceSpec): (Boolean, Boolean) =
-    if (bigLiteral(v).isDefined) (false, false) else instInfo.getOrElseUpdate((cs.nameAsStr, v.id.name), {
+    if (bigLiteral(v).isDefined) (false, false)
+    else if (withNow(cs)(aliasedParseInstance(cs, v.value, 0)).isDefined) (false, true)
+    else instInfo.getOrElseUpdate((cs.nameAsStr, v.id.name), {
       val saved = provider.nowClass
       provider.nowClass = cs
       try {
@@ -211,6 +214,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         (v.ifExpr.isDefined || guards.nonEmpty, ub || isSlice)
       } finally provider.nowClass = saved
     })
+
+  private def withNow[A](cs: ClassSpec)(f: => A): A = {
+    val saved = provider.nowClass
+    provider.nowClass = cs
+    try f finally provider.nowClass = saved
+  }
+
+  /** True if the value instance is a parse instance that `Parse` does not keep, so that it is a procedure */
+  def valueInstanceIsProcedure(cs: ClassSpec, inst: ValueInstanceSpec): Boolean =
+    withNow(cs)(aliasedParseInstance(cs, inst.value, 0)).isDefined
 
   override def valueInstanceHasGuard(cs: ClassSpec, inst: ValueInstanceSpec): Boolean = valueInfo(cs, inst)._1
   override def valueInstanceUsesBuffer(cs: ClassSpec, inst: ValueInstanceSpec): Boolean = valueInfo(cs, inst)._2
@@ -319,6 +332,22 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       }
     go(from)
   }
+
+  /**
+    * `Parse` of the type calls itself or the `Parse` of a type of its group, and needs a variant. A type that contains
+    * itself only in an instance that `Parse` does not read (`cast_to_top`) has the recursion in the procedure of the
+    * instance, which `Parse` does not call.
+    */
+  private def parseRecurses(cs: ClassSpec): Boolean =
+    isRecursive(cs) && (cycles.sccOf.contains(cs.nameAsStr) || {
+      def ofType(dt: DataType): List[ClassSpec] = dt match {
+        case ut: UserType => ut.classSpec.toList
+        case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+        case _ => Nil
+      }
+      (cs.seq.flatMap(a => ofType(a.dataType)) ++ cs.params.flatMap(p => ofType(p.dataType)) ++
+        keptOf(cs).flatMap(k => ofType(k.dataType))).exists(_ eq cs)
+    })
 
   /** The type contains itself (in a field, a repetition, or an instance), or is one of a group of types that contain each other. */
   private def isRecursive(cs: ClassSpec): Boolean = userTypesOf(cs).exists(_ eq cs) || cycles.sccOf.contains(cs.nameAsStr)
@@ -2995,8 +3024,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB += s"  Pre  => ${KS}Is_Valid (S, Buffer)" +
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
-      (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (isRecursive(cs)) "," else ";")
-    if (isRecursive(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
+      (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (parseRecurses(cs)) "," else ";")
+    if (parseRecurses(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
     if (config.readWrite) {
@@ -4476,6 +4505,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     variants.toList
   }
 
+  override def switchVariant(st: SwitchType, target: ClassSpec): Either[String, String] =
+    if (st.cases.values.forall(isIntCase)) Left("all its cases are integers")
+    else try {
+      switchVariants(st).filter { case (dt, _) => dt match { case ut: UserType => ut.classSpec.exists(_ eq target); case _ => false } } match {
+        case List((_, n)) => Right(n)
+        case Nil => Left("none of its cases has that type")
+        case _ => Left("several of its cases have that type and are read differently (with and without `size`, or with other arguments)")
+      }
+    } catch { case u: AdaUnsupported => Left(u.getMessage) }
+
   /** The Ada type, without package, of the component that holds a switch whose cases are all integers: the widest one. */
   def switchIntType(st: SwitchType): String = {
     val infos = st.cases.toList.map(c => AdaTranslator.intInfo(c._2 match { case EnumType(_, _, b) => b; case x => x }).get)
@@ -5281,9 +5320,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
              List("--  An element that read nothing: so will all that follow",
                s"exit when ${KS}Pos (S) = ${KS}Pos ($at) and then ${KS}Bits_Left (S) = ${KS}Bits_Left ($at);"))
           }
+        // The count is set before the loop, so that the elements that a failure leaves unread are present for the
+        // record: a value that does not have the buffer as `Belongs_To` wants. They are the one that failed, which does.
+        val failedKept: List[String] =
+          if (keptKeys.nonEmpty && !isScalar && !isSlice && elBelongs)
+            List(s"if not ${valid(el)} then") ++ ind(keptKeys.map(k => s"This.${keptComp(k)} := $el;") ++ List("exit;")) ++ List("end if;")
+          else List(s"exit when not ${valid(el)};")
         guarded(t.guards, List(s"This.${bs}_Count := ${countCode(t)};"), rc, Nil) ++ List(
           s"for $Iv in 1 .. This.${bs}_Count loop"
-        ) ++ ind(before ++ List(parseCall, s"exit when not ${valid(el).replace("OK (S)", "OK (S)")};") ++ keptStmts(el, Iv) ++ checks ++ same ++ List(
+        ) ++ ind(before ++ List(parseCall) ++ failedKept ++ keptStmts(el, Iv) ++ checks ++ same ++ List(
           s"pragma Loop_Invariant (${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Loop_Entry, S)$sliceInv${keptInv(false)});")) ++ List("end loop;")
       case RepeatEos =>
         List(s"This.${bs}_Count := 0;", s"for $Iv in 1 .. $bound loop") ++
@@ -5345,6 +5390,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         describe(List(s"Instance $kq, the constant $n, which is above the largest Kaitai.Types.S64 and so is a Kaitai.Types.U64 that no expression can use"), v.doc))
       tr.buffer = saveBuf
       return
+    }
+    aliasedParseInstance(cs, v.value, 0) match {
+      case Some(p) =>
+        genInstanceAlias(cs, v, p, o)
+        tr.buffer = saveBuf
+        return
+      case None =>
     }
     v.dataType match {
       case _: ArrayType =>
@@ -5414,16 +5466,72 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         }
       case ut: UserType =>
         t.vt match {
-          case VUser(c) if (c eq ut.classSpec.get) && t.code.matches("This\\..*(_First_Element|_Last_Element|_Element_[0-9]+)") =>
+          case VUser(c) if c eq ut.classSpec.get =>
             val pkg = packageOf(c)
-            val belongs = if (hasBelongs(c)) s" and then $pkg.Belongs_To ($nm'Result, Buffer)" else ""
+            // what the value refers to is known where it is a component of This; the case of a switch of another
+            // type is not (its `Belongs_To` is private to that type), and the caller asks `Belongs_To` of the result
+            val held = t.code.matches("This\\.[A-Za-z0-9_]+")
+            val belongs = if (hasBelongs(c) && held) s" and then $pkg.Belongs_To ($nm'Result, Buffer)" else ""
+            val notBelongs = if (hasBelongs(c) && !held) List("What the value refers to is not part of the contract: ask Belongs_To of the result") else Nil
             accessor(o, nm, s"$pkg.T", pre, Some(s"$pkg.Valid ($nm'Result)$belongs"), t.code, params,
-              describe(List(s"Instance $kq, a value of the type ${q(c.nameAsStr)}"), v.doc, computed))
-          case _ => throw new AdaUnsupported("value instance of a user type that is not a field or an element of a repetition")
+              describe(List(s"Instance $kq, a value of the type ${q(c.nameAsStr)}"), v.doc, computed ++ notBelongs))
+          case _ => throw new AdaUnsupported("value instance of a user type whose expression is not a value of that type")
         }
       case other => throw new AdaUnsupported(s"value instance of type $other")
     }
     tr.buffer = saveBuf
+  }
+
+  /**
+    * The parse instance that the expression of a value instance is, under another name or with a cast to its own type:
+    * an instance that `Parse` does not keep, which a function cannot return, so the value instance is a procedure that
+    * parses it, as the instance itself.
+    */
+  private def aliasedParseInstance(cs: ClassSpec, e: Ast.expr, depth: Int): Option[ParseInstanceSpec] = e match {
+    case Ast.expr.Name(Ast.identifier(n)) if !n.startsWith("_") && depth < 8 =>
+      memberOpt(cs, n) match {
+        case Some(p: ParseInstanceSpec) if p.cond.repeat == NoRepeat && instanceNotKept(cs, p).isDefined => Some(p)
+        case Some(v: ValueInstanceSpec) if v.ifExpr.isEmpty => aliasedParseInstance(cs, v.value, depth + 1)
+        case _ => None
+      }
+    case Ast.expr.CastToType(v, ty) =>
+      aliasedParseInstance(cs, v, depth).map { p =>
+        val shown = ty.names.mkString("::") + (if (ty.isArray) "[]" else "")
+        val target = if (ty.isArray) None else (try Some(provider.resolveClassSpec(ty)) catch { case _: Throwable => None })
+        (p.dataType, target) match {
+          case (ut: UserType, Some(c)) if ut.classSpec.exists(_ eq c) => p
+          case _ => throw new AdaUnsupported(s"cast of the parse instance `${idRaw(p.id)}` to `$shown`, which is not its type")
+        }
+      }
+    case _ => None
+  }
+
+  /** A value instance that is a parse instance that `Parse` does not keep: the procedure of the instance, under the name of the value instance. */
+  private def genInstanceAlias(cs: ClassSpec, v: ValueInstanceSpec, p: ParseInstanceSpec, o: Out): Unit = {
+    val nm = plain(idRaw(v.id))
+    val k = idRaw(v.id)
+    if (v.ifExpr.isDefined) throw new AdaUnsupported(s"value instance `$k` with `if` that is the parse instance `${idRaw(p.id)}`")
+    if (p.cond.ifExpr.isDefined) throw new AdaUnsupported(s"value instance `$k` that is the parse instance `${idRaw(p.id)}`, which has `if`")
+    val ut = p.dataType match {
+      case u: UserType => u
+      case _ => throw new AdaUnsupported(s"value instance `$k` that is the parse instance `${idRaw(p.id)}`, which is not a value of a type")
+    }
+    val (resT, _) = storedType(p.dataType, v.path)
+    val pkg = userPkg(ut); opTypes += "Status_Kind"
+    val pre = if (hasBelongs(cs)) "Valid (This) and then Belongs_To (This, Buffer)" else "Valid (This)"
+    val post = s"$pkg.Valid (Result) = (Outcome = ${KT}Success)" + (if (hasBelongs(ut.classSpec.get)) s" and then $pkg.Belongs_To (Result, Buffer)" else "")
+    val spec = s"procedure $nm (This : T; Buffer : ${KT}Bytes; Result : out $resT; Outcome : out ${KT}Status_Kind)"
+    o.unread += nm
+    o.pub ++= ind(describe(List(s"Instance ${q(k)}, ${whatIs(p.dataType)}"), v.doc,
+      List(s"It is the parse instance ${q(idRaw(p.id))} under another name, or with a cast to its type: this procedure parses it at every call, and This does not keep it")) ++
+      tag("param", "This", "The value that has the instance") ++
+      tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      tag("param", "Result", "The instance. Valid if and only if Outcome is Success") ++
+      tag("param", "Outcome", "Success, or why the instance could not be parsed"))
+    o.pub += s"   $spec"
+    o.pub += s"   with Pre => $pre, Post => $post;"
+    o.pub += ""
+    o.bodyAfter ++= List(s"$spec is") ++ List("begin") ++ ind(List(s"${plain(idRaw(p.id))} (This, Buffer, Result, Outcome);")) ++ List(s"end $nm;", "")
   }
 
   private def genParseInstance(cs: ClassSpec, p: ParseInstanceSpec, o: Out): Unit = {

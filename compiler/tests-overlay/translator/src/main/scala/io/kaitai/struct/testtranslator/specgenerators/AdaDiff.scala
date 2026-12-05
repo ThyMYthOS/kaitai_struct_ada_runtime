@@ -259,6 +259,15 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           }
         if (a.cond.ifExpr.isDefined) List(s"if $has ($obj) then") ++ ind(body) ++ List("else") ++ ind(absent) ++ List("end if;")
         else body
+      case v: ValueInstanceSpec if cc.valueInstanceIsProcedure(cs, v) =>
+        // the value is a parse instance that Parse does not keep: a procedure that parses it
+        val l = nm("L")
+        val o = nm("Outcome")
+        blk(List(s"$l : ${storedAda(v.dataType)};", s"$o : ${KT}Status_Kind;"), List(
+          s"$pkg.$mname ($obj, $buf, $l, $o);",
+          s"if $o /= ${KT}Success then",
+          s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
+          "else") ++ ind(adaLeaf(v.dataType, l, buf, path)) ++ List("end if;"))
       case v: ValueInstanceSpec =>
         val usesBuf = cc.valueInstanceUsesBuffer(cs, v)
         val args = if (usesBuf) s"$obj, $buf" else obj

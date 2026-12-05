@@ -7,6 +7,7 @@ with Bits_In_Types;
 with Bits_Simple;
 with Bytes_Pad_Term;
 with Bytes_Pad_Term_Equal;
+with Casts;
 with Circular_A;
 with Circular_B;
 with Circular_B.Deferred;
@@ -324,6 +325,8 @@ package body Fuzz_Targets is
 
    Repeat_Eq_Int_Empty : constant Bytes (1 .. 0) := (others => 0);
 
+   Casts_Seed : constant Bytes := (1, 16#34#, 16#12#, 2, 16#68#, 16#69#, 1, 7, 0, 2, 16#6F#, 16#6B#);
+
    Outside_Seed : constant Bytes :=
      (16#66#, 16#6F#, 16#6F#, 2, 3, 16#78#, 16#79#, 16#7A#, 1, 2, 3, 4, 5, 6, 16#6E#, 16#6F#);
 
@@ -443,6 +446,9 @@ package body Fuzz_Targets is
 
          when Circular_A_Parser                =>
             return Circular_Data;
+
+         when Casts_Parser                     =>
+            return Casts_Seed;
 
          when Term_Struct_Parser               =>
             return Sample_Data.Term_Strz;
@@ -979,6 +985,40 @@ package body Fuzz_Targets is
       Walk_Dir (Tree.Root (R), 0);
       Walk_Link (Tree.First (R), 0);
    end Run_Tree;
+
+   --  The casts and the values of a type that the instances give, each where its precondition holds
+   procedure Run_Casts (Input : Bytes; Fields : out Natural) is
+      S : Stream := Open (Input);
+      R : Casts.T;
+   begin
+      Fields := 0;
+      Casts.Parse (R, Input, S);
+      pragma Assert (Casts.Valid (R) = OK (S));
+      if not Casts.Valid (R) then
+         return;
+      end if;
+      pragma Assert (Casts.Belongs_To (R, Input));
+      if Casts.Has_First_Num (R) then
+         Count (Fields, Casts.Num_Type.Valid (Casts.First_Num (R)));
+      end if;
+      if Casts.Has_First_Num_Value (R) then
+         Count (Fields, Casts.First_Num_Value_Field (R) <= 65535);
+      end if;
+      if Casts.Has_Second_Text (R, Input) then
+         Count (Fields, Within (Casts.Second_Text (R, Input), Input));
+      end if;
+      Count (Fields, Casts.Op_Type.Valid (Casts.Head_Copy (R, Input)));
+      if Casts.Has_Head_Code (R) then
+         Count (Fields, Casts.Head_Code (R) <= 255);
+      end if;
+      declare
+         Again   : Casts.Op_Type.T;
+         Outcome : Status_Kind;
+      begin
+         Casts.Trailer_Op (R, Input, Again, Outcome);
+         Count (Fields, Casts.Op_Type.Valid (Again));
+      end;
+   end Run_Casts;
 
    procedure Run_Circular_A (Input : Bytes; Fields : out Natural) is
       S : Stream := Open (Input);
@@ -1519,6 +1559,9 @@ package body Fuzz_Targets is
 
          when Circular_A_Parser                =>
             Run_Circular_A (Input, Fields);
+
+         when Casts_Parser                     =>
+            Run_Casts (Input, Fields);
 
          when Term_Struct_Parser               =>
             Run_Term_Struct (Input, Fields);

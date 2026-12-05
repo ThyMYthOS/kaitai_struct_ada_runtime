@@ -101,6 +101,11 @@ trait AdaTranslatorEnv {
     * expression; otherwise why not.
     */
   def keptElement(cs: ClassSpec, a: AttrSpec, key: Int): Option[String]
+  /**
+    * The name that the variant of the switch `st` has for its case of the type `target` (`Is_<name>`, `As_<name>`), or
+    * why the switch has no single such case.
+    */
+  def switchVariant(st: SwitchType, target: ClassSpec): Either[String, String]
 }
 
 object AdaTranslator {
@@ -395,7 +400,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     case Ast.expr.Attribute(value, attr) => translateAttribute(value, attr.name)
     case Ast.expr.Call(func, args) => translateCall(func, args)
     case Ast.expr.Subscript(a, b) => translateSubscript(a, b)
-    case Ast.expr.CastToType(_, _) => unsupported("cast (`.as<...>`)")
+    case Ast.expr.CastToType(v, ty) => translateCast(v, ty)
     case Ast.expr.ByteSizeOfType(t) => sizeOf(t, 8)
     case Ast.expr.BitSizeOfType(t) => sizeOf(t, 1)
   }
@@ -1067,6 +1072,115 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       }
     case Ast.expr.Attribute(_, Ast.identifier(m)) => unsupported(s"method `$m`")
     case _ => unsupported("call")
+  }
+
+  // ------------------------------------------------------------------ casts
+
+  /**
+    * `v.as<T>`. A cast changes the type that the compiler gives to the value and nothing else (the Python target
+    * returns the value itself). A value of the type `T` is itself; an integer that lies within `T` is itself; the
+    * field of a `switch-on`, where the case is `T`, is that case.
+    */
+  private def translateCast(v: Ast.expr, ty: Ast.typeId): ATr = {
+    val shown = ty.names.mkString("::") + (if (ty.isArray) "[]" else "")
+    if (ty.isArray)
+      unsupported(s"cast to the array type `$shown` (an array that is made by an expression has no place in a record that keeps no memory of its own)")
+    val target: DataType =
+      try typeDetector.detectCastType(ty)
+      catch { case e: Exception => unsupported(s"cast to `$shown`: ${e.getMessage}") }
+    target match {
+      case ut: UserType => castToUser(v, ut.classSpec.get, shown)
+      case _: IntType =>
+        val t = translate(v)
+        t.vt match {
+          case VInt | VEnum(_) =>
+            val (lo, hi) = AdaTranslator.intInfo(target).map(i => (i._2, i._3)).getOrElse((S64Min, S64Max))
+            if (t.lo < lo || t.hi > hi)
+              unsupported(s"cast to `$shown` of an integer whose value can lie outside `$shown` (from ${t.lo} to ${t.hi}): the targets that convert " +
+                "a cast of a number cut the value, the others (Python) keep it")
+            t.copy(vt = VInt)
+          case _ => unsupported(s"cast to `$shown` of something that is not an integer")
+        }
+      case _: BooleanType =>
+        val t = translate(v)
+        if (t.vt != VBool) unsupported(s"cast to `$shown` of something that is not a boolean")
+        t
+      case _: BytesType =>
+        v match {
+          case Ast.expr.List(elts) if elts.exists { case Ast.expr.IntNum(n) => n < 0 || n > 255; case _ => true } =>
+            unsupported(s"cast to `$shown` of a list whose elements are not literal bytes: the bytes would be made by the expression, " +
+              "and bytes here are always a slice of the buffer, which the expression cannot make")
+          case _ =>
+        }
+        val t = translate(v)
+        t.vt match {
+          case VBytes | VBytesLit(_) => t
+          case _ => unsupported(s"cast to `$shown` of something that is not bytes")
+        }
+      case _: StrType =>
+        val t = translate(v)
+        t.vt match {
+          case VStr(_) | VStrLit(_) => t
+          case _ => unsupported(s"cast to `$shown` of something that is not a string")
+        }
+      case _: FloatType => unsupported(s"cast to the float type `$shown`")
+      case other => unsupported(s"cast to `$shown` ($other)")
+    }
+  }
+
+  /**
+    * The cast of `v` to the user type `target`. The field of a `switch-on` that has a case of that type is the value of
+    * the case, and has no value where the field is another case (the other targets return the object of the other
+    * type, or fail; here the accessor of the case is not defined, as for any value that is not there). A value that is
+    * already of that type is itself. A value of another user type cannot become a `target`: a record of one type is
+    * not a record of another.
+    */
+  private def castToUser(v: Ast.expr, target: ClassSpec, shown: String): ATr = {
+    val cur = provider.nowClass
+    // the field that is switched, and the value that has it
+    val sw: Option[(ClassSpec, ATr, AttrSpec)] = v match {
+      case Ast.expr.Name(id) if !id.name.startsWith("_") =>
+        (try Some(provider.resolveMember(cur, id.name)) catch { case _: Throwable => None }) match {
+          case Some(a: AttrSpec) if a.dataType.isInstanceOf[SwitchType] && a.cond.repeat == NoRepeat =>
+            Some((cur, ATr(thisName, 0, Nil, VUser(cur)), a))
+          case _ => None
+        }
+      case Ast.expr.Attribute(obj, id) if !id.name.startsWith("_") =>
+        val o = translate(obj)
+        o.vt match {
+          case VUser(cs) =>
+            (try Some(provider.resolveMember(cs, id.name)) catch { case _: Throwable => None }) match {
+              case Some(a: AttrSpec) if a.dataType.isInstanceOf[SwitchType] && a.cond.repeat == NoRepeat => Some((cs, o, a))
+              case _ => None
+            }
+          case _ => None
+        }
+      case _ => None
+    }
+    sw match {
+      case Some((cs, obj, a)) =>
+        if (!env.isStored(a)) unsupported(s"field `${a.id.humanReadable}` holds `contents`, which is checked but not stored")
+        val st = a.dataType.asInstanceOf[SwitchType]
+        val bs = env.memberBase(a.id)
+        val pkg = env.packageOf(cs)
+        val n = env.switchVariant(st, target) match {
+          case Right(n) => n
+          case Left(why) => unsupported(s"cast of the field `${a.id.humanReadable}` to `$shown`: $why")
+        }
+        val validGuard = if (knownValid.contains(obj.code)) Nil else List(s"$pkg.Valid (${obj.code})")
+        val has = if (a.cond.ifExpr.isDefined) List(s"$pkg.${env.presenceName(cs, a.id)} (${obj.code})") else Nil
+        // a membership test: it needs no `use type` for the enumeration of the other package
+        val isCase = s"$pkg.${bs}_Case (${obj.code}) in $pkg.${bs}_Is_$n"
+        ATr(s"$pkg.${bs}_As_$n (${obj.code})", 0, dedupe(obj.guards ++ validGuard ++ has ++ List(isCase)), VUser(target))
+      case None =>
+        val t = translate(v)
+        t.vt match {
+          case VUser(c) if c eq target => t
+          case VUser(c) =>
+            unsupported(s"cast of a value of the type `${c.nameAsStr}` to the type `$shown`: a record of one type cannot be read as another")
+          case _ => unsupported(s"cast to the type `$shown` of something that is not a value of a type")
+        }
+    }
   }
 
   /** Attribute `attr` of the value `obj`, a user type `cs`. */

@@ -687,6 +687,34 @@ operand wider than 32 bits. Carrying a validity flag along with the value or
 passing a flag through procedures costs the same. The compiler drops the
 questions that the types answer.
 
+### Casts
+
+`x.as<t>` tells the compiler the type of a value and changes nothing else: the Python target returns the value itself,
+and so does this one wherever the value already has the type.
+
+- An integer cast to an integer type is itself, if the range that the translator knows for it lies within the type
+  (`(a + 1).as<s2>` of a `u1`). Where it may not, the cast is rejected: Python keeps the value, the targets that
+  convert cut it. A boolean, bytes or a string cast to its own kind is itself.
+- A value of a type cast to that type is itself, `head.as<item>`; a value of one type cast to another is rejected, since a
+  record of one type is not one of another.
+- The field of a `switch-on` cast to the type of one of its cases is that case: `Body_As_<Case> (X)`, defined where
+  `Body_Case (X) in Body_Is_<Case>`. Where the field is another case, or no case, the expression has no value, as an
+  expression with an `if` that does not hold has none. The other targets do not agree: Python returns the object of the
+  case that the value is, so that `x.body.as<q>.n` is the member `n` of a `p`, Java raises a `ClassCastException`, C++
+  reads the bytes of one as the other. The one definition that is the same for every input is that the cast has a value
+  where it is right (`compiler/diff-formats/x_cast_wrong.ksy`, a known difference of `scripts/diff-python.sh`). A switch
+  with several cases of the type, or with none, or whose cases are all integers, is rejected with a message that names
+  it.
+- A value instance that is a value of a type is not copied to a heap, and its accessor does not parse it again if `Parse`
+  has it. It is a function that returns the value `T` where `Parse` holds it (a field, a kept element, a case of a switch
+  of such a value, another value instance), with the postcondition `Valid`, and `Belongs_To` where the value is a
+  component of `This`. For a case of the switch of a nested value, `Belongs_To` of the result is not part of the
+  contract (the private part of the other type is not visible), and the caller asks it. A value instance that is a
+  parse instance that `Parse` does not hold (`header_casted: header.as<foo>`) is a procedure of the shape of the instance
+  itself and parses at every call, as the instance does.
+- A cast of a list that is made of values (`[one, two].as<bytes>`) is rejected: bytes here are a slice of the buffer, and an
+  expression cannot make one.
+
 ### Floating-point numbers
 
 An expression with a float is computed in `Kaitai.Floats.F64`, a 64-bit float, whatever the operands were read as. An
@@ -1814,6 +1842,9 @@ Where the rules above are silent, the compiler does the following.
 - `%` with a divisor that is not positive is not defined, as in the Java and
   C++ runtimes of Kaitai Struct, where `mod` raises an error. The Python
   target computes a value.
+- A cast of the field of a `switch-on` to a case that the value is not has no value; see "Casts". An argument that is
+  outside the range of the parameter of its type makes the stream fail with `Arithmetic_Error` before the call; Python
+  does not look at it (`compiler/diff-formats/x_param_range.ksy`).
 - `rol` and `ror` rotate by the amount modulo 8. For an amount of 8 or more
   the runtimes of the other targets give results that are not rotations and
   that differ from each other.

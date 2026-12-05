@@ -232,6 +232,22 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         }
       case p: ParamDefSpec =>
         scalar(pkg, nm, bs, p.dataType, obj, buf)
+      case v: ValueInstanceSpec if cc.valueInstanceIsProcedure(cs, v) =>
+        // the value is a parse instance that Parse does not keep: a procedure that parses it
+        val l = ctx.name("L")
+        val o = ctx.name("Outcome")
+        ctx.step(
+          List(s"$l : ${storedAda(v.dataType)};", s"$o : ${KT}Status_Kind;"),
+          List(s"$pkg.$nm ($obj, $buf, $l, $o);")
+        )
+        useType(KT + "Status_Kind")
+        ctx.need(s"$o = ${KT}Success")
+        val r = valueOf(v.dataType, l, buf)
+        r match {
+          case AUser(c, code, _) => ctx.need(s"${pkgOf(c)}.Valid ($code)")
+          case _ =>
+        }
+        r
       case v: ValueInstanceSpec =>
         val usesBuf = cc.valueInstanceUsesBuffer(cs, v)
         val args = if (usesBuf) s"$obj, $buf" else obj
@@ -244,6 +260,10 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
           case _: FloatType => AF64(s"$pkg.$nm ($args)")
           case _: BytesType => ABytes(s"$pkg.$nm ($args)", buf)
           case _: StrType => AStr(s"$pkg.$nm ($args)", instanceEncoding(cs, v), buf)
+          case ut: UserType =>
+            val code = s"$pkg.$nm ($args)"
+            ctx.need(s"${pkgOf(ut.classSpec.get)}.Valid ($code)")
+            AUser(ut.classSpec.get, code, buf)
           case other => nt(s"value instance of type $other")
         }
       case p: ParseInstanceSpec if p.cond.repeat != NoRepeat =>

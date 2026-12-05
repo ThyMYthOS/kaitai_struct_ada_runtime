@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Time limit of the provers.** GNATprove runs with `--level=1 --timeout=5`
+  (`kaitai_struct.gpr`, `tests/kaitai_struct_tests.gpr`, `scripts/survey.sh`):
+  level 1 alone gives each prover one second for a check, and a few
+  postconditions of `Parse` reached that limit, some of them only on a loaded
+  machine (`x_kept`, `x_rep_self`, `x_rep_minmax`, `switch_cast`). Measured
+  without the proof cache on the state before the casts: with five seconds all
+  34 descriptions of `compiler/diff-formats` are proved instead of 31, and the
+  library, the examples and the 272 and 250 surveyed parsers are proved as
+  before. A check that is proved within a second takes no longer.
 - **Whole values from outside.** A parameter of a user type, or of the type
   `struct` that is cast to one, that the type uses as a whole (`hw_param.as<hello_world>`)
   is a parameter of `Parse` and is copied into the record (`cast_to_imported2`,

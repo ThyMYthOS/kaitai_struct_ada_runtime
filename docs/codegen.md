@@ -2053,5 +2053,5 @@ nothing. `examples/write_model` is generated with `--read-write`; a file
   with `-gnatp` for the parsers themselves. With run-time checks a parser
   that reads bytes takes two and a half times the instructions, one that
   reads bit fields seven times.
-- The parsers are proven by GNATprove at `--level=1` without any annotation
+- The parsers are proven by GNATprove at `--level=1 --timeout=5` without any annotation
   beyond what the compiler generates.

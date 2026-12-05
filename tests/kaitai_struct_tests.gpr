@@ -17,7 +17,7 @@ project Kaitai_Struct_Tests is
    end Compiler;
 
    package Prove is
-      for Proof_Switches ("Ada") use ("--level=1", "-j0", "--checks-as-errors=on");
+      for Proof_Switches ("Ada") use ("--level=1", "--timeout=5", "-j0", "--checks-as-errors=on");
    end Prove;
 
    package Format renames Kaitai_Style.Format;

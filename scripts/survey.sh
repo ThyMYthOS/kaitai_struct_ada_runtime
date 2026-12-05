@@ -108,7 +108,7 @@ project Survey is
       for Default_Switches ("Ada") use ("-gnat2012", "-gnata", "-gnatwa");
    end Compiler;
    package Prove is
-      for Proof_Switches ("Ada") use ("--level=1", "--checks-as-errors=off", "--output=oneline");
+      for Proof_Switches ("Ada") use ("--level=1", "--timeout=5", "--checks-as-errors=off", "--output=oneline");
    end Prove;
 end Survey;
 GPR

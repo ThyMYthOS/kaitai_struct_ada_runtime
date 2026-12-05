@@ -1422,7 +1422,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case Some((ORoot, true)) => unsupported(s"`${showExpr(e)}` used as a value")
         case Some((OIo, true)) => unsupported(s"`${showExpr(e)}`: only `.size` of a stream from outside is supported")
         case Some((OVal(dt), true)) if isChain(e) =>
-          unsupported(s"`${showExpr(e)}` has the type ${describeType(dt)}; only integers, booleans and enumerations can be passed")
+          unsupported(s"`${showExpr(e)}` has the type ${describeType(dt)}; $passedKinds")
         case None if isChain(e) && !isRootIoChain(e) && (chainNames(e).head == Identifier.PARENT || (chainNames(e).head == Identifier.ROOT && !(rootOf(cs) eq cs))) =>
           val hops = chainNames(e).takeWhile(_ == Identifier.PARENT).size
           if (chainNames(e).head == Identifier.PARENT && ancestors(cs, hops).isEmpty)
@@ -1440,12 +1440,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case _: BytesType => "bytes"
     case _: UserType => "a user type"
     case _: ArrayType => "array"
+    case _: FloatType => "float"
     case other => other.toString
   }
 
+  /** What a type can get from outside; the end of the message for a value of any other type. */
+  private val passedKinds =
+    "a value from outside is an integer, a boolean or an enumeration, or a parameter of a user type that is kept as a whole"
+
   private def refParamType(dt: DataType, source: String): String = dt match {
     case _: IntType | _: EnumType | _: BooleanType => intAda(dt)
-    case other => unsupported(s"`$source` has the type ${describeType(other)}; only integers, booleans and enumerations can be passed")
+    case other => unsupported(s"`$source` has the type ${describeType(other)}; $passedKinds")
   }
 
   /** The name of the parameter of `Parse` for an expression: `_parent.x` is `parent_x`; another expression is named after its first chain. */

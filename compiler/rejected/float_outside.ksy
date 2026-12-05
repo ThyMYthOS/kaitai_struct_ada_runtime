@@ -1,4 +1,4 @@
-# error: `_parent.factor` has the type FloatMultiType(Width8,Some(LittleEndian)); only integers, booleans and enumerations can be passed
+# error: `_parent.factor` has the type float; a value from outside is an integer, a boolean or an enumeration, or a parameter of a user type that is kept as a whole
 meta:
   id: float_outside
   endian: le

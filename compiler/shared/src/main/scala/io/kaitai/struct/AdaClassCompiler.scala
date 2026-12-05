@@ -64,7 +64,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     def memberNames(id: Identifier, dt: DataType, isInstance: Boolean): Unit = {
       val b = base(idRaw(id))
       List("Has_", "Get_", "Parse_").foreach(pre => out += (pre + b).toLowerCase)
-      List("_count", "_first", "_cursor", "_value", "_bits", "_case", "_kind", "_variant", "_expected", "_io", "_is_none", "_raw")
+      List("_count", "_first", "_cursor", "_value", "_bits", "_case", "_kind", "_variant", "_expected", "_io", "_is_none", "_raw", "_window")
         .foreach(suf => out += (b + suf).toLowerCase)
       out += s"parse_${b}_element".toLowerCase
       out += s"${b}_first_element".toLowerCase
@@ -993,7 +993,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case _ => false
         }
         cs.seq.exists(a => !isContents(a) && (a.cond.repeat != NoRepeat && dtHasRepeat(a) || (isConverted(cs, a) || dtHas(a.dataType)) && a.cond.repeat == NoRepeat)) ||
-          hasIo(cs) || keptOf(cs).exists(k => dtHas(k.dataType))
+          hasIo(cs) || windowFields(cs).nonEmpty || keptOf(cs).exists(k => dtHas(k.dataType))
       } finally belongsBusy -= cs.nameAsStr
       if (v || belongsBusy.isEmpty) belongsMemo(cs.nameAsStr) = v
       v
@@ -1356,7 +1356,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ => Nil
     }) ++ dtExprs(a.dataType) ++ (a match {
       case at: AttrSpec => validExprs(at.valid)
-      case p: ParseInstanceSpec => validExprs(p.valid) ++ p.pos.toList ++ p.io.toList
+      case p: ParseInstanceSpec =>
+        // the window that an `io` names is not an outside value: a procedure takes it as an argument
+        validExprs(p.valid) ++ p.pos.toList ++ p.io.filterNot(isWindowIoShape).toList
       case _ => Nil
     })
 
@@ -1665,6 +1667,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ => exprKids(e).exists(walk)
     }
     es.exists(walk)
+  }
+
+  /** `_io` is written in the expression */
+  private def mentionsIo(e: Ast.expr): Boolean = e match {
+    case Ast.expr.Name(Ast.identifier(Identifier.IO)) => true
+    case _ => exprKids(e).exists(mentionsIo)
   }
 
   /** `_io.pos` or `_io.eof` is written in the expression */
@@ -2626,6 +2634,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The call is of a field that the record holds, in `Parse` itself: the callee is passed the `Depth` that `Parse` has */
   private var heldCall = false
 
+  /** The component that gets the window of the substream that `userCallSub` opens, for a field that instances name in their `io` */
+  private var windowTarget: Option[String] = None
+
   /** Where the depth is: `This.Depth`, in `Parse` itself `Depth` is the same */
   private var depthRef = "This.Depth"
 
@@ -2682,7 +2693,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val none = if (cut) rc.scope.fresh("None") else ""
     if (cut) rc.scope.decls += s"$none : ${userPkg(ut)}.T;"
     val reset = if (cut) List(s"if not ${KS}OK (${rc.s}) then", s"   $target := $none;", "end if;") else Nil
-    selfGuard(ut, pre ++ mk ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", sub) ++ args).mkString(", ")});", s"${KS}Join (${rc.s}, $sub);") ++ reset, target, rc)
+    val keep = windowTarget.toList.map(w => s"$w := ${KS}Rest ($sub);")
+    windowTarget = None
+    selfGuard(ut, pre ++ mk ++ keep ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", sub) ++ args).mkString(", ")});", s"${KS}Join (${rc.s}, $sub);") ++ reset, target, rc)
   }
 
   // ---------------------------------------------------------------- validation
@@ -4174,6 +4187,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")
     o.comps += s"$nm : $stored${default.map(d => s" := $d").getOrElse("")};"
     val target = s"This.$nm"
+    val windowed = windowFields(cs).contains(k) && windowField(cs, a, checkLate = true).isEmpty
+    if (windowed) {
+      o.comps += s"${bs}_Window : ${KT}Slice;"
+      accessor(o, s"${bs}_Window", KT + "Slice", pre, None, s"This.${bs}_Window",
+        comment = describe(List(s"The bytes that the field ${q(k)} was parsed from, the stream of the field (`${k}._io`)"), DocSpec.EMPTY,
+          List("Parse keeps it for the instances that have `io` of this field: they take it as an argument",
+            "It is inside Buffer if Belongs_To (This, Buffer)") ++ there))
+      o.belongs += s"${KT}Within (This.${bs}_Window, Buffer)"
+    }
     dt match {
       case et: EnumType =>
         enumAccessors(o, nm, bs, stored, et, pre, s"Field ${q(k)}", "as the integer that is in the data", "The integer in the data", a.doc, there)
@@ -4200,7 +4222,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         accessor(o, nm, stored, pre, None, s"This.$nm", comment = describe(List(s"Field ${q(k)}, ${whatIs(dt)}"), a.doc, there))
     }
     heldCall = dt.isInstanceOf[UserType]
-    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally heldCall = false
+    windowTarget = if (windowed) Some(s"This.${bs}_Window") else None
+    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally { heldCall = false; windowTarget = None }
     o.parse ++= firstAlign
     o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), reads, rc)
   }
@@ -5512,6 +5535,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val k = idRaw(v.id)
     if (v.ifExpr.isDefined) throw new AdaUnsupported(s"value instance `$k` with `if` that is the parse instance `${idRaw(p.id)}`")
     if (p.cond.ifExpr.isDefined) throw new AdaUnsupported(s"value instance `$k` that is the parse instance `${idRaw(p.id)}`, which has `if`")
+    if (instanceWindow(cs, p).exists(!_.own))
+      throw new AdaUnsupported(s"value instance `$k` that is the parse instance `${idRaw(p.id)}`, which is read from the window of a field of the root: the procedure of the alias would have to take the window as well")
     val ut = p.dataType match {
       case u: UserType => u
       case _ => throw new AdaUnsupported(s"value instance `$k` that is the parse instance `${idRaw(p.id)}`, which is not a value of a type")
@@ -5555,12 +5580,24 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val rootIo = p.io match {
       case None => false
       case Some(e) if isRootIoExpr(e) => true
-      case Some(_) => throw new AdaUnsupported("`io` other than `_root._io`")
+      case Some(_) => false
+    }
+    val win: Option[Window] = p.io.filterNot(isRootIoExpr).map { e =>
+      windowIo(cs, e, checkLate = true) match {
+        case Left(msg) => throw new AdaUnsupported(msg)
+        case Right(w) => w
+      }
+    }
+    win.foreach { _ =>
+      if (p.cond.repeat != NoRepeat) throw new AdaUnsupported("parse instance with `repeat` and an `io` of a field")
+      if (attrExprs(p).exists(mentionsIo))
+        throw new AdaUnsupported("`_io` in an expression of a parse instance that has an `io` of a field: it is the stream of the type for the other targets")
     }
     val dt = p.dataType
     val (resT, _) = storedType(dt, path)
     val belongsOk = hasBelongs(cs)
-    val pre0 = if (belongsOk) s"Valid (This) and then Belongs_To (This, Buffer)" else "Valid (This)"
+    val pre0 = (if (belongsOk) s"Valid (This) and then Belongs_To (This, Buffer)" else "Valid (This)") +
+      win.filterNot(_.own).map(w => s" and then ${KT}Within (${w.param}, Buffer)").getOrElse("")
     var pre = pre0
     p.cond.ifExpr.foreach { c =>
       val saved = tr.buffer
@@ -5597,7 +5634,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _: BytesType | _: StrType => Some(s"${KT}Within (Result, Buffer)")
       case _ => None
     }
-    val spec = s"procedure $nm (This : T; Buffer : ${KT}Bytes; Result : out $resT; Outcome : out ${KT}Status_Kind)"
+    val winParam = win.filterNot(_.own).map(w => s" ${w.param} : ${KT}Slice;").getOrElse("")
+    val spec = s"procedure $nm (This : T; Buffer : ${KT}Bytes;$winParam Result : out $resT; Outcome : out ${KT}Status_Kind)"
     o.unread += nm
     val k = idRaw(p.id)
     val instIs = dt match {
@@ -5611,10 +5649,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     val instAfter = List("It has a position of its own in the data (`pos`), which Parse does not read: this procedure parses it at every call, and This does not keep it") ++
       (if (rootIo) List("It is read from the whole of Buffer (`io: _root._io`)") else Nil) ++
+      win.map(w => if (w.own) s"It is read from the window of the field ${q(idRaw(w.field.id))} of This (`io: ${idRaw(w.field.id)}._io`), which Parse kept: ${w.accessor}"
+        else s"It is read from the window of the field ${q(idRaw(w.field.id))} of the root (`io: _root.${idRaw(w.field.id)}._io`), which is the argument ${w.param}").toList ++
       (if (p.cond.ifExpr.isDefined) List(s"Requires ${hasNm(bs)}") else Nil)
     o.pub ++= ind(describe(List(s"Instance ${q(k)}, $instIs"), p.doc, instAfter) ++
       tag("param", "This", "The value that has the instance") ++
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      win.filterNot(_.own).toList.flatMap(w => tag("param", w.param, s"The window of the field ${q(idRaw(w.field.id))} of the root: ${w.accessor} of the root, which Parse of the root keeps")) ++
       tag("param", "Result", resultTag) ++
       tag("param", "Outcome", "Success, or why the instance could not be parsed"))
     o.pub += s"   $spec"
@@ -5624,13 +5665,102 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val posT = T(p.pos.get, rc, "Pos")
     val seek = guarded(posT.guards, List(s"${KS}Seek (L, ${sizeCode(posT)});"), rc)
     val reads = readValue(dt, "Result", rc, defaultTarget = true) ++ p.valid.toList.flatMap(v => validate(v, dt, "Result", rc))
-    val init = if (rootIo) s"L : ${KS}Stream := ${KS}Open (Buffer);" else s"L : ${KS}Stream := This.Io;"
+    val init =
+      if (rootIo) s"L : ${KS}Stream := ${KS}Open (Buffer);"
+      else win match {
+        case Some(w) => s"L : ${KS}Stream := ${KS}Open (Buffer, ${if (w.own) s"This.${w.component}" else w.param});"
+        case None => s"L : ${KS}Stream := This.Io;"
+      }
     val bit = if (sc.bit) List(s"Bit : ${KT}U64;") else Nil
     val bodyStmts = seek ++ reads ++ List(s"Outcome := ${KS}Status (L);")
     val text = bodyStmts.mkString("\n")
     val unref = if (text.contains("This")) Nil else List("pragma Warnings (Off, This);")
     o.bodyAfter ++= List(s"$spec is") ++ ind(List(init) ++ sc.decls.toList ++ bit ++ unref) ++ List("begin") ++ ind(bodyStmts) ++ List(s"end $nm;", "")
   }
+
+  // ------------------------------------------------------- the window of an `io`
+
+  /**
+    * The stream of a parse instance that has `io: X._io` or `io: _root.X._io`: the window of the field `X` of the
+    * type `owner`. `own` if the instance is of the owner itself, which then has the window in its record; otherwise
+    * the instance takes the window as an argument, since the owner is parsed after the type of the instance.
+    */
+  case class Window(owner: ClassSpec, field: AttrSpec, own: Boolean) {
+    /** Name of the function of the owner that gives the window */
+    def accessor: String = s"${base(idRaw(field.id))}_Window"
+    /** Name of the component of the record of the owner */
+    def component: String = accessor
+    /** Name of the parameter of the instance procedure that is not `own` */
+    def param: String = s"Root_$accessor"
+  }
+
+  /** `X._io`, `_root.X._io` or `_parent.X._io`: the stream of a field, whatever the field is */
+  private def isWindowIoShape(e: Ast.expr): Boolean = e match {
+    case Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(n)), Ast.identifier(Identifier.IO)) =>
+      n != Identifier.ROOT && n != Identifier.PARENT && n != Identifier.IO
+    case Ast.expr.Attribute(Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.ROOT | Identifier.PARENT)), _), Ast.identifier(Identifier.IO)) => true
+    case _ => false
+  }
+
+  /** The window that the `io` of the parse instance names, or why the model has none */
+  private def windowIo(cs: ClassSpec, e: Ast.expr, checkLate: Boolean): Either[String, Window] = {
+    def find(owner: ClassSpec, name: String, own: Boolean): Either[String, Window] =
+      owner.seq.find(a => idRaw(a.id) == name) match {
+        case None => Left(s"`io` of `$name`, which is not a field of the type")
+        case Some(a) => windowField(owner, a, checkLate).toLeft(Window(owner, a, own))
+      }
+    e match {
+      case Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(n)), Ast.identifier(Identifier.IO))
+          if n != Identifier.ROOT && n != Identifier.PARENT && n != Identifier.IO => find(cs, n, own = true)
+      case Ast.expr.Attribute(Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.ROOT)), Ast.identifier(n)), Ast.identifier(Identifier.IO)) =>
+        val root = rootOf(cs)
+        find(root, n, own = root eq cs)
+      case Ast.expr.Attribute(Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.PARENT)), _), Ast.identifier(Identifier.IO)) =>
+        Left("an `io` of a field of `_parent`: the window is kept in the type that has the field, and this one cannot reach its parent")
+      case _ =>
+        Left("an `io` that is not `_root._io`, `X._io` or `_root.X._io` of a field `X`: the stream of an instance, a value that is chosen by an expression, or a deeper path")
+    }
+  }
+
+  /** Why the field cannot have a window; empty if it can */
+  private def windowField(owner: ClassSpec, a: AttrSpec, checkLate: Boolean): Option[String] = {
+    val shape = a.dataType match {
+      case ut: UserTypeFromBytes if ut.process.isEmpty =>
+        ut.bytes match {
+          case BytesLimitType(_, None, false, None, None) | BytesEosType(None, false, None, None) => None
+          case _ => Some("it is cut at a terminator or padding")
+        }
+      case _: UserTypeInstream => Some("it is read from the stream of the type, without a `size`")
+      case _ => Some("it is not a field of a user type with `size` or `size-eos`")
+    }
+    shape.map(w => s"the window of the field `${idRaw(a.id)}` is not kept: $w").orElse {
+      if (a.cond.ifExpr.isDefined) Some(s"the window of the field `${idRaw(a.id)}` is not kept: it has `if`")
+      else if (a.cond.repeat != NoRepeat) Some(s"the window of the field `${idRaw(a.id)}` is not kept: it is repeated")
+      else if (checkLate && isConverted(owner, a)) Some(s"the window of the field `${idRaw(a.id)}` is not kept: its type contains the type of the field")
+      else None
+    }
+  }
+
+  private lazy val windowFieldsMemo: Map[String, Set[String]] = {
+    val m = mutable.Map[String, Set[String]]()
+    allClasses.foreach { c =>
+      c.instances.values.foreach {
+        case p: ParseInstanceSpec if p.io.isDefined && !isRootIoExpr(p.io.get) =>
+          windowIo(c, p.io.get, checkLate = false).foreach { w =>
+            m(w.owner.nameAsStr) = m.getOrElse(w.owner.nameAsStr, Set.empty[String]) + idRaw(w.field.id)
+          }
+        case _ =>
+      }
+    }
+    m.toMap
+  }
+
+  /** The fields of `cs` that other parse instances name in their `io`: `Parse` keeps their windows */
+  private def windowFields(cs: ClassSpec): Set[String] = windowFieldsMemo.getOrElse(cs.nameAsStr, Set.empty)
+
+  /** The window of the `io` of a parse instance, for the callers of the procedure of the instance */
+  def instanceWindow(cs: ClassSpec, p: ParseInstanceSpec): Option[Window] =
+    p.io.filterNot(isRootIoExpr).flatMap(e => windowIo(cs, e, checkLate = false).toOption)
 
   private def isRootIoExpr(e: Ast.expr): Boolean = e match {
     case Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.ROOT)), Ast.identifier(Identifier.IO)) => true

@@ -70,7 +70,8 @@ package Fuzz_Targets is
       Foreign_Parser,
       Tree_Parser,
       Circular_A_Parser,
-      Casts_Parser);
+      Casts_Parser,
+      String_Table_Parser);
 
    --  An input the parser accepts.  Round selects one where there are
    --  several.

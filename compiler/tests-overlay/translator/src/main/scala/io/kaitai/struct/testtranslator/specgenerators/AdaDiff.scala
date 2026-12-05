@@ -103,6 +103,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
 
   private def pkgOf(cs: ClassSpec): String = cc.fullPackageOf(cs)
   private val withs = mutable.LinkedHashSet[String]()
+  /** The windows of fields of the root that instances take: a variable of the program holds each */
+  private val windows = mutable.LinkedHashSet[String]()
 
   private def adaInt(dt: DataType): String = dt match {
     case CalcIntType => "S64"
@@ -322,8 +324,13 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       case p: ParseInstanceSpec =>
         val l = nm("L")
         val o = nm("Outcome")
+        // an instance with the `io` of a field of the root takes the window that Parse of the root kept
+        val winArg = cc.instanceWindow(cs, p).filterNot(_.own).map { w =>
+          windows += w.accessor
+          s"Window_${w.accessor}, "
+        }.getOrElse("")
         val leaf = blk(List(s"$l : ${storedAda(p.dataType)};", s"$o : ${KT}Status_Kind;"), List(
-          s"$pkg.$mname ($obj, $buf, $l, $o);",
+          s"$pkg.$mname ($obj, $buf, $winArg$l, $o);",
           s"if $o /= ${KT}Success then",
           s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
           "else") ++ ind(adaLeaf(p.dataType, l, buf, path)) ++ List("end if;"))
@@ -616,6 +623,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("   type Buffer_Access is access Kaitai.Types.Bytes;")
     p("   procedure Free is new Ada.Unchecked_Deallocation (Kaitai.Types.Bytes, Buffer_Access);")
     p("")
+    windows.foreach(w => p(s"   Window_$w : Kaitai.Types.Slice;"))
     p("   Output : U.Unbounded_String;")
     p("   Failed : Boolean := False;")
     p("   Why    : U.Unbounded_String;")
@@ -765,6 +773,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p(s"               if not $topPkg.Valid (R) then")
     p("                  Fail (\"parse \" & Kaitai.Types.Status_Kind'Image (Kaitai.Streams.Status (S)));")
     p("               else")
+    windows.foreach(w => p(s"                  Window_$w := $topPkg.$w (R);"))
     p(s"                  Dump_$topId (Buffer.all, R, \"r\");")
     p("               end if;")
     p("            end;")

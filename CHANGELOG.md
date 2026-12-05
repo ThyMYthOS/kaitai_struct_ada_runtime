@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`io` of a field.** A parse instance with `io: X._io` or `io: _root.X._io`
+  (`instance_io_user`) reads from the window of the field `X`, a field of a type
+  with `size` or `size-eos`: `Parse` keeps the window in a component and gives it
+  as `X_Window`; the procedure of an instance of another type takes it as the
+  argument `Root_X_Window`. An `io` of `_parent`, an element, an instance or an
+  expression, `if` or `repeat` on the field, and `_io` in an expression of the
+  instance are rejected with messages. See `examples/string_table` and
+  "The window of a field as `io`" in `docs/codegen.md`.
 - **Casts.** `x.as<t>` is generated where it is the identity (`cast_to_top`) or
   picks a case: the field of a `switch-on` cast to the type of one of its cases
   (`cast_nested`, `switch_cast`) is `X_As_<Case>` and has no value where the field
@@ -14,10 +22,6 @@
   top-level type in its own package no longer generates `.T`. A list made of
   values cast to `bytes` (`expr_bytes_non_literal`) and a cast of a value to
   another type are rejected with messages that name them. See `examples/casts`.
-- **Proofs.** A type that contains itself only in an instance that `Parse` does not read (`cast_to_top`) no longer
-  gets a `Subprogram_Variant` on `Parse`, which has no recursive call. A repetition with a count whose elements are
-  structures that `Parse` keeps (`items[1].x`) puts the element that failed into the kept ones, so that
-  `Belongs_To` of the record holds also when `Parse` fails.
 - **Known difference of `scripts/diff-python.sh`:** an argument outside the range
   of its parameter (`Arithmetic_Error` before the call in Ada,
   `compiler/diff-formats/x_param_range.ksy`).

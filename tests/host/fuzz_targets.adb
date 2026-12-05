@@ -54,6 +54,7 @@ with Subscripts;
 with Timestamp;
 with Tree;
 with Switch_Bytearray;
+with String_Table;
 with Switch_Else_Only;
 with Switch_Manual_Int;
 with Term_Struct;
@@ -325,7 +326,8 @@ package body Fuzz_Targets is
 
    Repeat_Eq_Int_Empty : constant Bytes (1 .. 0) := (others => 0);
 
-   Casts_Seed : constant Bytes := (1, 16#34#, 16#12#, 2, 16#68#, 16#69#, 1, 7, 0, 2, 16#6F#, 16#6B#);
+   String_Table_Seed : constant Bytes := (3, 0, 10, 0, 4, 20, 0, 9, 30, 0, 16#74#, 0, 16#72#, 16#61#, 0, 16#64#, 0);
+   Casts_Seed        : constant Bytes := (1, 16#34#, 16#12#, 2, 16#68#, 16#69#, 1, 7, 0, 2, 16#6F#, 16#6B#);
 
    Outside_Seed : constant Bytes :=
      (16#66#, 16#6F#, 16#6F#, 2, 3, 16#78#, 16#79#, 16#7A#, 1, 2, 3, 4, 5, 6, 16#6E#, 16#6F#);
@@ -449,6 +451,9 @@ package body Fuzz_Targets is
 
          when Casts_Parser                     =>
             return Casts_Seed;
+
+         when String_Table_Parser              =>
+            return String_Table_Seed;
 
          when Term_Struct_Parser               =>
             return Sample_Data.Term_Strz;
@@ -985,6 +990,34 @@ package body Fuzz_Targets is
       Walk_Dir (Tree.Root (R), 0);
       Walk_Link (Tree.First (R), 0);
    end Run_Tree;
+
+   --  The names of the entries, which are read from the window of the pool that Parse kept
+   procedure Run_String_Table (Input : Bytes; Fields : out Natural) is
+      S : Stream := Open (Input);
+      R : String_Table.T;
+   begin
+      Fields := 0;
+      String_Table.Parse (R, Input, S);
+      pragma Assert (String_Table.Valid (R) = OK (S));
+      if not String_Table.Valid (R) then
+         return;
+      end if;
+      pragma Assert (String_Table.Belongs_To (R, Input));
+      Count (Fields, Within (String_Table.Pool_Window (R), Input));
+      declare
+         Position : String_Table.Entries_Cursor := String_Table.Entries_First (R);
+         Item     : String_Table.Entry_Type.T;
+         Text     : Slice;
+         Outcome  : Status_Kind;
+      begin
+         while String_Table.Has_Element (Position) loop
+            String_Table.Next (R, Input, Position, Item);
+            exit when not String_Table.Entry_Type.Valid (Item);
+            String_Table.Entry_Type.Name (Item, Input, String_Table.Pool_Window (R), Text, Outcome);
+            Count (Fields, Outcome /= Success or else Within (Text, Input));
+         end loop;
+      end;
+   end Run_String_Table;
 
    --  The casts and the values of a type that the instances give, each where its precondition holds
    procedure Run_Casts (Input : Bytes; Fields : out Natural) is
@@ -1562,6 +1595,9 @@ package body Fuzz_Targets is
 
          when Casts_Parser                     =>
             Run_Casts (Input, Fields);
+
+         when String_Table_Parser              =>
+            Run_String_Table (Input, Fields);
 
          when Term_Struct_Parser               =>
             Run_Term_Struct (Input, Fields);

@@ -908,6 +908,38 @@ with
 Asking twice parses twice. The caller keeps the result if it needs it again.
 `io: _root._io` is a stream over the whole buffer, `Open (Buffer)`.
 
+#### The window of a field as `io`
+
+`io: X._io` and `io: _root.X._io` read an instance from the stream that the field `X` of a type was parsed from, that
+is, from the bytes that `size` or `size-eos` cut for it. The value does not know its stream here, so the window is
+kept: the type that has the field has a component and a function `X_Window (This) return Slice`, which `Parse` fills
+with `Rest (Sub)` right after it opens the substream of the field. The procedure of the instance opens its stream over
+that window, `Open (Buffer, Window)`, and `pos` counts from its start, as in the other targets.
+
+- If the instance is in the type that has the field (`io: X._io`), the procedure takes the window from `This`.
+- If the field is of the root (`io: _root.X._io`) and the instance is in another type, the root is parsed after the
+  type of the instance (the entries come before the pool that holds their names), so the window cannot be in the
+  value of the instance. The procedure takes it as an argument, `Root_X_Window`, with the precondition
+  `Within (Root_X_Window, Buffer)`, and the caller gives it `X_Window` of the root:
+
+```ada
+Entry_Type.Name (Item, Buffer, Pool_Window (Root), Text, Outcome);
+```
+
+  `Belongs_To` of the type that has the field includes `Within (This.X_Window, Buffer)`, so that a caller that has
+  `Belongs_To (Root, Buffer)` can satisfy the precondition.
+
+The kept window costs 16 bytes in the record of the type (two lengths); a `Stream` would cost 32. The alternative of
+deriving the window again at every access by parsing what comes before the field was measured: for
+`instance_io_user` a name costs about 400 instructions with the kept window, and 24,000 (100 entries) or 71,000 (300
+entries) when the root is parsed again, growing with the number of entries (valgrind, `-O2`). Only the field of a type
+with `size` or `size-eos`, without `if` and `repeat`, whose type does not contain the type of the field, has a window;
+an `io` of `_parent`, of an element, of an instance or of an expression, `_io` in an expression of such an instance, an
+instance with `repeat`, and a value instance that is such an instance with a window of another type are rejected with
+a message (`compiler/rejected/io_*.ksy`). Examples: `examples/string_table`,
+`compiler/diff-formats/x_io_window.ksy` (the window of two levels, an own window, an empty one and ones that end
+inside a value).
+
 ### An instance that an expression of the `seq` needs
 
 An instance with a position that an expression of the `seq` needs (a `size`, a

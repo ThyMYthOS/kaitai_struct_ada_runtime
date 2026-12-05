@@ -5,7 +5,7 @@
 #
 # The first line of a description is `# error: <text>`; the compiler must report
 # a construct that the Ada backend does not support, and its message must contain
-# the text.  KSC names the compiler launcher (default: the one that
+# the text.  A second line `# options: --read-write` gives the compiler options.  KSC names the compiler launcher (default: the one that
 # scripts/build-compiler.sh builds in $KSC_DIR).
 set -eu
 
@@ -20,7 +20,9 @@ trap 'rm -rf "$tmp"' EXIT
 for ksy in "$here"/compiler/rejected/*.ksy; do
    name=$(basename "$ksy")
    want=$(head -n 1 "$ksy" | sed 's/^# error: //')
-   "$KSC" -t ada --outdir "$tmp" "$ksy" >"$tmp/log" 2>&1 || true
+   options=$(sed -n '2s/^# options: //p' "$ksy")
+   # shellcheck disable=SC2086
+   "$KSC" -t ada $options --outdir "$tmp" "$ksy" >"$tmp/log" 2>&1 || true
    if grep -q "not supported by the Ada backend" "$tmp/log" && grep -qF -- "$want" "$tmp/log"; then
       echo "ok   $name"
    else

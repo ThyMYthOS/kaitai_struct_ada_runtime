@@ -1625,9 +1625,9 @@ function, and a repetition is walked with the cursor of `Deferred`.
   (`switch-on`) in a cycle;
 - a parse instance, with or without `repeat`, that would have to be parsed late;
   one whose type is declared before the type that has it is generated as always;
-- `--read-write` for a description with such a cycle: `Write` would need a
-  variant for the late operations that the library cannot prove, as for a type
-  that contains itself.
+- `--read-write` for a cycle that contains a late field or repetition with `size`, `terminator` or `process`, or a
+  repetition that is written with `_index` or whose elements can read nothing (see "Writing types that contain
+  themselves").
 
 ## References to the parent and the root
 
@@ -2032,9 +2032,11 @@ Where the section was silent, the compiler does the following.
 - A size or a condition that the expression of a field needs is computed
   from `This` as in `Parse`; where it is not defined, the writer fails with
   `Arithmetic_Error`.
-- The unit of a type that contains itself would need a `Subprogram_Variant`
-  for `Write` that the library cannot prove from what `Next` delivers; the
-  compiler rejects `--read-write` for such a type, and for a type that is part of a cycle of types that contain each other (the operations of `Deferred` have no `Write`). It also rejects a
+- A type that contains itself, or is part of a cycle of types, has the parameter
+  `Depth` in `Write` as in `Parse` (see "Writing types that contain themselves"
+  below). The compiler rejects `--read-write` for a field in such a type that is
+  cut from bytes, has `process`, or whose type depends on a value, and for
+  elements that are written with `_index` or can read nothing. It also rejects a
   terminator of more than one byte, a terminator that is included but not
   consumed, a value cut from bytes with both a size and a terminator or
   padding, `contents` with a condition, a field with a condition whose type
@@ -2044,6 +2046,47 @@ There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file
 `options` in the directory of an example holds the options that
 `scripts/generate-examples.sh` gives the compiler.
+
+### Writing types that contain themselves
+
+`Write` of a type that contains itself or is part of a cycle has the parameter `Depth`, after the writer, with the
+variant `(Decreases => Depth, Decreases => rank)` of `Parse` (the rank is the one `Parse` uses). A field that `Parse`
+holds passes `Depth` on. A field that `Parse` does not hold, namely a field of its own type, a field that is parsed
+late and an element of a repetition of a type in the cycle, costs a level, like in `Parse`: the value is parsed again
+from `Buffer` with its accessor and written with `Depth - 1`, and at zero the writer fails with `Limit_Exceeded`. If
+the buffer is no longer what was parsed, the accessor fails and so does the writer, with `Validation_Expr`. Callers
+outside the cycle pass `Max_Depth`, of the description of the type if it is another one.
+
+Where `Write` of a nested type has to call an operation of `Deferred` (a late field or a late repetition, or a type
+that has one), the type cannot write itself in its own package, since the operation is declared after it. Its
+package exports `Write_Part_N (This, [Buffer,] Target, W)` for the fields between the late ones, with the contract
+of `Write`, and `Deferred.<Type>_Write` is put together from them and the late fields: the late fields are parsed
+again with `Deferred.<Type>_<Field>` and written by the `<Type>_Write` of their type. `Write` of the top-level type is
+declared after `Deferred` in its own package, or, where `Deferred` is a child package for descriptions that import each
+other, it is `<Description>.Deferred.Write` (`Circular_B.Deferred.Write`); the header comment of the file says so.
+
+**Cost.** A late part is written by parsing it again, and a value that is nested below it is parsed again by the `Write`
+of every level above, so the instructions of a round trip grow with the square of the nesting, where those of `Parse`
+grow linearly: for `examples/tree`, a chain of directories (cachegrind, checks left out, `-O2`), per `Parse` alone and
+per round trip:
+
+| levels | `Parse` | `Parse` and `Write` |
+|---|---|---|
+| 1 | 353 | 516 |
+| 2 | 494 | 911 |
+| 5 | 917 | 2942 |
+| 9 | 1481 | 7624 |
+
+The depth is limited by `Max_Depth`, so the worst case is bounded (at 8 levels, a factor of about 5 over `Parse`). An
+alternative that writes the late part by walking the input again, as a copy that reads and writes at the same time,
+was measured at 1574 instructions for five levels and 2650 for nine, and it is proved too (3044 checks), but it needs
+a generator that interleaves the code of `Parse` and of `Write` for every type and field kind; the compiler does not
+have one.
+
+**Rejected** with a message that names the field: a late field or a repetition whose element type is cut from bytes
+(`size`, `terminator`, `process`) or has `process`, a field whose type depends on a value (`switch-on`) in such a
+type, a repetition that is written with `_index`, and a repetition of a type in a cycle whose elements can read
+nothing (the loop that writes them could not stop at the first one that reads nothing).
 
 ## Building generated code
 

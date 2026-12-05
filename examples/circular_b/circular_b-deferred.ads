@@ -2,6 +2,7 @@
 
 with Circular_A;
 with Kaitai.Types;
+with Kaitai.Writers;
 
 package Circular_B.Deferred
   with SPARK_Mode, Always_Terminates
@@ -30,5 +31,40 @@ is
        Circular_B.Valid (This) and then Circular_B.Has_Back_Ref (This) and then Circular_B.Belongs_To (This, Buffer),
      Post =>
        Circular_A.Valid (Result) = (Outcome = Kaitai.Types.Success) and then Circular_A.Belongs_To (Result, Buffer);
+
+   --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+   --
+   --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
+   --  a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+   --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+   --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target that
+   --  holds what has been written through W.
+   --
+   --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+   --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+   --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
+   --  padding byte, and instances with a position are not written.
+   --
+   --  @param This The value to write. It must be valid
+   --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+   --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+   --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+   --  written, or it has failed
+   --  @param Depth How many levels of values of this type may be nested inside this one: pass the Depth that Parse was
+   --  given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with
+   --  Limit_Exceeded instead
+   procedure Write
+     (This   : Circular_B.T;
+      Buffer : Kaitai.Types.Bytes;
+      Target : in out Kaitai.Types.Bytes;
+      W      : in out Kaitai.Writers.Writer;
+      Depth  : Natural)
+   with
+     Pre                =>
+       Circular_B.Valid (This)
+       and then Circular_B.Belongs_To (This, Buffer)
+       and then Kaitai.Writers.Is_Valid (W, Target),
+     Post               => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W),
+     Subprogram_Variant => (Decreases => Depth, Decreases => 1);
 
 end Circular_B.Deferred;

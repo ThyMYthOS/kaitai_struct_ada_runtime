@@ -1,5 +1,6 @@
 with Kaitai.Streams; use Kaitai.Streams;
 with Kaitai.Types;   use Kaitai.Types;
+with Kaitai.Writers;
 with Test_Support;   use Test_Support;
 with Tree;
 
@@ -160,6 +161,94 @@ package body Tree_Tests is
       begin
          Parse (V5, Tiny, S5);
          Check (not Valid (V5) and then Status (S5) = End_Of_Stream, "a count of 255 with no entry fails at the first");
+      end;
+
+      Group ("tree write");
+      declare
+         Data   : constant Bytes (1 .. 12) := (2, 0, 5, 1, 6, 1, 0, 7, 9, 1, 8, 0);
+         S      : Stream := Open (Data);
+         V      : Tree.T;
+         Target : Bytes (1 .. 40) := (others => 99);
+         W      : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+      begin
+         Parse (V, Data, S);
+         if Valid (V) and then Belongs_To (V, Data) then
+            Write (V, Data, Target, W);
+            Check
+              (Kaitai.Writers.OK (W) and then Size (Kaitai.Writers.Written (W)) = 12 and then Target (1 .. 12) = Data,
+               "the value is written again, bytes equal (late repetition, late field)");
+            declare
+               Short : Bytes (1 .. 7) := (others => 99);
+               W2    : Kaitai.Writers.Writer := Kaitai.Writers.Open (Short);
+            begin
+               Write (V, Data, Short, W2);
+               Check
+                 (not Kaitai.Writers.OK (W2) and then Kaitai.Writers.Status (W2) = Capacity_Exceeded,
+                  "a target without room is Capacity_Exceeded");
+            end;
+            declare
+               Root  : constant Dir_Type.T := Tree.Root (V);
+               Out_1 : Bytes (1 .. 40) := (others => 99);
+               W3    : Kaitai.Writers.Writer := Kaitai.Writers.Open (Out_1);
+               Out_2 : Bytes (1 .. 40) := (others => 99);
+               W4    : Kaitai.Writers.Writer := Kaitai.Writers.Open (Out_2);
+            begin
+               --  Each nesting costs a level, as in Parse: the root has entries, which need one, and the directory
+               --  inside one of them needs another
+               Deferred.Dir_Write (Root, Data, Out_1, W3, 0);
+               Check
+                 (not Kaitai.Writers.OK (W3) and then Kaitai.Writers.Status (W3) = Limit_Exceeded,
+                  "Depth 0 is not enough for the entries of the root");
+               Deferred.Dir_Write (Root, Data, Out_2, W4, 2);
+               Check (Kaitai.Writers.OK (W4) and then Size (Kaitai.Writers.Written (W4)) = 8, "Depth 2 is enough");
+            end;
+         else
+            Check (False, "parses for Write");
+         end if;
+      end;
+      declare
+         Last   : Index;
+         Target : Bytes (1 .. Max_Length + 8) := (others => 99);
+      begin
+         --  the deepest nesting that Parse accepts is written, and written the same
+         Dir_Chain (Tree.Max_Depth + 1, Last);
+         declare
+            D  : constant Bytes := Chain (1 .. Last);
+            S1 : Stream := Open (D);
+            V1 : Tree.T;
+            W1 : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+         begin
+            Parse (V1, D, S1);
+            if Valid (V1) and then Belongs_To (V1, D) then
+               Write (V1, D, Target, W1);
+               Check
+                 (Kaitai.Writers.OK (W1)
+                  and then Size (Kaitai.Writers.Written (W1)) = D'Length
+                  and then Target (1 .. D'Length) = D,
+                  "Max_Depth + 1 directories are written again");
+            else
+               Check (False, "Max_Depth + 1 directories parse");
+            end if;
+         end;
+         Link_Chain (Tree.Max_Depth + 1, Last);
+         declare
+            D  : constant Bytes := Chain (1 .. Last);
+            S1 : Stream := Open (D);
+            V1 : Tree.T;
+            W1 : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+         begin
+            Parse (V1, D, S1);
+            if Valid (V1) and then Belongs_To (V1, D) then
+               Write (V1, D, Target, W1);
+               Check
+                 (Kaitai.Writers.OK (W1)
+                  and then Size (Kaitai.Writers.Written (W1)) = D'Length
+                  and then Target (1 .. D'Length) = D,
+                  "Max_Depth + 1 links are written again");
+            else
+               Check (False, "Max_Depth + 1 links parse");
+            end if;
+         end;
       end;
    end Run;
 

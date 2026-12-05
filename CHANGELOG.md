@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`--read-write` for types that contain themselves or each other.** `Write` of a type that contains itself or is
+  part of a cycle has the parameter `Depth` and the variant of `Parse`; a field that `Parse` does not hold (a field of
+  its own type, a late field, an element of a late repetition) is parsed again from the buffer and written one level
+  down, and at zero the writer fails with `Limit_Exceeded`. The types of `Deferred` write themselves in pieces
+  (`Write_Part_N`, `Deferred.<Type>_Write`); the `Write` of the top-level type is declared after `Deferred`, or is
+  `<Description>.Deferred.Write` for descriptions that import each other. `examples/tree`, `circular_a` and
+  `circular_b` have `--read-write`. A late field or repetition with `size`, `terminator`, `process` or a type that
+  depends on a value, and a late repetition with `_index` or elements that can read nothing, are rejected with
+  messages that name them (`compiler/rejected/write_cycle_*.ksy`). The cost of a round trip grows with the square of
+  the nesting (516 instructions for one level of `examples/tree`, 7624 for nine, against 353 and 1481 for `Parse`);
+  see "Writing types that contain themselves" in `docs/codegen.md`.
 - **Time limit of the provers.** GNATprove runs with `--level=1 --timeout=5`
   (`kaitai_struct.gpr`, `tests/kaitai_struct_tests.gpr`, `scripts/survey.sh`):
   level 1 alone gives each prover one second for a check, and a few

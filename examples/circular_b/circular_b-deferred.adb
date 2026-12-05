@@ -23,4 +23,34 @@ is
       Outcome := Kaitai.Streams.Status (L);
    end Back_Ref;
 
+   procedure Write
+     (This   : Circular_B.T;
+      Buffer : Kaitai.Types.Bytes;
+      Target : in out Kaitai.Types.Bytes;
+      W      : in out Kaitai.Writers.Writer;
+      Depth  : Natural) is
+   begin
+      Kaitai.Writers.Write_U1 (Target, W, This.Initial);
+      if This.Has_Back_Ref then
+         declare
+            Result  : Circular_A.T;
+            Outcome : Kaitai.Types.Status_Kind;
+         begin
+            Back_Ref (This, Buffer, Result, Outcome);
+            case Outcome is
+               when Kaitai.Types.Success =>
+                  if Depth > 0 then
+                     Circular_A.Write (Result, Buffer, Target, W, Depth - 1);
+                  else
+                     Kaitai.Writers.Fail (W, Kaitai.Types.Limit_Exceeded);
+                  end if;
+
+               when others               =>
+                  --  The buffer is not what was parsed
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+            end case;
+         end;
+      end if;
+   end Write;
+
 end Circular_B.Deferred;

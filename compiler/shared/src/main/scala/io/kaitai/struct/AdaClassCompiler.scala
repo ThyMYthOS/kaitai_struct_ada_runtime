@@ -2188,6 +2188,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val stepCounts = mutable.Map[String, Int]()
     val bodyAfter = ListBuffer[String]()
     val write = ListBuffer[String]()
+    /** Where `Write` is put together in the package `Deferred`: the place in `write` before which the statements go, and the statements */
+    val cuts = ListBuffer[(Int, List[String])]()
     val wscope = new Scope
     /** Fields that `Parse` goes over once but does not keep, and parse instances and processed fields that it does not look at */
     val rereads = ListBuffer[String]()
@@ -2887,17 +2889,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   // --------------------------------------------------------------- compiling
 
   override def compile: CompileLog.SpecSuccess = {
-    if (config.readWrite)
-      allClasses.find(c => classFile(c) == classFile(topClass) && isRecursive(c)).foreach { c =>
-        if (userTypesOf(c).exists(_ eq c)) fail(c.path, s"`--read-write` for type ${c.nameAsStr}, which contains itself")
-        else fail(c.path, s"`--read-write` for type ${c.nameAsStr}, which is part of a cycle of types that contain each other")
-      }
     if (topClass.meta.isOpaque)
       fail(topClass.path, "opaque types")
     if (topAdaName == "Kaitai" || Reserved.contains(topAdaName.toLowerCase) || topAdaName.contains("__"))
       fail(topClass.meta.path ++ List("id"), s"description id `${topClass.name.head}` is a reserved name in Ada")
     checkRecursion()
-    lateParts.clear(); lateNames.clear()
+    lateParts.clear(); lateNames.clear(); deferredWriteMemo.clear(); deferredWriteBusy.clear()
     checkParentKey()
     checkBitStart()
     checkBitOrder()
@@ -3022,7 +3019,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (config.readWrite) {
       val wr = ListBuffer[String]()
       wr += "W : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);"
-      wr ++= callLines(s"$pkg.Write", List("V") ++ (if (belongs) List("Buffer") else Nil) ++ List("Target", "W"))
+      wr ++= callLines(if (deferredWrite(topClass) && lateInChild) s"$pkg.Deferred.Write" else s"$pkg.Write",
+        List("V") ++ (if (belongs) List("Buffer") else Nil) ++ List("Target", "W") ++ (if (writeHasDepth(topClass)) List(s"$pkg.Max_Depth") else Nil))
       wr ++= List("if Kaitai.Writers.OK (W) then", "   --  Kaitai.Writers.Written (W) is the part of Target that holds the bytes",
         "else", "   --  Kaitai.Writers.Status (W) tells why they could not be written", "end if;")
       tail ++= List(Gap, P("Write, which the compiler generates because of --read-write, puts a valid value back into bytes:"))
@@ -3039,7 +3037,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val ws = (classSpecs.keys.toList.filter(_ != topClass.name.head).map(base) ++ foreignPackages).sorted.distinct
       .filter(p => ("\\b" + java.util.regex.Pattern.quote(p) + "\\.").r.findFirstIn(clean).isDefined)
       .map(p => s"with $p;").filterNot(known.contains)
-    if (ws.isEmpty) Nil else ws
+    // the child package `Deferred` of another description is a library unit of its own
+    val kids = classSpecs.keys.toList.filter(d => d != topClass.name.head && cycles.homeChild.contains(d)).map(base).sorted.distinct
+      .filter(p => clean.contains(p + ".Deferred."))
+      .map(p => s"with $p.Deferred;").filterNot(known.contains)
+    if (ws.isEmpty && kids.isEmpty) Nil else ws ++ kids
   }
 
   private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers")
@@ -3107,7 +3109,33 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val depthDecl = if (isRecursive(cs)) List("Depth : Natural") else Nil
     val parseParams = (List("This : out T", s"Buffer : ${KT}Bytes", s"S : in out ${KS}Stream") ++ orderPar ++ paramDecls ++ wholeDecls ++ refDecls ++ depthDecl).mkString("; ")
     val belongsOk = hasBelongs(cs)
-    val writeParams = "This : T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer"
+    val writeParams = "This : T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer" +
+      (if (writeHasDepth(cs)) "; Depth : Natural" else "")
+    // Write of a type that has a late part is made in the package Deferred (see deferredWrite)
+    val composedWrite = config.readWrite && cs.name.size > 1 && deferredWrite(cs)
+    val childWrite = config.readWrite && isTop && deferredWrite(cs) && lateInChild
+    val afterWrite = config.readWrite && isTop && deferredWrite(cs) && !lateInChild
+    val writeVariant = if (writeHasDepth(cs)) s",\n     Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)})" else ""
+    val (writeSegments, writeComposition) = if (composedWrite) writePieces(cs, o) else (Nil, Nil)
+    if (composedWrite || childWrite) {
+      val oq = lateQual(cs)
+      val wname = takeLateName(cs.path, if (composedWrite) latePfx(cs) + "Write" else "Write")
+      val params = "This : " + oq + "T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer" +
+        (if (writeHasDepth(cs)) "; Depth : Natural" else "")
+      val pre = s"${oq}Valid (This) and then ${if (belongsOk) oq + "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target)"
+      val spec = ind(writeDoc(belongsOk, writeHasDepth(cs), composedWrite) ++ List(
+        s"procedure $wname ($params)", "with", s"  Pre  => $pre,",
+        s"  Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)" + writeVariant.replace("\n     ", "\n  ") + ";", ""))
+      val stmts = if (composedWrite) writeComposition else o.write.toList
+      val text = stmts.mkString("\n")
+      val unused = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true, "Depth" -> writeHasDepth(cs)).collect {
+        case (n, true) if !("\\b" + n + "\\b").r.findFirstIn(text).isDefined => n
+      }
+      val warn = unused.map(n => s"pragma Warnings (Off, $n);")
+      val decls = if (composedWrite) Nil else o.wscope.decls.toList
+      val body = List(s"procedure $wname ($params) is") ++ ind(decls ++ warn) ++ List("begin") ++ ind(if (stmts.isEmpty) List("null;") else stmts) ++ List(s"end $wname;", "")
+      lateParts += LatePart(cs, spec, Nil, body)
+    }
 
     val tName = q(cs.nameAsStr)
     specB ++= render(List(P(sentences(List(
@@ -3150,9 +3178,19 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (parseRecurses(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
-    if (config.readWrite) {
-      specB ++= ind(writeDoc(belongsOk))
-      specB += s"   procedure Write ($writeParams)"
+    val writeSpec = ListBuffer[String]()
+    if (config.readWrite && !composedWrite && !childWrite) {
+      writeSpec ++= ind(writeDoc(belongsOk, writeHasDepth(cs), false))
+      writeSpec += s"   procedure Write ($writeParams)"
+      writeSpec += "   with"
+      writeSpec += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
+      writeSpec += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)$writeVariant;"
+      writeSpec += ""
+    }
+    if (!afterWrite) specB ++= writeSpec
+    writeSegments.zipWithIndex.foreach { case (_, i) =>
+      specB ++= ind(writePieceDoc(belongsOk))
+      specB += s"   procedure Write_Part_${i + 1} (This : T; ${if (belongsOk) s"Buffer : ${KT}Bytes; " else ""}Target : in out ${KT}Bytes; W : in out ${KW}Writer)"
       specB += "   with"
       specB += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
       specB += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W);"
@@ -3170,6 +3208,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       specB += "end Deferred;"
       specB += ""
     }
+    if (afterWrite) specB ++= writeSpec
     specB += "private"
     specB += ""
     specB ++= ind(o.privTypes.toList)
@@ -3245,9 +3284,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     bodyB ++= bodyParse
     bodyB += ""
     bodyB ++= o.bodyAfter
-    if (config.readWrite) {
+    if (config.readWrite && !composedWrite && !childWrite) {
       val text = o.write.mkString("\n")
-      val unused = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true).collect {
+      val unused = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true, "Depth" -> writeHasDepth(cs)).collect {
         case (n, true) if !("\\b" + n + "\\b").r.findFirstIn(text).isDefined => n
       }
       val warn = unused.map(n => s"pragma Warnings (Off, $n);")
@@ -3256,6 +3295,18 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       bodyB += "begin"
       bodyB ++= ind(if (o.write.isEmpty) List("null;") else o.write.toList)
       bodyB += "end Write;"
+      bodyB += ""
+    }
+    writeSegments.zipWithIndex.foreach { case (stmts, i) =>
+      val text = stmts.mkString("\n")
+      def uses(n: String) = ("\\b" + n + "\\b").r.findFirstIn(text).isDefined
+      val warn = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true).collect { case (n, true) if !uses(n) => s"pragma Warnings (Off, $n);" }
+      val decls = o.wscope.decls.toList.filter(d => uses(d.takeWhile(c => c != ' ' && c != ':')))
+      bodyB += s"procedure Write_Part_${i + 1} (This : T; ${if (belongsOk) s"Buffer : ${KT}Bytes; " else ""}Target : in out ${KT}Bytes; W : in out ${KW}Writer) is"
+      bodyB ++= ind(decls ++ warn)
+      bodyB += "begin"
+      bodyB ++= ind(stmts)
+      bodyB += s"end Write_Part_${i + 1};"
       bodyB += ""
     }
     if (isTop) {
@@ -3344,7 +3395,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   /** The comment of `Write` */
-  private def writeDoc(belongsOk: Boolean): List[String] = {
+  /** The comment of a procedure that writes some of the fields of a type whose `Write` is put together in the package `Deferred` */
+  private def writePieceDoc(belongsOk: Boolean): List[String] =
+    render(List(
+      P("Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not this procedure."),
+      Gap)) ++
+      tag("param", "This", "The value to write. It must be valid") ++
+      (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged") else Nil) ++
+      tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
+      tag("param", "W", "Where to write in Target. Afterwards it is behind the bytes written, or it has failed")
+
+  private def writeDoc(belongsOk: Boolean, depth: Boolean = false, composed: Boolean = false): List[String] = {
     val items = List(
       P("Writes This to Target, at the position of W, and leaves W behind what it wrote."),
       Gap,
@@ -3356,7 +3417,25 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       tag("param", "This", "The value to write. It must be valid") ++
       (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged. What This refers to is written from it") else Nil) ++
       tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
-      tag("param", "W", "Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes written, or it has failed")
+      tag("param", "W", "Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes written, or it has failed") ++
+      (if (depth) tag("param", "Depth", "How many levels of values of this type may be nested inside this one: pass the Depth that Parse was given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with Limit_Exceeded instead") else Nil)
+  }
+
+  /** The pieces of `Write` of a type that is made in `Deferred`: the statements between the late ones, and the statements of `Write` put together from them */
+  private def writePieces(cs: ClassSpec, o: Out): (List[List[String]], List[String]) = {
+    val oq = lateQual(cs)
+    val args = (if (hasBelongs(cs)) "Buffer, " else "") + "Target, W"
+    val segs = ListBuffer[List[String]]()
+    val comp = ListBuffer[String]()
+    var prev = 0
+    def seg(to: Int): Unit = {
+      val st = o.write.slice(prev, to).toList
+      if (st.nonEmpty) { segs += st; comp += s"${oq}Write_Part_${segs.size} (This, $args);" }
+      prev = to
+    }
+    o.cuts.foreach { case (i, stmts) => seg(i); comp ++= stmts }
+    seg(o.write.size)
+    (segs.toList, comp.toList)
   }
 
   private def paramComponent(p: ParamDefSpec): List[String] = {
@@ -3502,8 +3581,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The call of `Write` of the type of a field kept as `target` */
   private def writeCall(callee: ClassSpec, target: String, writer: String): String = {
     val buf = if (hasBelongs(callee)) "Buffer, " else ""
-    s"${qualOf(callee)}Write ($target, ${buf}Target, $writer);"
+    val d = writeDepthArg(provider.nowClass, callee, writeCosted)
+    if (deferredWrite(callee) && classFile(callee) == classFile(provider.nowClass))
+      throw new AdaUnsupported(s"`--read-write` for a field of the type ${callee.nameAsStr}, which is written late since the types contain each other, where its type is chosen by a value or cut from bytes")
+    val name = if (deferredWrite(callee)) writeCalleeName(callee, false) else qualOf(callee) + "Write"
+    s"$name ($target, ${buf}Target, $writer${d.map(", " + _).mkString});"
   }
+
+  /** The use of the type that is being written costs a level of `Depth` (an element of a repetition) */
+  private var writeCosted = false
 
   private def writeValue(dt: DataType, target: String, rc: RC): List[String] = withPath(rc.path) {
     dt match {
@@ -3542,6 +3628,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val bs = base(idRaw(a.id))
     def wrapIf(stmts: List[String]): List[String] =
       if (!hasCond(a)) stmts else List(s"if This.${hasNm(bs)} then") ++ ind(stmts) ++ List("end if;")
+    val selfField = a.cond.repeat == NoRepeat && (a.dataType match { case u: UserType => u.classSpec.exists(_ eq cs); case _ => false })
+    if (selfField || deferredAttr(cs, a)) {
+      genWriteLate(cs, a, o)
+      return
+    }
     val align =
       if (first && alignedTypes.contains(cs) && a.cond.repeat == NoRepeat && (a.dataType match {
             case _: BitsType | _: BitsType1 => true
@@ -3618,7 +3709,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             List(s"when ${bs}_Is_$n =>") ++ ind(writeValue(vt, s"Element.Value.$n", rc))
           }
           List("case Element.Value.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
-        case None => writeValue(dt, "Element", rc)
+        case None =>
+          writeCosted = true
+          try {
+            val call = writeValue(dt, "Element", rc)
+            dt match {
+              case ut: UserType if sameCycle(cs, ut.classSpec.get) =>
+                List("if Depth > 0 then") ++ ind(call) ++ List("else", s"   ${KW}Fail (W, ${KT}Limit_Exceeded);", "end if;")
+              case _ => call
+            }
+          } finally writeCosted = false
       }
     } finally tr.indexCode = None
     // the number is kept only where what is written needs it
@@ -4222,6 +4322,138 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private def maxDepthArg(caller: ClassSpec, callee: ClassSpec): List[String] =
     if (!isRecursive(callee)) Nil
     else List(if (classFile(callee) == classFile(caller)) "Max_Depth" else base(classFile(callee)) + ".Max_Depth")
+
+  // ------------------------------------------------- Write where the types contain each other
+
+  /** `Write` of the type has the parameter `Depth`, as `Parse` has it where it recurses */
+  private def writeHasDepth(cs: ClassSpec): Boolean = parseRecurses(cs)
+
+  /** The argument for `Depth` of `Write` of `callee` where `Write` of `caller` calls it; `costed`: the use costs a level */
+  private def writeDepthArg(caller: ClassSpec, callee: ClassSpec, costed: Boolean): List[String] =
+    if (!writeHasDepth(callee)) Nil
+    else if (sameCycle(caller, callee)) List(if (costed) "Depth - 1" else "Depth")
+    else List(if (classFile(callee) == classFile(caller)) "Max_Depth" else base(classFile(callee)) + ".Max_Depth")
+
+  /** The user types of a field, of the elements of a repeated field, and of the cases of a switch */
+  private def calleesOf(a: AttrLikeSpec): List[ClassSpec] = {
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserType => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    ofType(a.dataType)
+  }
+
+  /** The field, or the repeated field, is parsed late: its operations are in the package `Deferred` */
+  private def lateAttr(cs: ClassSpec, a: AttrLikeSpec): Boolean = isLate(cs, a) || isConverted(cs, a)
+
+  private val deferredWriteMemo = mutable.Map[String, Boolean]()
+  private val deferredWriteBusy = mutable.Set[String]()
+
+  /**
+    * `Write` of the type needs an operation of the package `Deferred` of its description: a field that is parsed late, or
+    * the `Write` of a type of the description for which that holds. It is then made in `Deferred` too, since a package
+    * cannot call what is declared after it.
+    */
+  private def deferredWrite(cs: ClassSpec): Boolean = deferredWriteMemo.get(cs.nameAsStr) match {
+    case Some(v) => v
+    case None if deferredWriteBusy.contains(cs.nameAsStr) => false
+    case None =>
+      deferredWriteBusy += cs.nameAsStr
+      val v = try cs.seq.exists(a => deferredAttr(cs, a)) finally deferredWriteBusy -= cs.nameAsStr
+      if (v || deferredWriteBusy.isEmpty) deferredWriteMemo(cs.nameAsStr) = v
+      v
+  }
+
+  /** `Write` of the field needs an operation of `Deferred`: it is parsed late, or its type is written there */
+  private def deferredAttr(cs: ClassSpec, a: AttrLikeSpec): Boolean =
+    lateAttr(cs, a) || calleesOf(a).exists(c => classFile(c) == classFile(cs) && deferredWrite(c))
+
+  /** For the dump programs of the tests: the child package of the description that has `Write` of the top-level type, if there is one, and whether `Write` has `Depth` */
+  def writeOfTop(cs: ClassSpec): (Option[String], Boolean) =
+    (if (deferredWrite(cs) && lateInChildOf(cs)) Some(base(classFile(cs)) + ".Deferred") else None, writeHasDepth(cs))
+
+  /** The call of `Write` of `c` where the statements of a late write are: the name of the procedure, qualified as far as needed */
+  private def writeCalleeName(c: ClassSpec, inDeferred: Boolean): String =
+    if (deferredWrite(c) && c.name.size > 1)
+      (if (classFile(c) != classFile(topClass)) base(classFile(c)) + ".Deferred."
+       else if (inDeferred) "" else "Deferred.") + latePfx(c) + "Write"
+    else if (deferredWrite(c) && lateInChildOf(c))
+      (if (classFile(c) != classFile(topClass)) base(classFile(c)) + ".Deferred." else "") + "Write"
+    else lateQual(c) + "Write"
+
+  /** The call of `Write` of the type of a field of a type that contains itself or is part of a cycle */
+  private def writeCallLate(cs: ClassSpec, y: ClassSpec, value: String, costed: Boolean, inDeferred: Boolean): String = {
+    val buf = if (hasBelongs(y)) "Buffer, " else ""
+    val d = writeDepthArg(cs, y, costed)
+    s"${writeCalleeName(y, inDeferred)} ($value, ${buf}Target, W${d.map(", " + _).mkString});"
+  }
+
+  /**
+    * The statements of `Write` for a field of a type that contains itself or is part of a cycle: the field is parsed
+    * again to be written (a field that is not kept, a repetition whose elements are not kept), or its type is written in
+    * the package `Deferred`. Where `Write` of the type is made in `Deferred` (`composed`), the statements are not those
+    * of `Write`: they are kept apart, and `Write` of the type is put together from the procedures of the type that
+    * write the fields before and after them and these statements.
+    */
+  private def genWriteLate(cs: ClassSpec, a: AttrSpec, o: Out): Unit = {
+    val nm = plain(idRaw(a.id))
+    val bs = base(idRaw(a.id))
+    val k = idRaw(a.id)
+    val deferred = deferredAttr(cs, a)
+    val composed = deferred && cs.name.size > 1
+    val inDeferred = composed || (deferred && lateInChildOf(cs))
+    // the operations of the type, and the operations of Deferred, as the statements name them
+    val oq = if (composed) lateQual(cs) else ""
+    val dq = if (composed || !deferred || lateInChild) "" else "Deferred."
+    val reject = (what: String) => throw new AdaUnsupported(s"`--read-write` for the field `$k`, $what")
+    if (AdaTranslator.hasProcess(a.dataType)) reject("which has `process`, where the types contain each other or contain themselves")
+    val ut = a.dataType match {
+      case u: UserTypeInstream => u
+      case _: UserType => reject("whose type is cut from bytes (`size`, `terminator` or `process`), where the types contain each other or contain themselves")
+      case _ => reject("whose type depends on a value, where the types contain each other or contain themselves")
+    }
+    val y = ut.classSpec.get
+    val yq = lateQual(y)
+    def guardedCall(call: String, costed: Boolean): List[String] =
+      if (costed && sameCycle(cs, y))
+        List("if Depth > 0 then", "   " + call, "else", s"   ${KW}Fail (W, ${KT}Limit_Exceeded);", "end if;")
+      else List(call)
+    val has = if (composed) s"$oq${hasNm(bs)} (This)" else s"This.${hasNm(bs)}"
+    val held = if (composed) s"$oq$nm (This)" else s"This.$nm"
+    opTypes += "Status_Kind"
+    val stmts: List[String] = a.cond.repeat match {
+      case NoRepeat if isConverted(cs, a) || (y eq cs) =>
+        val acc = if (isConverted(cs, a)) dq + (if (lateDirect(cs)) nm else latePfx(cs) + bs) else oq + nm
+        List("declare", s"   Result  : ${yq}T;", s"   Outcome : ${KT}Status_Kind;", "begin",
+          s"   $acc (This, Buffer, Result, Outcome);", "   case Outcome is", s"      when ${KT}Success =>") ++
+          ind(guardedCall(writeCallLate(cs, y, "Result", true, inDeferred), true), 3) ++ List(
+          "      when others =>", "         --  The buffer is not what was parsed", s"         ${KW}Fail (W, ${KT}Validation_Expr);",
+          "   end case;", "end;")
+      case NoRepeat => List(writeCallLate(cs, y, held, false, inDeferred))
+      case _ =>
+        if (indexUsers.contains(a.path.mkString("/"))) reject("whose elements are written with `_index`, where the types contain each other or contain themselves")
+        if (deferred && mayBeEmpty(ut)) reject("whose elements can read nothing, where the types contain each other (the loop that writes them could not stop at the first one that reads nothing)")
+        val late = isLate(cs, a)
+        val p = latePfx(cs) + bs
+        val (curT, first, hasEl, rem, belongs, next) =
+          if (late) (s"$dq${p}_Cursor", s"$dq${p}_First", s"$dq${p}_Has_Element", s"$dq${p}_Remaining", s"$dq${p}_Belongs_To", s"$dq${p}_Next")
+          else (s"$oq${bs}_Cursor", s"$oq${bs}_First", s"${oq}Has_Element", s"${oq}Remaining", s"${oq}Belongs_To", s"${oq}Next")
+        opTypes += "Length"
+        List("declare", s"   Position : $curT := $first (This);", s"   Element  : ${yq}T;", "begin",
+          s"   while $hasEl (Position) loop",
+          s"      pragma Loop_Invariant ($belongs (Position, Buffer));",
+          s"      pragma Loop_Invariant (${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Loop_Entry, W));",
+          s"      pragma Loop_Variant (Decreases => $rem (Position));",
+          s"      $next (This, Buffer, Position, Element);",
+          s"      if ${yq}Valid (Element) then") ++
+          ind(guardedCall(writeCallLate(cs, y, "Element", true, inDeferred), true), 3) ++ List(
+          "      else", "         --  The buffer is not what was parsed", s"         ${KW}Fail (W, ${KT}Validation_Expr);",
+          "      end if;", "   end loop;", "end;")
+    }
+    val all = if (hasCond(a)) List(s"if $has then") ++ ind(stmts) ++ List("end if;") else stmts
+    if (composed) o.cuts += ((o.write.size, all)) else o.write ++= all
+  }
 
   /** `X_Start` and `Depth` of a type that has a late part: what the operations of `Deferred` need of it, where they cannot see the private part */
   private def lateExports(cs: ClassSpec, o: Out, bs: String, pre: String, what: String, deep: Boolean): Unit = {

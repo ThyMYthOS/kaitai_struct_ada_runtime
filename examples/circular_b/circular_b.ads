@@ -28,6 +28,16 @@ is
    --  unchanged while V is used, and the functions and procedures that take a buffer must be given the same one.
    --
    --  Nothing here allocates memory or raises an exception.
+   --
+   --  Write, which the compiler generates because of --read-write, puts a valid value back into bytes:
+   --
+   --     W : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+   --     Circular_B.Deferred.Write (V, Buffer, Target, W, Circular_B.Max_Depth);
+   --     if Kaitai.Writers.OK (W) then
+   --        --  Kaitai.Writers.Written (W) is the part of Target that holds the bytes
+   --     else
+   --        --  Kaitai.Writers.Status (W) tells why they could not be written
+   --     end if;
 
    use type Kaitai.Types.S64;
    use type Kaitai.Types.Status_Kind;
@@ -40,7 +50,7 @@ is
    --  be copied and kept freely; it refers to the buffer it was parsed from, which must not change while it is used.
    type T is private;
 
-   --  True if This is the result of a Parse that succeeded. The accessors below require it.
+   --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
    --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from. The

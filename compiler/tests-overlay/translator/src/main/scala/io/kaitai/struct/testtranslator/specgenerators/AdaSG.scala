@@ -907,6 +907,10 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     useType(KT + "Bytes")
     val args = if (cc.hasBelongs(top)) "R, Buffer.all" else "R"
     val args2 = if (cc.hasBelongs(top)) "R2, Output" else "R2"
+    val (writeChild, writeDepth) = cc.writeOfTop(top)
+    writeChild.foreach(c => withPkgs += c)
+    val writeName = writeChild.map(_ + ".Write").getOrElse(topPkg + ".Write")
+    val depthArg = if (writeDepth) ", " + topPkg + ".Max_Depth" else ""
     val body = List(
       "declare",
       "   Capacity : constant Kaitai.Types.Length := 2 * Size + 16;",
@@ -914,7 +918,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
       "   W        : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target.all);",
       "   C        : constant Kaitai.Types.Length := Kaitai.Streams.Pos (S);",
       "begin",
-      s"   $topPkg.Write ($args, Target.all, W);",
+      s"   $writeName ($args, Target.all, W$depthArg);",
       "   if not Kaitai.Writers.OK (W) then",
       "      Fail (\"round trip: not written (\" & Kaitai.Types.Status_Kind'Image (Kaitai.Writers.Status (W)) & \")\");",
       "   else",
@@ -945,7 +949,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
       "            begin",
       s"               $topPkg.Parse (R2, Output, S2$parseArgs);",
       s"               if $topPkg.Valid (R2) then",
-      s"                  $topPkg.Write ($args2, Target2.all, W2);",
+      s"                  $writeName ($args2, Target2.all, W2$depthArg);",
       "                  Canonical := Kaitai.Writers.OK (W2)",
       "                    and then Kaitai.Types.Size (Kaitai.Writers.Written (W2)) = N",
       "                    and then Target2 (1 .. N) = Output;",

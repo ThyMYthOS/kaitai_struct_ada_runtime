@@ -52,6 +52,14 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Num_Entries);
+      end Write_Part_1;
+
    end Dir_Type;
 
    package body Entry_Type is
@@ -72,6 +80,15 @@ is
          pragma Assert (Kaitai.Streams.Advanced (S_Entry, S));
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Kind);
+         Kaitai.Writers.Write_U1 (Target, W, This.Name);
+      end Write_Part_1;
 
    end Entry_Type;
 
@@ -102,6 +119,14 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.More);
+      end Write_Part_1;
+
    end Tail_Type;
 
    package body Link_Type is
@@ -113,6 +138,14 @@ is
          Tail_Type.Parse (This.Tail, Buffer, S, Depth);
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Value);
+      end Write_Part_1;
 
    end Link_Type;
 
@@ -151,6 +184,52 @@ is
          Element := Result;
       end Dir_Get_Entries;
 
+      procedure Dir_Write
+        (This   : Dir_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Dir_Type.Write_Part_1 (This, Buffer, Target, W);
+         declare
+            Position : Dir_Entries_Cursor := Dir_Entries_First (This);
+            Element  : Entry_Type.T;
+         begin
+            while Dir_Entries_Has_Element (Position) loop
+               pragma Loop_Invariant (Dir_Entries_Belongs_To (Position, Buffer));
+               pragma
+                 Loop_Invariant
+                   (Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Loop_Entry, W));
+               pragma Loop_Variant (Decreases => Dir_Entries_Remaining (Position));
+               Dir_Entries_Next (This, Buffer, Position, Element);
+               if Entry_Type.Valid (Element) then
+                  if Depth > 0 then
+                     Entry_Write (Element, Buffer, Target, W, Depth - 1);
+                  else
+                     Kaitai.Writers.Fail (W, Kaitai.Types.Limit_Exceeded);
+                  end if;
+               else
+                  --  The buffer is not what was parsed
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end if;
+            end loop;
+         end;
+      end Dir_Write;
+
+      procedure Entry_Write
+        (This   : Entry_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Entry_Type.Write_Part_1 (This, Buffer, Target, W);
+         if Entry_Type.Has_Sub (This) then
+            Dir_Write (Entry_Type.Sub (This), Buffer, Target, W, Depth);
+         end if;
+      end Entry_Write;
+
       procedure Tail_Next
         (This    : Tail_Type.T;
          Buffer  : Kaitai.Types.Bytes;
@@ -168,6 +247,47 @@ is
          Outcome := Kaitai.Streams.Status (L);
       end Tail_Next;
 
+      procedure Tail_Write
+        (This   : Tail_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Tail_Type.Write_Part_1 (This, Buffer, Target, W);
+         if Tail_Type.Has_Next (This) then
+            declare
+               Result  : Link_Type.T;
+               Outcome : Kaitai.Types.Status_Kind;
+            begin
+               Tail_Next (This, Buffer, Result, Outcome);
+               case Outcome is
+                  when Kaitai.Types.Success =>
+                     if Depth > 0 then
+                        Link_Write (Result, Buffer, Target, W, Depth - 1);
+                     else
+                        Kaitai.Writers.Fail (W, Kaitai.Types.Limit_Exceeded);
+                     end if;
+
+                  when others               =>
+                     --  The buffer is not what was parsed
+                     Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end case;
+            end;
+         end if;
+      end Tail_Write;
+
+      procedure Link_Write
+        (This   : Link_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Link_Type.Write_Part_1 (This, Buffer, Target, W);
+         Tail_Write (Link_Type.Tail (This), Buffer, Target, W, Depth);
+      end Link_Write;
+
    end Deferred;
 
    procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream) is
@@ -176,5 +296,12 @@ is
       Link_Type.Parse (This.First, Buffer, S, Max_Depth);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Write
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+   begin
+      Deferred.Dir_Write (This.Root, Buffer, Target, W, Max_Depth);
+      Deferred.Link_Write (This.First, Buffer, Target, W, Max_Depth);
+   end Write;
 
 end Tree;

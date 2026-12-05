@@ -1065,6 +1065,55 @@ value as a value from outside, as described in the next section: a parameter
 A parameter that the type uses as a whole value is rejected with an error
 that names it, as long as no rule below keeps it.
 
+### A parameter of a user type that is used as a whole
+
+A parameter of a user type, or of the type `struct` that the type casts to one
+(`hw_param.as<hello_world>`), that the type uses as a whole value (its bare
+name, or the name cast to the type, for example in a value instance
+`value: hw_param.as<hello_world>`) is kept in the record: `Parse` takes it as
+a parameter `B : Block_Type.T`, after the integer parameters and before the values
+from outside, copies it into `T`, and the accessor `B (This)` returns the copy.
+
+```ada
+procedure Parse (This : out T; Buffer : Bytes; S : in out Stream; B : Block_Type.T)
+with Pre => Is_Valid (S, Buffer) and then (if OK (S) then Block_Type.Valid (B))
+            and then Block_Type.Belongs_To (B, Buffer);
+```
+
+The value has to be valid where the stream has not failed (a field that failed
+to parse is passed on like any other, and the callee reads nothing then), and
+`Belongs_To` of the type includes `Belongs_To (This.B, Buffer)`. The argument is
+the value of the caller as it is (`wrap(head)` passes `This.Head`; passing over
+two levels, `outer(b)` calling `wrap(b)`, passes the copy of the middle type),
+so a value that may not exist (a field with `if`, a case that the value is not)
+or a field that is parsed later is rejected: the other targets do not fail where
+the callee does not look at the argument, and there is no value to give.
+
+A parameter that the type only reads members of (`hdr.width`) is not copied. The
+copy costs the size of `T` of the parameter in the record, on the stack of the
+caller, and in the instructions of the assignment; the integers that are read cost
+nothing more than their own size. Measured with a parameter that has an
+integer and a string of 3 bytes: the record of the callee is 24 bits when only
+`b.tag` is read (reduced) and 272 bits when `b` is also kept; 100 parses of a
+record with 200 such elements cost 829,256 instructions reduced and 908,970 with
+the copy (about 10 % more). The model passes only what is read where that is
+all there is, and copies where the whole value is needed. A parameter of the type
+`struct` that is cast to two types, a parameter that is bytes or a string used as
+a whole (a slice of the buffer that the callee would have to keep and check; for a
+string also its encoding, which the parameter does not carry), and an argument
+that may not exist are rejected with a message (`compiler/rejected/param_*.ksy`).
+A parameter that is an array is reduced as before (`ns[0]`, `ns.size`);
+`params_pass_array_*` need a value instance that is an array, which is rejected
+on its own.
+
+`enum_to_i_class_border_1` and `_2` contain each other only through a parameter
+of a user type of which the type reads `parent.some_dog.to_i`. The parameter is
+not a type of the Ada package (the callee gets the integer `Parent_Some_Dog`), so
+the parameter is not an edge of the graph of types that contain each other, and
+the two descriptions are no cycle. A value instance with `enum` is passed as an
+S64 enumeration (`Parent_Some_Dog : S64`), like any value that is an enumeration.
+Examples: `examples/shared_header`, `compiler/diff-formats/x_whole.ksy`, `imports_cast_to_imported2`.
+
 ## Processing
 
 A field with `process` is kept as the bytes that are in the input. The

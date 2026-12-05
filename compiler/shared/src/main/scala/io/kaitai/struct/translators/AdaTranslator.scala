@@ -106,6 +106,8 @@ trait AdaTranslatorEnv {
     * why the switch has no single such case.
     */
   def switchVariant(st: SwitchType, target: ClassSpec): Either[String, String]
+  /** The class of a parameter that the type keeps as a whole value (a copy), if it does */
+  def wholeParamClass(cs: ClassSpec, p: ParamDefSpec): Option[ClassSpec]
 }
 
 object AdaTranslator {
@@ -754,7 +756,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         case p: ParamDefSpec =>
           if (p.dataType.isInstanceOf[FloatType])
             unsupported(s"parameter `$name` of a float type used in an expression (a parameter is an integer, a boolean or an enumeration)")
-          fromValue(p.dataType, s"$thisName.${env.memberName(cs, p.id)}", Nil)
+          env.wholeParamClass(cs, p) match {
+            case Some(c) => ATr(s"$thisName.${env.memberName(cs, p.id)}", 0, Nil, VUser(c))
+            case None => fromValue(p.dataType, s"$thisName.${env.memberName(cs, p.id)}", Nil)
+          }
         case a: AttrSpec =>
           if (!env.isStored(a))
             unsupported(s"field `$name` holds `contents`, which is checked but not stored")

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Whole values from outside.** A parameter of a user type, or of the type
+  `struct` that is cast to one, that the type uses as a whole (`hw_param.as<hello_world>`)
+  is a parameter of `Parse` and is copied into the record (`cast_to_imported2`,
+  `imports_cast_to_imported2`); the precondition is `Valid` of the value where the
+  stream has not failed and `Belongs_To` of it. An argument that may not exist is
+  rejected. A parameter of a user type that is only read member by member is no
+  edge of the graph of types that contain each other, so
+  `enum_to_i_class_border_1` and `_2` generate (their value instance with `enum`
+  is passed as an S64 enumeration). Bytes and strings as a whole stay rejected with
+  messages that name them. See `examples/shared_header` and "A parameter of a user
+  type that is used as a whole" in `docs/codegen.md`.
 - **`io` of a field.** A parse instance with `io: X._io` or `io: _root.X._io`
   (`instance_io_user`) reads from the window of the field `X`, a field of a type
   with `size` or `size-eos`: `Parse` keeps the window in a component and gives it

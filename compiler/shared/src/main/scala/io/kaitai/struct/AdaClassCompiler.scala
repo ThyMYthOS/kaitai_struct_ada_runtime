@@ -236,7 +236,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case st: SwitchType => st.cases.values.toList.flatMap(ofType)
       case _ => Nil
     }
-    cs.seq.flatMap(a => ofType(a.dataType)) ++ cs.params.flatMap(p => ofType(p.dataType)) ++
+    cs.seq.flatMap(a => ofType(a.dataType)) ++ cs.params.flatMap(p => ofType(wholeTypeOf(cs, p))) ++
       cs.instances.values.toList.flatMap {
         case p: ParseInstanceSpec => ofType(p.dataType)
         case _ => Nil
@@ -640,7 +640,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       val k = dt match { case _: SwitchType if kind != EInst => ESwitch; case _ => kind }
       classesOf(dt).filterNot(u => u.meta.isOpaque || (u eq c)).foreach(u => out += TEdge(c, u, k, id, rank, attr, path))
     }
-    c.params.zipWithIndex.foreach { case (p, i) => add(p.dataType, EParam, idRaw(p.id), i, None, p.path) }
+    // A parameter of a user type is not a type of the Ada package: the callee gets the integers, booleans and enumerations
+    // that it reads from the value (`Parent_X`, see `refsOf`), which the caller computes. It does not make the callee
+    // depend on the type of the parameter, so it is no edge: `enum_to_i_class_border_2` of `enum_to_i_class_border_1`.
+    // A parameter that the type keeps as a whole value is one: the package declares `X : Pkg.T`.
+    wholeParams(c).foreach { case (p, _) => add(p.dataType match { case _: StructType => wholeTypeOf(c, p); case dt => dt }, EParam, idRaw(p.id), 0, None, p.path) }
     c.seq.zipWithIndex.foreach { case (a, i) =>
       add(a.dataType, if (a.cond.repeat != NoRepeat) ERep else EHeld, idRaw(a.id), 1000 + i, Some(a), a.path)
     }
@@ -993,7 +997,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case _ => false
         }
         cs.seq.exists(a => !isContents(a) && (a.cond.repeat != NoRepeat && dtHasRepeat(a) || (isConverted(cs, a) || dtHas(a.dataType)) && a.cond.repeat == NoRepeat)) ||
-          hasIo(cs) || windowFields(cs).nonEmpty || keptOf(cs).exists(k => dtHas(k.dataType))
+          hasIo(cs) || windowFields(cs).nonEmpty || wholeParams(cs).exists(w => hasBelongs(w._2)) || keptOf(cs).exists(k => dtHas(k.dataType))
       } finally belongsBusy -= cs.nameAsStr
       if (v || belongsBusy.isEmpty) belongsMemo(cs.nameAsStr) = v
       v
@@ -1290,6 +1294,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The type of a value that is passed as it is; an integer that an expression computes is an S64. */
   private def refType(dt: DataType): DataType = dt match {
     case CalcIntType => IntMultiType(signed = true, Width8, Some(LittleEndian))
+    // a value instance with `enum` has no integer type of its own: it is a label of the enumeration, read as an S64
+    case et @ EnumType(_, _, CalcIntType) =>
+      val e = EnumType(et.name, et.owner, IntMultiType(signed = true, Width8, Some(LittleEndian)))
+      e.enumSpec = et.enumSpec
+      e
     case other => other
   }
 
@@ -1405,6 +1414,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       if (isChain(e)) checkRoot(chainNames(e))
       val typed = if (isRootIoChain(e)) None else outTypeOf(cs, e)
       typed match {
+        // the whole value of a parameter that is kept as a whole is not passed on its own
+        case _ if isWholeUse(cs, e) => ()
         case Some((OVal(dt), true)) if isPrimDt(dt) =>
           if (isChain(e) || hasWholeValue(cs, e)) { chainLeaves(e).foreach(checkRoot); out += ((e, refType(dt))) } else children(e)
         case Some((OParent(_), true)) => unsupported(s"`${showExpr(e)}` used as a value")
@@ -1593,6 +1604,70 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   /** The parameters of the type that are passed to `Parse` and kept in `T`: those that are integers, booleans or enumerations. */
   private def keptParams(cs: ClassSpec): List[ParamDefSpec] = cs.params.filter(p => isPrimDt(p.dataType))
+
+  /**
+    * The parameters of a user type (or of the type `struct`, cast to one) that the type uses as a whole: the bare name,
+    * or the name cast to the type. The record copies the value, `X : Pkg.T`, since `T` has no pointers; the caller
+    * passes its own value. A parameter that the type only reads members of is not copied: the caller passes the
+    * integers, booleans and enumerations that are read (`refsOf`), which costs nothing in the record.
+    */
+  private val wholeMemo = mutable.Map[String, List[(ParamDefSpec, ClassSpec)]]()
+  private def wholeParams(cs: ClassSpec): List[(ParamDefSpec, ClassSpec)] = wholeMemo.getOrElseUpdate(cs.nameAsStr, {
+    val exprs = outsideExprs(cs)
+    cs.params.toList.flatMap { p =>
+      val name = idRaw(p.id)
+      var bare = false
+      val casts = ListBuffer[ClassSpec]()
+      def walk(e: Ast.expr, underAttr: Boolean): Unit = e match {
+        case Ast.expr.Name(Ast.identifier(n)) if n == name => if (!underAttr) bare = true
+        case Ast.expr.CastToType(Ast.expr.Name(Ast.identifier(n)), ty) if n == name =>
+          if (!underAttr && !ty.isArray) casts ++= (try Some(provider.resolveClassSpec(ty)) catch { case _: Throwable => None })
+        case Ast.expr.Attribute(v, _) => walk(v, underAttr = true)
+        case other => exprKids(other).foreach(walk(_, underAttr = false))
+      }
+      exprs.foreach(walk(_, underAttr = false))
+      p.dataType match {
+        case ut: UserType if ut.classSpec.exists(c => !c.meta.isOpaque) =>
+          val c = ut.classSpec.get
+          if (bare || casts.exists(_ eq c)) List((p, c)) else Nil
+        case _: StructType =>
+          val distinct = casts.toList.groupBy(_.nameAsStr).values.map(_.head).toList
+          distinct match {
+            case Nil => Nil
+            case List(c) if !c.meta.isOpaque => List((p, c))
+            case _ => fail(p.path, s"parameter `$name` of the type `struct` that is cast to ${distinct.map(c => "`" + c.nameAsStr + "`").mkString(" and ")}: the value would have to be several types")
+          }
+        case _ => Nil
+      }
+    }
+  })
+
+  /** The data type of a whole parameter as a user type, also for one declared as `struct` */
+  private def wholeTypeOf(cs: ClassSpec, p: ParamDefSpec): DataType =
+    wholeParams(cs).find(_._1.id == p.id).map { case (_, c) =>
+      val u = UserTypeInstream(c.name, None)
+      u.classSpec = Some(c)
+      u: DataType
+    }.getOrElse(p.dataType)
+
+  override def wholeParamClass(cs: ClassSpec, p: ParamDefSpec): Option[ClassSpec] = wholeParams(cs).find(_._1.id == p.id).map(_._2)
+
+  /** The type of a whole parameter in Ada, as seen from the package of `cs` */
+  private def wholeType(c: ClassSpec): String = {
+    val u = UserTypeInstream(c.name, None)
+    u.classSpec = Some(c)
+    userPkg(u) + ".T"
+  }
+
+  /** Whether a whole parameter is the one named by the expression: `p` or `p.as<T>` */
+  private def isWholeUse(cs: ClassSpec, e: Ast.expr): Boolean = {
+    def nameOf(x: Ast.expr): Option[String] = x match {
+      case Ast.expr.Name(Ast.identifier(n)) => Some(n)
+      case Ast.expr.CastToType(v, _) => nameOf(v)
+      case _ => None
+    }
+    nameOf(e).exists(n => wholeParams(cs).exists(w => idRaw(w._1.id) == n))
+  }
 
   override def outsideRef(cs: ClassSpec, e: Ast.expr): Option[Either[(String, DataType), Ast.expr]] = e match {
     case _: Ast.expr.IntNum | _: Ast.expr.Str | _: Ast.expr.Bool => None
@@ -2598,6 +2673,27 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         args += v
       }
     }
+    // a parameter that the callee keeps as a whole value gets the value of the caller as it is: a copy
+    ut.args.zip(callee.params).foreach { case (a, p) =>
+      wholeParams(callee).find(_._1.id == p.id).foreach { case (_, c) =>
+        val t = T(a, rc, "Arg")
+        t.vt match {
+          case VUser(x) if x eq c =>
+          case VUser(x) => throw new AdaUnsupported(s"argument for `${p.id.humanReadable}` is a value of ${x.nameAsStr}; the parameter is used as a value of ${c.nameAsStr}")
+          case other => throw new AdaUnsupported(s"argument for `${p.id.humanReadable}` is not a value of ${c.nameAsStr}")
+        }
+        // The callee requires a valid value: one that may not exist (a case that the value is not, a field with `if`) has
+        // no value to give, and the other targets do not fail where the callee does not look at it.
+        if (t.guards.nonEmpty)
+          throw new AdaUnsupported(s"argument for `${p.id.humanReadable}` of type ${callee.nameAsStr} is a value that may not exist (${t.guards.mkString(" and ")}), and the parameter is passed as a whole")
+        memberDeps(provider.nowClass, a).foreach { n =>
+          val j = provider.nowClass.seq.indexWhere(x => idRaw(x.id) == n)
+          if (j >= curSeqIdx)
+            throw new AdaUnsupported(s"argument for `${p.id.humanReadable}` of type ${callee.nameAsStr} is the field `$n`, which is parsed after the field that needs it")
+        }
+        args += t.code
+      }
+    }
     val caller = provider.nowClass
     refsOf(callee).foreach { r =>
       val dt = refTypes((callee.nameAsStr, r))
@@ -3001,9 +3097,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // ---- T and its public interface
     val orderPar = if (hasOrderParam(cs)) List(s"Order : ${KT}Byte_Order") else Nil
     val paramDecls = keptParams(cs).map(p => s"${paramName(idRaw(p.id))} : ${guard(p.path)(paramAda(p))}")
+    val wholeDecls = wholeParams(cs).map { case (p, c) => s"${paramName(idRaw(p.id))} : ${wholeType(c)}" }
     val refDecls = refsOf(cs).map(r => s"${r.adaName} : ${refParamType(refTypes((cs.nameAsStr, r)), r.source)}")
     val depthDecl = if (isRecursive(cs)) List("Depth : Natural") else Nil
-    val parseParams = (List("This : out T", s"Buffer : ${KT}Bytes", s"S : in out ${KS}Stream") ++ orderPar ++ paramDecls ++ refDecls ++ depthDecl).mkString("; ")
+    val parseParams = (List("This : out T", s"Buffer : ${KT}Bytes", s"S : in out ${KS}Stream") ++ orderPar ++ paramDecls ++ wholeDecls ++ refDecls ++ depthDecl).mkString("; ")
     val belongsOk = hasBelongs(cs)
     val writeParams = "This : T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer"
 
@@ -3034,7 +3131,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB ++= parseDoc(cs, isTop, o, belongsOk)
     specB += s"procedure Parse ($parseParams)"
     specB += "with"
-    specB += s"  Pre  => ${KS}Is_Valid (S, Buffer)" +
+    // The value that a parameter holds is valid if the stream has not failed (a field that failed to parse is passed on
+    // like any other: the callee reads nothing then), and refers to the buffer where it has parts of it
+    val wholePre = wholeParams(cs).map { case (p, c) =>
+      val u = UserTypeInstream(c.name, None); u.classSpec = Some(c)
+      val pkg = userPkg(u); val n = paramName(idRaw(p.id))
+      s"\n and then (if ${KS}OK (S) then $pkg.Valid ($n))" + (if (hasBelongs(c)) s" and then $pkg.Belongs_To ($n, Buffer)" else "")
+    }.mkString
+    specB += s"  Pre  => ${KS}Is_Valid (S, Buffer)" + wholePre +
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
       (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (parseRecurses(cs)) "," else ";")
@@ -3068,12 +3172,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val ioComp = if (hasIo(cs)) List(s"Io : ${KS}Stream;") else Nil
     val orderComp = if (storesOrder(cs)) List(s"Order : ${KT}Byte_Order := ${KT}Little_Endian;") else Nil
     val paramComps = keptParams(cs).flatMap(p => paramComponent(p))
+    val wholeComps = wholeParams(cs).map { case (p, c) => s"${plain(idRaw(p.id))} : ${wholeType(c)};" }
     val refComps = refsOf(cs).map { r =>
       val t = refParamType(refTypes((cs.nameAsStr, r)), r.source)
       s"${r.adaName} : $t := ${defaultOf(t)};"
     }
     val depthComp = if (isRecursive(cs)) List("Depth : Natural := 0;") else Nil
-    val comps = List("Is_Valid : Boolean := False;") ++ ioComp ++ orderComp ++ paramComps ++ refComps ++ depthComp ++ o.comps.toList
+    val comps = List("Is_Valid : Boolean := False;") ++ ioComp ++ orderComp ++ paramComps ++ wholeComps ++ refComps ++ depthComp ++ o.comps.toList
     specB += "   type T is record"
     specB ++= ind(comps, 2)
     specB += "   end record;"
@@ -3209,6 +3314,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     keptParams(cs).foreach { p =>
       val d = oneLine(p.doc)
       tags ++= tag("param", paramName(idRaw(p.id)), s"Parameter ${q(idRaw(p.id))} of the type" + (if (d.isEmpty) "" else ": " + d.mkString(" ")))
+    }
+    wholeParams(cs).foreach { case (p, c) =>
+      val d = oneLine(p.doc)
+      tags ++= tag("param", paramName(idRaw(p.id)), s"Parameter ${q(idRaw(p.id))} of the type, a valid value of ${q(c.nameAsStr)}, which Parse copies into the record" + (if (d.isEmpty) "" else ": " + d.mkString(" ")))
     }
     refsOf(cs).foreach { r =>
       val chain = chainOf(r.expr)
@@ -3539,6 +3648,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val rc = RC("S", if (storesOrder(cs)) "Order" else "", sc, cs.path)
     // parameters
     keptParams(cs).foreach { p => guard(p.path)(genParamMember(p, cs, o, rc)) }
+    wholeParams(cs).foreach { case (p, c) => genWholeParamMember(p, c, o) }
     certain.clear(); flagged.clear(); plan = Plan()
     if (config.readWrite) keptOf(cs).headOption.foreach { p =>
       fail(p.path, s"`Write` of a type whose `seq` needs the parse instance `${idRaw(p.id)}`: the instance is not written (instances with a position are not), so what is written would not agree with the count, size or condition that was computed from it")
@@ -3587,6 +3697,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     o.privFuncs += s"function $name ($params) return $ret"
     o.privFuncs += s"is ($body);"
     o.privFuncs += ""
+  }
+
+  /** The accessor of a parameter that is kept as a whole value */
+  private def genWholeParamMember(p: ParamDefSpec, c: ClassSpec, o: Out): Unit = {
+    val nm = plain(idRaw(p.id))
+    val pkg = {
+      val u = UserTypeInstream(c.name, None)
+      u.classSpec = Some(c)
+      userPkg(u)
+    }
+    accessor(o, nm, wholeType(c), "Valid (This)", Some(s"$pkg.Valid ($nm'Result)"), s"This.$nm",
+      comment = describe(List(s"Parameter ${q(idRaw(p.id))} of the type, a value of ${q(c.nameAsStr)} as it was given to Parse"), p.doc))
+    o.valid += s"$pkg.Valid (This.$nm)"
+    if (hasBelongs(c)) o.belongs += s"$pkg.Belongs_To (This.$nm, Buffer)"
   }
 
   private def genParamMember(p: ParamDefSpec, cs: ClassSpec, o: Out, rc: RC): Unit = {
@@ -5781,6 +5905,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val pre = ListBuffer[String]()
     if (hasIo(cs)) pre += "This.Io := S;"
     keptParams(cs).foreach { p => pre += s"This.${plain(idRaw(p.id))} := ${paramName(idRaw(p.id))};" }
+    wholeParams(cs).foreach { case (p, _) => pre += s"This.${plain(idRaw(p.id))} := ${paramName(idRaw(p.id))};" }
     refsOf(cs).foreach { r => pre += s"This.${r.adaName} := ${r.adaName};" }
     if (isRecursive(cs)) pre += "This.Depth := Depth;"
     ownCalc.foreach { ce =>

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A late field with `size`, `terminator` or `process`.** In types that contain each other, the field that is parsed
+  late may be cut out of the bytes (`size`, `size-eos`, `terminator`, `size` with `terminator`) or have `process` with a
+  key that reads no value. The record keeps the cut bytes as a slice (`X_Raw`, 16 bytes, where the stream that a late
+  field without `size` keeps is 32); `Parse` parses the nested value from them with one level less, and the operation of
+  `Deferred` parses it again. For `process` the operation takes `Storage`, undoes the processing into it and parses from
+  there. A type whose only loop goes through a late field with `process` has no `Subprogram_Variant`. A key that reads a
+  field is rejected (`compiler/rejected/cycle_process_key.ksy`); `cycle_size.ksy` is generated now, and `--read-write`
+  still rejects these fields. `examples/cut_chain`, `compiler/diff-formats/x_cycle_cut`.
 - **`--read-write` for types that contain themselves or each other.** `Write` of a type that contains itself or is
   part of a cycle has the parameter `Depth` and the variant of `Parse`; a field that `Parse` does not hold (a field of
   its own type, a late field, an element of a late repetition) is parsed again from the buffer and written one level

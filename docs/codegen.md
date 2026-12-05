@@ -1604,14 +1604,32 @@ included, has the parameter `Depth`; users outside the cycle pass `Max_Depth`.
 A field that has become an operation of `Deferred` is read with it, not with a
 function, and a repetition is walked with the cursor of `Deferred`.
 
+**A late field that is cut from bytes** (`size`, `size-eos`, `terminator`, or a `size` with a `terminator`) keeps the
+bytes it was cut from, not the stream it was read from: the record has `X_Raw`, a slice of 16 bytes, where `X_Io` is a
+stream of 32 (measured on `x_cycle_cut`: 32 bytes for the type against 48 for one that keeps the stream). `Parse`
+reads the bytes as for any field, opens a stream over them, parses the nested value from it with `Depth - 1`
+(`Limit_Exceeded` at zero) and joins the stream, so the stream of the owner fails where the nested value fails. The
+operation of `Deferred` opens a stream over `X_Raw (This)` and parses again. `X_Raw` is an exported function of the
+type, as `X_Start` is for a late field without `size`.
+
+**A late field with `process`** is kept as the processed bytes, as the bytes of a field that is not late are; `Parse`
+does not undo the processing, since the result would need room that the record does not have. The operation of
+`Deferred` takes `Storage : in out Bytes` as the other operations of fields with `process` do: it undoes the processing
+into it (`Capacity_Exceeded` if it is too small, the errors of `zlib` and of a custom process otherwise) and parses
+from there; the result refers to `Storage`, so `Storage` must stay unchanged while it is used. Only a key or an
+argument that is a literal is accepted: the operation is declared after both types and sees only what they export, so
+a key that reads a field is no candidate (`compiler/rejected/cycle_process_key.ksy`). The nested value is not parsed
+by `Parse`, so a loop of types that goes through such a field is no loop of calls of `Parse`, and a type that has none
+gets no `Subprogram_Variant` (the prover would warn that no recursive call is visible). `examples/cut_chain` has both.
+
 **Still rejected,** each with an error that names the construct:
 
 - a `switch-on` whose cases are in the cycle;
 - a field that is parsed late and has `valid`, or whose content an expression
   reads, or whose type needs arguments, a byte order or values from `_parent` or
   `_root`: it is no candidate, and a cycle with no other is rejected;
-- a field that is parsed late and has `size`, `terminator` or `process` (its
-  bytes would have to be cut out again);
+- a field that is parsed late and has `process` with an argument that reads a value (the operation of `Deferred`
+  cannot see the fields of the type that has it): it is no candidate;
 - a cycle of descriptions in which no field can be parsed late, with the
   descriptions and the fields in the message;
 - `_root.x` where the top-level type is part of a cycle, as for a type that

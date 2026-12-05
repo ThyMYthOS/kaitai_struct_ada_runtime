@@ -467,8 +467,15 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       case ut: UserTypeFromBytes =>
         val l = nm("L")
         val cs2 = ut.classSpec.get
+        // a field that is parsed late has its operation in the package Deferred
+        val callee = cc.lateNames(cs, a) match {
+          case Some(n) =>
+            if (n.isLibraryUnit) withs += n.pkg
+            s"${n.pkg}.${n.accessor}"
+          case None => s"$pkg.$mname"
+        }
         blk(decls ++ List(s"$l : ${pkgOf(cs2)}.T;"), List(
-          s"$pkg.$mname ($obj, $buf, ${rawA}$work.all, $l, $o);",
+          s"$callee ($obj, $buf, ${rawA}$work.all, $l, $o);",
           s"if $o /= ${KT}Success then") ++ ind(fail) ++ List("else") ++
           ind(adaLeaf(ut, l, s"$work.all", path)) ++ List("end if;", s"Free ($work);"))
       case other => skip(s"process on $other")

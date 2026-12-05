@@ -349,6 +349,28 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         keptOf(cs).flatMap(k => ofType(k.dataType))).exists(_ eq cs)
     })
 
+  /**
+    * `Parse` of the type calls itself, directly or through the `Parse` of other types. A field with `process` that is parsed
+    * late is not parsed by `Parse` (it keeps the bytes), so a loop that goes through one is no loop of calls.
+    */
+  private def parseLoops(cs: ClassSpec): Boolean = parseRecurses(cs) && {
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserType => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    def kept(c: ClassSpec, a: AttrLikeSpec): Boolean = !(isConverted(c, a) && (a.dataType match {
+      case ut: UserType => AdaTranslator.hasProcess(ut)
+      case _ => false
+    }))
+    def nexts(c: ClassSpec): List[ClassSpec] =
+      c.seq.filter(a => kept(c, a)).flatMap(a => ofType(a.dataType)) ++ c.params.flatMap(p => ofType(p.dataType)) ++
+        keptOf(c).flatMap(k => ofType(k.dataType))
+    val seen = ListBuffer[ClassSpec]()
+    def visit(c: ClassSpec): Boolean = !seen.exists(_ eq c) && { seen += c; nexts(c).exists(n => (n eq cs) || visit(n)) }
+    visit(cs)
+  }
+
   /** The type contains itself (in a field, a repetition, or an instance), or is one of a group of types that contain each other. */
   private def isRecursive(cs: ClassSpec): Boolean = userTypesOf(cs).exists(_ eq cs) || cycles.sccOf.contains(cs.nameAsStr)
 
@@ -700,6 +722,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     go(c)
   }
 
+  /** Whether an expression reads no value: a literal or an expression of literals */
+  private def constExpr(e: Ast.expr): Boolean = e match {
+    case Ast.expr.Name(_) | Ast.expr.Attribute(_, _) | Ast.expr.Subscript(_, _) => false
+    case _ => exprKids(e).forall(constExpr)
+  }
+
   /** None if the use can be made when the value is asked for, instead of being kept; otherwise why it cannot */
   private def deferReason(e: TEdge): Option[String] = e.kind match {
     case ERep => None
@@ -709,7 +737,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case EHeld =>
       val a = e.attr.get
       a.dataType match {
-        case _: UserTypeInstream =>
+        case ut: UserType if !AdaTranslator.hasProcess(ut) || ut.isInstanceOf[UserTypeFromBytes] && procExprs(ut.asInstanceOf[UserTypeFromBytes].process).forall(constExpr) =>
           if (a.cond.ifExpr.isEmpty) Some("it has no `if`")
           else if (a match { case at: AttrSpec => at.valid.isDefined; case _ => false }) Some("it has `valid`")
           else if (cycleWorld.exists(c => outsideExprs(c).exists(x => mentionsMember(x, e.id, c eq e.from))))
@@ -717,7 +745,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           else if (a.dataType.asInstanceOf[UserType].args.nonEmpty || needsFromOutside(e.to))
             Some(s"its type ${e.to.nameAsStr} needs arguments or values from `_parent` or `_root`")
           else None
-        case _ => Some("its bytes are cut out of the stream (`size`, `terminator` or `process`)")
+        case _ => Some("it has `process` with an argument that reads a value: the operation of `Deferred` cannot see the fields of the type that has it")
       }
   }
 
@@ -3174,8 +3202,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB += s"  Pre  => ${KS}Is_Valid (S, Buffer)" + wholePre +
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
-      (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (parseRecurses(cs)) "," else ";")
-    if (parseRecurses(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
+      (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") + (if (parseLoops(cs)) "," else ";")
+    if (parseLoops(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
     val writeSpec = ListBuffer[String]()
@@ -3999,7 +4027,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * A field with `process`: the bytes of the input are kept, and the accessor `X` undoes the processing into
     * an array of the caller; for a field of a type it parses the value from there.
     */
-  private def genProcessed(cs: ClassSpec, a: AttrSpec, dt: DataType, o: Out, rc: RC, repeated: Boolean = false, preIn: String = "", hasNameIn: String = ""): Unit = {
+  private def genProcessed(cs: ClassSpec, a: AttrSpec, dt: DataType, o: Out, rc: RC, repeated: Boolean = false, preIn: String = "", hasNameIn: String = "", late: Boolean = false): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
     val (proc, bytesT, userT): (ProcessExpr, BytesType, Option[UserType]) = dt match {
@@ -4010,12 +4038,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (a.valid.isDefined) unsupported("`valid` on a field with `process`")
     val (pre, hasName) = if (repeated) (preIn, hasNameIn) else condParts(cs, a, o)
     // for a repeated field the bytes are an element that the cursor delivered, and the procedure takes it
-    val raw = if (repeated) "Raw" else s"This.$nm"
+    val raw =
+      if (late) { if (lateDirect(cs)) s"This.${bs}_Raw" else s"${lateQual(cs)}${bs}_Raw (This)" }
+      else if (repeated) "Raw" else s"This.$nm"
     val rawParam = if (repeated) s"Raw : ${KT}Slice; " else ""
     val rawSize = if (repeated) s"${KT}Size (Raw)" else s"${KT}Size (${bs}_Raw (This))"
     val rawName = if (repeated) "the raw element" else s"${bs}_Raw"
     val withinRaw = if (repeated) s" and then ${KT}Within (Raw, Buffer)" else ""
-    if (!repeated) {
+    if (!repeated && !late) {
       o.comps += s"$nm : ${KT}Slice;"
       o.belongs += s"${KT}Within ($raw, Buffer)"
     }
@@ -4029,7 +4059,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case ProcessCustom(name, _) => name.mkString(".")
       case _ => "zlib"
     }
-    if (!repeated) {
+    if (late) {
+      // the bytes are kept as they are in the input; the operation of `Deferred` undoes the processing and parses the value
+      o.comps += s"${bs}_Raw : ${KT}Slice;"
+      o.belongs += s"${KT}Within (This.${bs}_Raw, Buffer)"
+      o.unread += nm
+      lateExports(cs, o, bs, pre, "field", sameCycle(cs, userT.get.classSpec.get), cut = true)
+      o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), readBytes(bytesT, s"This.${bs}_Raw", rc, defaultTarget = true), rc)
+    } else if (!repeated) {
       o.unread += nm
       val rawIs = userT.map(u => s"the bytes of ${whatIs(u)}").getOrElse("bytes")
       accessor(o, s"${bs}_Raw", KT + "Slice", pre, None, raw,
@@ -4165,6 +4202,68 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         val unref = (if (stmts.exists(_.contains("Buffer"))) Nil else List("pragma Warnings (Off, Buffer);")) ++
           (if (repeated && !stmts.exists(_.contains("This"))) List("pragma Warnings (Off, This);") else Nil)
         o.bodyAfter ++= List(s"procedure $nm ($params) is") ++ ind(decls ++ unref) ++ List("begin") ++ ind(stmts) ++ List(s"end $nm;", "")
+      case Some(ut) if late =>
+        val y = ut.classSpec.get
+        val yq = lateQual(y)
+        val oq = lateQual(cs)
+        val deep = sameCycle(cs, y)
+        val belongsOk = hasBelongs(y)
+        val name = takeLateName(a.path, if (lateDirect(cs)) nm else latePfx(cs) + bs)
+        val depth = if (lateDirect(cs)) "This.Depth" else s"${oq}Depth (This)"
+        val preQ = s"${oq}Valid (This)" + (if (hasName.isEmpty) "" else s" and then $oq$hasName (This)") + s" and then ${oq}Belongs_To (This, Buffer)"
+        val params = s"This : ${oq}T; Buffer : ${KT}Bytes; Storage : in out ${KT}Bytes; Result : out ${yq}T; Outcome : out ${KT}Status_Kind"
+        opTypes += "Status_Kind"
+        val notUsable = if (isZlib) "Illegal_Sequence if the data are not valid zlib data"
+                        else if (isCustom) "Arithmetic_Error if an argument of the process is not defined"
+                        else if (procName == "xor") "Arithmetic_Error if the key is not defined or not usable (an integer outside 0 .. 255, or no bytes)"
+                        else "Arithmetic_Error if the expression of the amount is not defined"
+        val spec = ind(describe(List(s"Field ${q(k)} of ${q(cs.nameAsStr)}, ${whatIs(ut)}: the bytes of ${bs}_Raw with the processing (`process: $procName`) undone into Storage, and the value parsed from there"),
+          a.doc, List("Parse does not do this: the procedure does it at every call, and This does not keep the result", lateWhy(cs, a)) ++ there) ++
+          tag("param", "This", "The value that has the field") ++
+          tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+          tag("param", "Storage", "Where the processed bytes go, from Storage'First, which must be at least 1. It must have room for " +
+            (if (isZlib) "the inflated bytes" else if (isCustom) s"the bytes that Decode of ${processPackage(procNames)} delivers" else s"as many bytes as ${bs}_Raw has")) ++
+          tag("param", "Result", "The value. Valid if and only if Outcome is Success" +
+            (if (belongsOk) ". It refers to Storage, not to Buffer, so Storage must stay unchanged while Result is used" else "")) ++
+          tag("param", "Outcome", "Success, Capacity_Exceeded if Storage is too small, " +
+            (if (isZlib) "Illegal_Sequence if the data are not valid zlib data, " else if (keyGuards.nonEmpty) notUsable + ", " else "") +
+            (if (isCustom) s"why Decode of ${processPackage(procNames)} did not accept the bytes, or else why" else "or else why") +
+            " the value was not accepted") ++ List(
+          s"procedure $name ($params)", "with",
+          s"  Pre  => $preQ and then Storage'First >= 1,",
+          s"  Post => ${yq}Valid (Result) = (Outcome = ${KT}Success)" + (if (belongsOk) s" and then ${yq}Belongs_To (Result, Storage);" else ";"), ""))
+        val dst = "Storage (Storage'First .. Last)"
+        if (ut.args.nonEmpty || y.params.nonEmpty || refsOf(y).nonEmpty)
+          unsupported("a parameter of the type of a field with `process` that is parsed late")
+        val callArgsText = List("Result", "Storage", "Sub").mkString(", ")
+        val parseCall =
+          if (deep) List(s"if $depth > 0 then", s"   ${yq}Parse ($callArgsText, $depth - 1);", "else",
+            s"   ${KS}Fail (Sub, ${KT}Limit_Exceeded);", s"   ${yq}Parse ($callArgsText, 0);", "end if;")
+          else List(s"${yq}Parse (${(List("Result", "Storage", "Sub") ++ maxDepthArg(cs, y)).mkString(", ")});")
+        val parseStmts = List(s"Sub := ${KS}Open (Storage (Storage'First .. Last));") ++ parseCall ++ List(s"Outcome := ${KS}Status (Sub);")
+        val stmts: List[String] =
+          if (isZlib)
+            List(s"${zlibKinds}Inflate ($src, Storage, Last, Inflated);", "case Inflated is", s"   when ${zlibKinds}Done =>") ++ ind(parseStmts, 2) ++
+              List(s"   when ${zlibKinds}Corrupt =>", "      Result := None;", s"      Outcome := ${KT}Illegal_Sequence;",
+                s"   when ${zlibKinds}Target_Full =>", "      Result := None;", s"      Outcome := ${KT}Capacity_Exceeded;", "end case;")
+          else if (isCustom) {
+            val (call, gs) = customCall("Storage", "Last")
+            val work = call ++ List(s"if Outcome = ${KT}Success then") ++ ind(parseStmts) ++ List("else", "   Result := None;", "end if;")
+            if (gs.isEmpty) work
+            else List(s"if ${conjoin(gs)} then") ++ ind(work) ++ List("else", "   Result := None;", s"   Outcome := ${KT}Arithmetic_Error;", "end if;")
+          } else {
+            val (call, gs) = processCall(dst)
+            val work = List(s"if not ${KT}Is_Empty ($raw) then") ++ ind(call) ++ List("end if;") ++ parseStmts
+            val guardedWork =
+              if (gs.isEmpty) work
+              else List(s"if ${conjoin(gs)} then") ++ ind(work) ++ List("else", "   Result := None;", s"   Outcome := ${KT}Arithmetic_Error;", "end if;")
+            List(s"if ${KT}Size ($raw) > Storage'Length then", "   Result := None;", s"   Outcome := ${KT}Capacity_Exceeded;", "else",
+              s"   Last := Storage'First + ${KT}Size ($raw) - 1;") ++ ind(guardedWork) ++ List("end if;")
+          }
+        val decls = List(s"Last : ${KT}Length;", s"Sub : ${KS}Stream;", s"None : ${yq}T;") ++
+          (if (isZlib) List(s"Inflated : ${zlibKinds}Result_Kind;") else Nil) ++ sc.decls.toList
+        val unref = if (stmts.exists(_.contains("Buffer"))) Nil else List("pragma Warnings (Off, Buffer);")
+        lateParts += LatePart(cs, spec, Nil, List(s"procedure $name ($params) is") ++ ind(decls ++ unref) ++ List("begin") ++ ind(stmts) ++ List(s"end $name;", ""))
       case Some(ut) =>
         val pkg = qualOf(ut.classSpec.get)
         val belongsOk = hasBelongs(ut.classSpec.get)
@@ -4456,12 +4555,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   /** `X_Start` and `Depth` of a type that has a late part: what the operations of `Deferred` need of it, where they cannot see the private part */
-  private def lateExports(cs: ClassSpec, o: Out, bs: String, pre: String, what: String, deep: Boolean): Unit = {
+  private def lateExports(cs: ClassSpec, o: Out, bs: String, pre: String, what: String, deep: Boolean, cut: Boolean = false): Unit = {
     if (!lateDirect(cs)) {
-      o.pub ++= ind(render(List(P(s"Where the $what ${q(bs.toLowerCase)} starts. The operations of the package Deferred need it, since they cannot see the private part of this package"))) ++ List(
-        s"function ${bs}_Start (This : T) return ${KS}Stream", s"with Pre => $pre;", ""))
-      o.privFuncs += s"function ${bs}_Start (This : T) return ${KS}Stream"
-      o.privFuncs += s"is (This.${bs}_Io);"
+      val (fn, ty, comp, text) =
+        if (cut) (s"${bs}_Raw", s"${KT}Slice", s"This.${bs}_Raw", s"The bytes of the $what ${q(bs.toLowerCase)}, cut out of the input. The operations of the package Deferred need them, since they cannot see the private part of this package")
+        else (s"${bs}_Start", s"${KS}Stream", s"This.${bs}_Io", s"Where the $what ${q(bs.toLowerCase)} starts. The operations of the package Deferred need it, since they cannot see the private part of this package")
+      o.pub ++= ind(render(List(P(text))) ++ List(
+        s"function $fn (This : T) return $ty", s"with Pre => $pre;", ""))
+      o.privFuncs += s"function $fn (This : T) return $ty"
+      o.privFuncs += s"is ($comp);"
       o.privFuncs += ""
       if (deep && !o.depthExported) {
         o.depthExported = true
@@ -4485,32 +4587,45 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val k = idRaw(a.id)
     val y = ut.classSpec.get
     val (pre, hasName) = condParts(cs, a, o)
+    // a field cut from bytes (`size`, `size-eos`, `terminator`, padding): the record keeps the bytes as a slice of the
+    // input, from which the accessor opens the same substream again, and not the stream before the field
+    val cutBytes: Option[BytesType] = ut match { case u: UserTypeFromBytes => Some(u.bytes); case _ => None }
+    val cut = cutBytes.isDefined
     opTypes += "Status_Kind"
-    o.comps += s"${bs}_Io : ${KS}Stream;"
-    o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
+    if (cut) {
+      o.comps += s"${bs}_Raw : ${KT}Slice;"
+      o.belongs += s"${KT}Within (This.${bs}_Raw, Buffer)"
+    } else {
+      o.comps += s"${bs}_Io : ${KS}Stream;"
+      o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
+    }
     o.rereads += nm
     val name = takeLateName(a.path, if (lateDirect(cs)) nm else latePfx(cs) + bs)
     val deep = sameCycle(cs, y)
     val yArgs = if (deep) Nil else maxDepthArg(cs, y)
-    lateExports(cs, o, bs, pre, "field", deep)
+    lateExports(cs, o, bs, pre, "field", deep, cut)
     val oq = lateQual(cs)
     val yq = lateQual(y)
     val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there (${hasName})")
-    val start = if (lateDirect(cs)) "This." + bs + "_Io" else s"$oq${bs}_Start (This)"
+    val start =
+      if (cut) { if (lateDirect(cs)) s"This.${bs}_Raw" else s"$oq${bs}_Raw (This)" }
+      else if (lateDirect(cs)) "This." + bs + "_Io" else s"$oq${bs}_Start (This)"
     val depth = if (lateDirect(cs)) "This.Depth" else s"${oq}Depth (This)"
     val preQ = s"${oq}Valid (This)" + (if (hasName.isEmpty) "" else s" and then $oq$hasName (This)") + s" and then ${oq}Belongs_To (This, Buffer)"
     val postQ = s"${yq}Valid (Result) = (Outcome = ${KT}Success)" + (if (hasBelongs(y)) s" and then ${yq}Belongs_To (Result, Buffer)" else "")
     val sig = s"procedure $name (This : ${oq}T; Buffer : ${KT}Bytes; Result : out ${yq}T; Outcome : out ${KT}Status_Kind)"
+    val reopens = if (cut) List("The bytes of the field are cut out of the input again and the value is parsed from them") else Nil
     val spec = ind(describe(List(s"Field ${q(k)} of ${q(cs.nameAsStr)}, ${whatIs(ut)}"), a.doc,
-      List("It is not kept in This: Parse has gone over it once, and this procedure parses it again at every call", lateWhy(cs, a)) ++ there) ++
+      List("It is not kept in This: Parse has gone over it once, and this procedure parses it again at every call") ++ reopens ++ List(lateWhy(cs, a)) ++ there) ++
       tag("param", "This", "The value that has the field") ++
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
       tag("param", "Result", "The field. Valid if and only if Outcome is Success") ++
       tag("param", "Outcome", "Success, or why the value was not accepted") ++ List(
       sig, "with", s"  Pre  => $preQ,", s"  Post => $postQ;", ""))
+    val open = if (cut) s"${KS}Open (Buffer, $start)" else start
     val body = List(
       s"$sig is",
-      s"   L : ${KS}Stream := $start;",
+      s"   L : ${KS}Stream := $open;",
       "begin") ++ (if (deep) List(
       s"   if $depth > 0 then",
       s"      ${yq}Parse (Result, Buffer, L, $depth - 1);",
@@ -4527,16 +4642,30 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     rc.scope.passesThis = true
     val fail1 = failStmt(rc, "Limit_Exceeded")
     val checkEl = List(s"if not ${userPkg(ut)}.Valid ($el) then", "   " + fail1, "end if;")
-    o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName),
-      List(s"This.${bs}_Io := S;") ++ (if (deep)
-        List("if Depth > 0 then", s"   ${qualOf(y)}Parse ($el, Buffer, S, Depth - 1);") ++ ind(checkEl) ++ List("else", "   " + fail1, "end if;")
-      else List(s"${qualOf(y)}Parse (${(List(el, "Buffer", "S") ++ yArgs).mkString(", ")});") ++ checkEl), rc)
+    val callY = (sub: String, d: Option[String]) =>
+      s"${qualOf(y)}Parse (${(List(el, "Buffer", sub) ++ d.toList ++ yArgs).mkString(", ")});"
+    val parseStmts = cutBytes match {
+      case Some(bt) =>
+        // the bytes are cut out, the value is parsed from a stream over them, and the stream of the owner fails if it does
+        val sub = rc.scope.fresh("Sub")
+        rc.scope.decls += s"$sub : ${KS}Stream;"
+        readBytes(bt, s"This.${bs}_Raw", rc, defaultTarget = true) ++ (if (deep)
+          List("if Depth > 0 then", s"   $sub := ${KS}Open (Buffer, This.${bs}_Raw);", "   " + callY(sub, Some("Depth - 1")),
+            s"   ${KS}Join (${rc.s}, $sub);") ++ ind(checkEl) ++ List("else", "   " + fail1, "end if;")
+        else List(s"$sub := ${KS}Open (Buffer, This.${bs}_Raw);", callY(sub, None), s"${KS}Join (${rc.s}, $sub);") ++ checkEl)
+      case None =>
+        List(s"This.${bs}_Io := S;") ++ (if (deep)
+          List("if Depth > 0 then", "   " + callY("S", Some("Depth - 1"))) ++ ind(checkEl) ++ List("else", "   " + fail1, "end if;")
+        else List(callY("S", None)) ++ checkEl)
+    }
+    o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), parseStmts, rc)
   }
 
   private def genScalar(cs: ClassSpec, a: AttrSpec, dt: DataType, firstAlign: List[String], o: Out, rc: RC): Unit = {
     dt match {
       case ut: UserType if ut.classSpec.get eq cs => return genSelfField(cs, a, ut, o, rc)
-      case ut: UserType if isConverted(cs, a) => return genLateField(cs, a, ut, o, rc)
+      case ut: UserType if isConverted(cs, a) =>
+        return if (AdaTranslator.hasProcess(dt)) genProcessed(cs, a, dt, o, rc, late = true) else genLateField(cs, a, ut, o, rc)
       case _ =>
     }
     if (AdaTranslator.hasProcess(dt)) return genProcessed(cs, a, dt, o, rc)

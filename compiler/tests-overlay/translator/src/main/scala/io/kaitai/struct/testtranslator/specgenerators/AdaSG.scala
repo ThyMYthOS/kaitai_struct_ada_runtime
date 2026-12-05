@@ -332,7 +332,14 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         ABytes(sl, s"$work.all")
       case ut: UserTypeFromBytes =>
         val l = ctx.name("L")
-        ctx.step(decls ++ List(s"$l : ${pkgOf(ut.classSpec.get)}.T;"), List(s"$pkg.$nm ($obj, $buf, ${rawA}$work.all, $l, $o);"), cleanup)
+        // a field that is parsed late has its operation in the package Deferred
+        val callee = cc.lateNames(cs, a) match {
+          case Some(n) =>
+            if (n.isLibraryUnit) withPkgs += n.pkg
+            s"${n.pkg}.${n.accessor}"
+          case None => s"$pkg.$nm"
+        }
+        ctx.step(decls ++ List(s"$l : ${pkgOf(ut.classSpec.get)}.T;"), List(s"$callee ($obj, $buf, ${rawA}$work.all, $l, $o);"), cleanup)
         ctx.need(s"$o = ${KT}Success")
         ctx.need(s"${pkgOf(ut.classSpec.get)}.Valid ($l)")
         AUser(ut.classSpec.get, l, s"$work.all")

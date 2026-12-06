@@ -1,0 +1,63 @@
+name: Documentation
+
+# Publish the documentation that GNATdoc makes of the library, the file
+# streams and the parsers under examples/ as the GitHub Pages site of the
+# repository.  It is the state of main; scripts/check.sh doc writes it, as in
+# the job `check` of ci.yml, which keeps the same files as an artifact of
+# every run.  The repository needs Pages with the source "GitHub Actions"
+# (Settings, Pages).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit replaces a deployment that is still waiting
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache toolchain
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/bin/alr
+            ~/.local/bin/renode
+            ~/.local/share/alire
+            ~/.local/share/renode
+            ~/.alire
+            ~/.config/alire
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-toolchain.sh', '**/alire.toml') }}
+
+      - name: Install toolchain
+        run: scripts/install-toolchain.sh
+
+      - name: Documentation
+        run: DOC_HTML="$RUNNER_TEMP/doc" scripts/check.sh doc
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/doc
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

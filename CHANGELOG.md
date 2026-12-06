@@ -4,7 +4,9 @@
 
 - **Documentation as HTML.** `DOC_HTML=DIR scripts/check.sh doc` also writes the documentation that GNATdoc makes
   of the library, the file streams and the parsers under `examples/` to `DIR` as HTML, with an `index.html` that
-  leads to the three. The CI keeps it as the artifact `documentation` of every run.
+  leads to the three. The CI keeps it as the artifact `documentation` of every run and says on the page of the run
+  what GNATdoc reports; the workflow `pages.yml` publishes the documentation of `main` as the GitHub Pages site of the
+  repository.
 - **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
   Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
   its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow

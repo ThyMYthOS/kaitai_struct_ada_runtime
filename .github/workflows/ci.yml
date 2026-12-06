@@ -64,17 +64,38 @@ jobs:
       - name: Benchmarks
         run: scripts/check.sh bench
 
+      # shell: bash runs with pipefail, so that tee does not hide a failure
       - name: Documentation
-        run: DOC_HTML="$RUNNER_TEMP/doc" scripts/check.sh doc
+        shell: bash
+        run: DOC_HTML="$RUNNER_TEMP/doc" scripts/check.sh doc | tee "$RUNNER_TEMP/doc.log"
 
       # The documentation as HTML: download the artifact of the run, unpack
       # it and open index.html
       - name: Keep the documentation
+        id: documentation
         uses: actions/upload-artifact@v7
         with:
           name: documentation
           path: ${{ runner.temp }}/doc
           if-no-files-found: error
+
+      # The page of the run shows what GNATdoc found and where the
+      # documentation is
+      - name: Summary
+        env:
+          ARTIFACT: ${{ steps.documentation.outputs.artifact-url }}
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          {
+             echo "## Documentation"
+             echo
+             echo "What GNATdoc reports as not documented, for the library and for the parsers under \`examples/\`:"
+             echo
+             grep 'specifications;' "$RUNNER_TEMP/doc.log" | sed 's/^/- /'
+             echo
+             echo "- [The HTML of this commit as an artifact]($ARTIFACT) (unpack it and open \`index.html\`)"
+             echo "- [The documentation of \`main\`]($SITE)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The parsers under examples/ are what the compiler backend in compiler/
   # generates.  The job builds the Kaitai Struct compiler with that backend

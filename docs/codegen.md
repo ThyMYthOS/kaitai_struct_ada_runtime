@@ -541,6 +541,14 @@ subscript of a repetition of structures, bytes or strings, `x[_index - 1]`
 included: such an access would parse the elements before it again for each
 element.
 
+The previous element could be had in constant time (the cursor would hold the element it has just read and pass it to
+the next), and it was considered for `vlq_base128_le`, the one description of the survey that needs it (`imports_abs`).
+It was not built: that description also passes
+`_index == 9 ? 0x8000_0000_0000_0000 : groups[_index - 1].multiplier * 128` as an argument, a conditional of a number
+above the largest S64 and an S64 expression, which the translator, computing in S64, cannot type; with that and the
+subscript replaced by numbers the description is generated, so the subscript alone would not move it.
+`compiler/rejected/rep_prev_element.ksy` is the subscript with a description that is otherwise generated.
+
 #### Elements whose type depends on a value
 
 A repeated field with `switch-on` has a cursor like the others. The element is a variant record of the visible

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`--read-write` for a late field cut out of bytes.** In types that contain each other, a late field with `size`,
+  `size-eos` or `terminator` is written now: the value is parsed again from the bytes the record keeps (or the ones the
+  accessor is given), written into a `Subwriter` of the size of the field and joined, so a byte of the size that the
+  value inside does not use is written as zero, as outside a cycle. A late field with `process` is written as the
+  processed bytes the record keeps. Where `Deferred.<Type>_Write` is put together, a `Write_Open_<Field>` procedure of
+  the type evaluates the size. Still rejected, with a message and a description under `compiler/rejected/`: a late
+  repetition whose elements are cut from bytes and a late field cut with a `size` and a terminator or padding.
+  `examples/cut_chain` has `--read-write` and a test of `Write`; `compiler/diff-formats/x_cycle_write_cut` has a
+  round trip against Python. Code generated without `--read-write` and for other types is unchanged.
 - **Stack per level of a cycle.** `docs/codegen.md` gives what a level of `Depth` costs on a Cortex-M4 for `Write`
   and for the late fields and instances, measured as frame sums and by running the examples on the simulated
   STM32F4: `Write` 256 to 368 bytes per level (`examples/tree` directories 368, links 288; `circular_a` 256),

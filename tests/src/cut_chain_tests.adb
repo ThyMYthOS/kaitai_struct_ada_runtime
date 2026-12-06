@@ -1,6 +1,7 @@
 with Cut_Chain;      use Cut_Chain;
 with Kaitai.Streams; use Kaitai.Streams;
 with Kaitai.Types;   use Kaitai.Types;
+with Kaitai.Writers;
 with Test_Support;   use Test_Support;
 
 package body Cut_Chain_Tests is
@@ -53,6 +54,39 @@ package body Cut_Chain_Tests is
             Check (Outcome = Capacity_Exceeded and then not Sealed_Type.Valid (Inner), "a storage that is too small");
          end;
       end if;
+
+      declare
+         --  Write puts the cut fields back: the frame in the size that the body says, the sealed frame as the
+         --  processed bytes the record keeps
+         Target : Bytes (1 .. 16) := (others => 99);
+         W      : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+      begin
+         Cut_Chain.Write (V, Data, Target, W);
+         Check
+           (Kaitai.Writers.OK (W) and then Size (Kaitai.Writers.Written (W)) = 8 and then Target (1 .. 8) = Data,
+            "Write gives the 8 bytes again");
+      end;
+
+      declare
+         --  A body of 3 bytes of which the frame inside uses 2: the third is written as zero
+         Loose  : constant Bytes (1 .. 7) := (1, 3, 2, 0, 9, 3, 0);
+         S5     : Stream := Open (Loose);
+         V5     : Cut_Chain.T;
+         Target : Bytes (1 .. 16) := (others => 99);
+         W      : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+      begin
+         Parse (V5, Loose, S5);
+         if Valid (V5) and then Belongs_To (V5, Loose) then
+            Cut_Chain.Write (V5, Loose, Target, W);
+            Check
+              (Kaitai.Writers.OK (W)
+               and then Size (Kaitai.Writers.Written (W)) = 7
+               and then Target (1 .. 7) = (1, 3, 2, 0, 0, 3, 0),
+               "Write gives zero for the byte of the size that the value inside does not use");
+         else
+            Check (False, "the loose input parses");
+         end if;
+      end;
 
       declare
          Cut : constant Bytes (1 .. 3) := (1, 2, 2);

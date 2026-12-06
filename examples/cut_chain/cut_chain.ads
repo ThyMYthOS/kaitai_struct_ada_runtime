@@ -2,6 +2,7 @@
 
 with Kaitai.Streams;
 with Kaitai.Types;
+with Kaitai.Writers;
 
 package Cut_Chain
   with SPARK_Mode, Always_Terminates
@@ -38,6 +39,16 @@ is
    --  unchanged while V is used, and the functions and procedures that take a buffer must be given the same one.
    --
    --  Nothing here allocates memory or raises an exception.
+   --
+   --  Write, which the compiler generates because of --read-write, puts a valid value back into bytes:
+   --
+   --     W : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target);
+   --     Cut_Chain.Write (V, Buffer, Target, W);
+   --     if Kaitai.Writers.OK (W) then
+   --        --  Kaitai.Writers.Written (W) is the part of Target that holds the bytes
+   --     else
+   --        --  Kaitai.Writers.Status (W) tells why they could not be written
+   --     end if;
 
    use type Kaitai.Types.S64;
    use type Kaitai.Types.Length;
@@ -55,7 +66,7 @@ is
       --  is used.
       type T is private;
 
-      --  True if This is the result of a Parse that succeeded. The accessors below require it.
+      --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
       --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from.
@@ -104,6 +115,20 @@ is
       function Depth (This : T) return Natural
       with Pre => Valid (This);
 
+      --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
+      --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
+      --  this procedure.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target. Afterwards it is behind the bytes written, or it has failed
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      with
+        Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    private
 
       type T is record
@@ -142,7 +167,7 @@ is
       --  is used.
       type T is private;
 
-      --  True if This is the result of a Parse that succeeded. The accessors below require it.
+      --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
       --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from.
@@ -179,6 +204,20 @@ is
       function Body_Field (This : T) return Body_Type.T
       with Pre => Valid (This), Post => Body_Type.Valid (Body_Field'Result);
 
+      --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
+      --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
+      --  this procedure.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target. Afterwards it is behind the bytes written, or it has failed
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      with
+        Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    private
 
       type T is record
@@ -210,7 +249,7 @@ is
       --  is used.
       type T is private;
 
-      --  True if This is the result of a Parse that succeeded. The accessors below require it.
+      --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
       --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from.
@@ -258,6 +297,20 @@ is
       function Depth (This : T) return Natural
       with Pre => Valid (This);
 
+      --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
+      --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
+      --  this procedure.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target. Afterwards it is behind the bytes written, or it has failed
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      with
+        Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    private
 
       type T is record
@@ -296,7 +349,7 @@ is
       --  while it is used.
       type T is private;
 
-      --  True if This is the result of a Parse that succeeded. The accessors below require it.
+      --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
       --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from.
@@ -332,6 +385,20 @@ is
       function Vault (This : T) return Vault_Type.T
       with Pre => Valid (This), Post => Vault_Type.Valid (Vault'Result);
 
+      --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
+      --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
+      --  this procedure.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target. Afterwards it is behind the bytes written, or it has failed
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      with
+        Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    private
 
       type T is record
@@ -359,7 +426,7 @@ is
    --  be copied and kept freely; it refers to the buffer it was parsed from, which must not change while it is used.
    type T is private;
 
-   --  True if This is the result of a Parse that succeeded. The accessors below require it.
+   --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
    --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from. The
@@ -419,6 +486,76 @@ is
         Post =>
           Frame_Type.Valid (Result) = (Outcome = Kaitai.Types.Success) and then Frame_Type.Belongs_To (Result, Buffer);
 
+      --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+      --
+      --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression
+      --  of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+      --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+      --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target
+      --  that holds what has been written through W.
+      --
+      --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+      --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+      --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
+      --  the padding byte, and instances with a position are not written.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+      --  written, or it has failed
+      --  @param Depth How many levels of values of this type may be nested inside this one: pass the Depth that Parse
+      --  was given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with
+      --  Limit_Exceeded instead
+      procedure Body_Write
+        (This   : Body_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural)
+      with
+        Pre                =>
+          Body_Type.Valid (This)
+          and then Body_Type.Belongs_To (This, Buffer)
+          and then Kaitai.Writers.Is_Valid (W, Target),
+        Post               => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W),
+        Subprogram_Variant => (Decreases => Depth, Decreases => 1);
+
+      --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+      --
+      --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression
+      --  of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+      --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+      --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target
+      --  that holds what has been written through W.
+      --
+      --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+      --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+      --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
+      --  the padding byte, and instances with a position are not written.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+      --  written, or it has failed
+      --  @param Depth How many levels of values of this type may be nested inside this one: pass the Depth that Parse
+      --  was given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with
+      --  Limit_Exceeded instead
+      procedure Frame_Write
+        (This   : Frame_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural)
+      with
+        Pre                =>
+          Frame_Type.Valid (This)
+          and then Frame_Type.Belongs_To (This, Buffer)
+          and then Kaitai.Writers.Is_Valid (W, Target),
+        Post               => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W),
+        Subprogram_Variant => (Decreases => Depth, Decreases => 2);
+
       --  Field `inner` of `cut_chain::vault`, a `sealed`: the bytes of Inner_Raw with the processing (`process: xor`)
       --  undone into Storage, and the value parsed from there. Parse does not do this: the procedure does it at every
       --  call, and This does not keep the result. The types cut_chain::sealed and cut_chain::vault contain each other.
@@ -447,7 +584,99 @@ is
           Sealed_Type.Valid (Result) = (Outcome = Kaitai.Types.Success)
           and then Sealed_Type.Belongs_To (Result, Storage);
 
+      --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+      --
+      --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression
+      --  of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+      --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+      --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target
+      --  that holds what has been written through W.
+      --
+      --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+      --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+      --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
+      --  the padding byte, and instances with a position are not written.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+      --  written, or it has failed
+      --  @param Depth How many levels of values of this type may be nested inside this one: pass the Depth that Parse
+      --  was given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with
+      --  Limit_Exceeded instead
+      procedure Vault_Write
+        (This   : Vault_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural)
+      with
+        Pre  =>
+          Vault_Type.Valid (This)
+          and then Vault_Type.Belongs_To (This, Buffer)
+          and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+      --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+      --
+      --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression
+      --  of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+      --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+      --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target
+      --  that holds what has been written through W.
+      --
+      --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+      --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+      --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
+      --  the padding byte, and instances with a position are not written.
+      --
+      --  @param This The value to write. It must be valid
+      --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+      --  written, or it has failed
+      --  @param Depth How many levels of values of this type may be nested inside this one: pass the Depth that Parse
+      --  was given (Max_Depth). A nested value is written with Depth - 1, and where Depth is 0 the writer fails with
+      --  Limit_Exceeded instead
+      procedure Sealed_Write
+        (This   : Sealed_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural)
+      with
+        Pre  =>
+          Sealed_Type.Valid (This)
+          and then Sealed_Type.Belongs_To (This, Buffer)
+          and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    end Deferred;
+
+   --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+   --
+   --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
+   --  a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+   --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+   --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target that
+   --  holds what has been written through W.
+   --
+   --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+   --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+   --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
+   --  padding byte, and instances with a position are not written.
+   --
+   --  @param This The value to write. It must be valid
+   --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
+   --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+   --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+   --  written, or it has failed
+   procedure Write
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+   with
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
 

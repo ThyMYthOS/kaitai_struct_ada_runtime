@@ -2292,6 +2292,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val write = ListBuffer[String]()
     /** Where `Write` is put together in the package `Deferred`: the place in `write` before which the statements go, and the statements */
     val cuts = ListBuffer[(Int, List[String])]()
+    /** Fields cut from bytes with a `size` whose type is written in `Deferred`: the name of the field and the statements that open its writer */
+    val windows = ListBuffer[(String, List[String])]()
     val wscope = new Scope
     /** Fields that `Parse` goes over once but does not keep, and parse instances and processed fields that it does not look at */
     val rereads = ListBuffer[String]()
@@ -3342,6 +3344,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       specB += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W);"
       specB += ""
     }
+    o.windows.foreach { case (bs, _) =>
+      specB ++= ind(writeWindowDoc(bs, belongsOk))
+      specB += s"   procedure Write_Open_$bs (${writeWindowParams(belongsOk)})"
+      specB += "   with"
+      specB += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
+      specB += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W) and then ${KW}Is_Valid (Sub, Target);"
+      specB += ""
+    }
     if (isTop && lateParts.nonEmpty && !lateInChild) {
       specB ++= render(List(P("The operations that parse a field or the elements of a repeated field late, since the types of the description contain each other. They are declared here, after the types. The section \"Types that contain each other\" of docs/codegen.md says why and how to use them.")))
       specB += "package Deferred is"
@@ -3456,6 +3466,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       bodyB += s"end Write_Part_${i + 1};"
       bodyB += ""
     }
+    o.windows.foreach { case (bs, stmts) =>
+      val text = stmts.mkString("\n")
+      def uses(n: String) = ("\\b" + n + "\\b").r.findFirstIn(text).isDefined
+      val warn = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true).collect { case (n, true) if !uses(n) => s"pragma Warnings (Off, $n);" }
+      bodyB += s"procedure Write_Open_$bs (${writeWindowParams(belongsOk)}) is"
+      bodyB ++= ind(warn)
+      bodyB += "begin"
+      bodyB ++= ind(stmts)
+      bodyB += s"end Write_Open_$bs;"
+      bodyB += ""
+    }
     if (isTop) {
       bodyOut += s"package body $pkgName"
       bodyOut += "  with SPARK_Mode"
@@ -3551,6 +3572,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged") else Nil) ++
       tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
       tag("param", "W", "Where to write in Target. Afterwards it is behind the bytes written, or it has failed")
+
+  private def writeWindowParams(belongsOk: Boolean): String =
+    s"This : T; ${if (belongsOk) s"Buffer : ${KT}Bytes; " else ""}Target : in out ${KT}Bytes; W : in out ${KW}Writer; Sub : out ${KW}Writer"
+
+  /** The comment of the procedure that opens the writer of a field that is cut out with a `size` */
+  private def writeWindowDoc(bs: String, belongsOk: Boolean): List[String] =
+    render(List(
+      P(s"Opens the writer for the bytes of the field ${q(bs.toLowerCase)}, which is cut out of the stream with a `size`: moves W past them and makes Sub a writer over just those bytes, as Kaitai.Writers.Subwriter does. The size is an expression of the fields of This, which the package Deferred cannot see. Write of the type in the package Deferred calls this procedure, writes the field with Sub and joins Sub to W, so call Write, not this procedure."),
+      Gap)) ++
+      tag("param", "This", "The value to write. It must be valid") ++
+      (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged") else Nil) ++
+      tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
+      tag("param", "W", "Where to write in Target. Afterwards it is behind the bytes of the field, or it has failed") ++
+      tag("param", "Sub", "The writer over the bytes of the field")
 
   private def writeDoc(belongsOk: Boolean, depth: Boolean = false, composed: Boolean = false): List[String] = {
     val items = List(
@@ -3776,8 +3811,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     def wrapIf(stmts: List[String]): List[String] =
       if (!hasCond(a)) stmts else List(s"if This.${hasNm(bs)} then") ++ ind(stmts) ++ List("end if;")
     val selfField = a.cond.repeat == NoRepeat && (a.dataType match { case u: UserType => u.classSpec.exists(_ eq cs); case _ => false })
-    if (selfField || deferredAttr(cs, a)) {
-      genWriteLate(cs, a, o)
+    // the bytes of a field with `process` are written as they are in the input, so the nested value is not needed
+    val processed = AdaTranslator.hasProcess(a.dataType) && !(a.cond.repeat != NoRepeat && isLate(cs, a))
+    if (!processed && (selfField || deferredAttr(cs, a))) {
+      genWriteLate(cs, a, o, rc)
       return
     }
     val align =
@@ -3797,9 +3834,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           o.write ++= wrapIf(writeRepeat(cs, a, nm, bs, rc, Some(rawTypeOf(a.dataType))))
           return
         }
+        // a field that is parsed late keeps the processed bytes as ${bs}_Raw
+        val rawNm = if (isConverted(cs, a)) s"${bs}_Raw" else nm
         wrapIf(a.dataType match {
-          case b: BytesType => writeBytes(b, s"This.$nm", rc)
-          case ut: UserTypeFromBytes => writeBytes(ut.bytes, s"This.$nm", rc)
+          case b: BytesType => writeBytes(b, s"This.$rawNm", rc)
+          case ut: UserTypeFromBytes => writeBytes(ut.bytes, s"This.$rawNm", rc)
           case _ => throw new AdaUnsupported("`process` on a string")
         })
       } else
@@ -4606,10 +4645,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     else lateQual(c) + "Write"
 
   /** The call of `Write` of the type of a field of a type that contains itself or is part of a cycle */
-  private def writeCallLate(cs: ClassSpec, y: ClassSpec, value: String, costed: Boolean, inDeferred: Boolean): String = {
+  private def writeCallLate(cs: ClassSpec, y: ClassSpec, value: String, costed: Boolean, inDeferred: Boolean, wr: String = "W"): String = {
     val buf = if (hasBelongs(y)) "Buffer, " else ""
     val d = writeDepthArg(cs, y, costed)
-    s"${writeCalleeName(y, inDeferred)} ($value, ${buf}Target, W${d.map(", " + _).mkString});"
+    s"${writeCalleeName(y, inDeferred)} ($value, ${buf}Target, $wr${d.map(", " + _).mkString});"
   }
 
   /**
@@ -4619,7 +4658,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * of `Write`: they are kept apart, and `Write` of the type is put together from the procedures of the type that
     * write the fields before and after them and these statements.
     */
-  private def genWriteLate(cs: ClassSpec, a: AttrSpec, o: Out): Unit = {
+  private def genWriteLate(cs: ClassSpec, a: AttrSpec, o: Out, rc: RC): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
     val k = idRaw(a.id)
@@ -4631,29 +4670,74 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val dq = if (composed || !deferred || lateInChild) "" else "Deferred."
     val reject = (what: String) => throw new AdaUnsupported(s"`--read-write` for the field `$k`, $what")
     if (AdaTranslator.hasProcess(a.dataType)) reject("which has `process`, where the types contain each other or contain themselves")
-    val ut = a.dataType match {
+    val ut: UserType = a.dataType match {
       case u: UserTypeInstream => u
-      case _: UserType => reject("whose type is cut from bytes (`size`, `terminator` or `process`), where the types contain each other or contain themselves")
+      case u: UserTypeFromBytes if a.cond.repeat == NoRepeat => u
+      case _: UserTypeFromBytes => reject("which is a repetition of a type that is cut from bytes (`size`, `size-eos` or `terminator`), where the types contain each other or contain themselves")
       case _ => reject("whose type depends on a value, where the types contain each other or contain themselves")
     }
+    val cut: Option[BytesType] = ut match { case u: UserTypeFromBytes => Some(u.bytes); case _ => None }
     val y = ut.classSpec.get
     val yq = lateQual(y)
-    def guardedCall(call: String, costed: Boolean): List[String] =
+    def guardedCall(call: String, costed: Boolean, wr: String = "W"): List[String] =
       if (costed && sameCycle(cs, y))
-        List("if Depth > 0 then", "   " + call, "else", s"   ${KW}Fail (W, ${KT}Limit_Exceeded);", "end if;")
+        List("if Depth > 0 then", "   " + call, "else", s"   ${KW}Fail ($wr, ${KT}Limit_Exceeded);", "end if;")
       else List(call)
+    // The value, written as the field says: for a field cut from bytes with a `size`, into a writer over just its bytes
+    // (the number of them is `count` if the record keeps the slice, else the expression of the size, which a procedure
+    // of the type evaluates where the statements are not in the package of the type); with a terminator, followed by it
+    def written(value: String, costed: Boolean, count: Option[String]): List[String] = {
+      def body(wr: String) = guardedCall(writeCallLate(cs, y, value, costed, inDeferred, wr), costed, wr)
+      def sub(open: List[String]): List[String] =
+        List("declare", s"   Sub : ${KW}Writer;", "begin") ++ ind(open ++ body("Sub") ++ List(s"${KW}Join (W, Sub);")) ++ List("end;")
+      cut match {
+        case None => body("W")
+        case Some(BytesLimitType(size, None, false, None, None)) =>
+          count match {
+            case Some(n) => sub(List(s"${KW}Subwriter (Target, W, $n, Sub);"))
+            case None if composed =>
+              if (!o.windows.exists(_._1 == bs)) {
+                val t = T(size, rc, "Size")
+                val open = guarded(t.guards, List(s"${KW}Subwriter (Target, W, ${sizeCode(t)}, Sub);"), rc, List(s"${KW}Subwriter (Target, W, 0, Sub);"))
+                if (open.exists(_.contains("Unavailable_Stream"))) throw new AdaUnsupported("`_io` in an expression of a field that is written")
+                o.windows += ((bs, open))
+              }
+              sub(List(s"${oq}Write_Open_$bs (This, ${if (hasBelongs(cs)) "Buffer, " else ""}Target, W, Sub);"))
+            case None =>
+              val t = T(size, rc, "Size")
+              val open = guarded(t.guards, List(s"${KW}Subwriter (Target, W, ${sizeCode(t)}, Sub);") ++ body("Sub") ++ List(s"${KW}Join (W, Sub);"), rc)
+              if (open.exists(_.contains("Unavailable_Stream"))) throw new AdaUnsupported("`_io` in an expression of a field that is written")
+              List("declare", s"   Sub : ${KW}Writer;", "begin") ++ ind(open) ++ List("end;")
+          }
+        case Some(BytesEosType(None, false, None, None)) => body("W")
+        case Some(BytesTerminatedType(term, include, consume, eosError, _)) =>
+          if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte")
+          if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
+          val tb = unsignedByte(term.head)
+          body("W") ++
+            (if (!include && consume && eosError) List(s"${KW}Write_U1 (Target, W, $tb);")
+             else if (!include && consume) {
+               opTypes += "Length"
+               List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $tb);", "end if;")
+             } else Nil)
+        case Some(_) => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding")
+      }
+    }
     val has = if (composed) s"$oq${hasNm(bs)} (This)" else s"This.${hasNm(bs)}"
     val held = if (composed) s"$oq$nm (This)" else s"This.$nm"
+    // a late field that is cut from bytes keeps them, and so the number of bytes of a `size`
+    val rawCount: Option[String] =
+      if (isConverted(cs, a) && cut.isDefined) Some(s"${KT}Size (${if (composed) s"$oq${bs}_Raw (This)" else s"This.${bs}_Raw"})") else None
     opTypes += "Status_Kind"
     val stmts: List[String] = a.cond.repeat match {
       case NoRepeat if isConverted(cs, a) || (y eq cs) =>
         val acc = if (isConverted(cs, a)) dq + (if (lateDirect(cs)) nm else latePfx(cs) + bs) else oq + nm
         List("declare", s"   Result  : ${yq}T;", s"   Outcome : ${KT}Status_Kind;", "begin",
           s"   $acc (This, Buffer, Result, Outcome);", "   case Outcome is", s"      when ${KT}Success =>") ++
-          ind(guardedCall(writeCallLate(cs, y, "Result", true, inDeferred), true), 3) ++ List(
+          ind(written("Result", true, rawCount), 3) ++ List(
           "      when others =>", "         --  The buffer is not what was parsed", s"         ${KW}Fail (W, ${KT}Validation_Expr);",
           "   end case;", "end;")
-      case NoRepeat => List(writeCallLate(cs, y, held, false, inDeferred))
+      case NoRepeat => written(held, false, None)
       case _ =>
         if (indexUsers.contains(a.path.mkString("/"))) reject("whose elements are written with `_index`, where the types contain each other or contain themselves")
         if (deferred && mayBeEmpty(ut)) reject("whose elements can read nothing, where the types contain each other (the loop that writes them could not stop at the first one that reads nothing)")

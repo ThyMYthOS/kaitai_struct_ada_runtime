@@ -32,6 +32,14 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Len);
+      end Write_Part_1;
+
    end Body_Type;
 
    package body Frame_Type is
@@ -43,6 +51,14 @@ is
          Body_Type.Parse (This.Body_Field, Buffer, S, Depth);
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Tag);
+      end Write_Part_1;
 
    end Frame_Type;
 
@@ -60,6 +76,15 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Len);
+         if This.Has_Inner then
+            Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.Inner_Raw.First .. This.Inner_Raw.Last));
+         end if;
+      end Write_Part_1;
+
    end Vault_Type;
 
    package body Sealed_Type is
@@ -71,6 +96,14 @@ is
          Vault_Type.Parse (This.Vault, Buffer, S, Depth);
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Write_Part_1
+        (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      is
+         pragma Warnings (Off, Buffer);
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Tag);
+      end Write_Part_1;
 
    end Sealed_Type;
 
@@ -92,6 +125,53 @@ is
          end if;
          Outcome := Kaitai.Streams.Status (L);
       end Body_Inner;
+
+      procedure Body_Write
+        (This   : Body_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Body_Type.Write_Part_1 (This, Buffer, Target, W);
+         if Body_Type.Has_Inner (This) then
+            declare
+               Result  : Frame_Type.T;
+               Outcome : Kaitai.Types.Status_Kind;
+            begin
+               Body_Inner (This, Buffer, Result, Outcome);
+               case Outcome is
+                  when Kaitai.Types.Success =>
+                     declare
+                        Sub : Kaitai.Writers.Writer;
+                     begin
+                        Kaitai.Writers.Subwriter (Target, W, Kaitai.Types.Size (Body_Type.Inner_Raw (This)), Sub);
+                        if Depth > 0 then
+                           Frame_Write (Result, Buffer, Target, Sub, Depth - 1);
+                        else
+                           Kaitai.Writers.Fail (Sub, Kaitai.Types.Limit_Exceeded);
+                        end if;
+                        Kaitai.Writers.Join (W, Sub);
+                     end;
+
+                  when others               =>
+                     --  The buffer is not what was parsed
+                     Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end case;
+            end;
+         end if;
+      end Body_Write;
+
+      procedure Frame_Write
+        (This   : Frame_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Frame_Type.Write_Part_1 (This, Buffer, Target, W);
+         Body_Write (Frame_Type.Body_Field (This), Buffer, Target, W, Depth);
+      end Frame_Write;
 
       procedure Vault_Inner
         (This    : Vault_Type.T;
@@ -126,6 +206,29 @@ is
          end if;
       end Vault_Inner;
 
+      procedure Vault_Write
+        (This   : Vault_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural)
+      is
+         pragma Warnings (Off, Depth);
+      begin
+         Vault_Type.Write_Part_1 (This, Buffer, Target, W);
+      end Vault_Write;
+
+      procedure Sealed_Write
+        (This   : Sealed_Type.T;
+         Buffer : Kaitai.Types.Bytes;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Depth  : Natural) is
+      begin
+         Sealed_Type.Write_Part_1 (This, Buffer, Target, W);
+         Vault_Write (Sealed_Type.Vault (This), Buffer, Target, W, Depth);
+      end Sealed_Write;
+
    end Deferred;
 
    procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream) is
@@ -134,5 +237,12 @@ is
       Sealed_Type.Parse (This.Hidden, Buffer, S, Max_Depth);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Write
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+   begin
+      Deferred.Frame_Write (This.Plain, Buffer, Target, W, Max_Depth);
+      Deferred.Sealed_Write (This.Hidden, Buffer, Target, W, Max_Depth);
+   end Write;
 
 end Cut_Chain;

@@ -1751,7 +1751,8 @@ nested value is the outermost value: Python passes `self._root` down), and a def
 of `Deferred` would pass the stored one. It needs two entry points of `Parse` for the top-level type (the outermost
 call does not know the value before it has read it, the nested calls get it as an argument), a component for each
 `_root.x` that is read, and it works only where the field is read before the first nested value is parsed. That is
-a design of its own (a second `Parse`, a changed `Depth` call at every use) that this change does not make.
+a design of its own (a second `Parse`, a changed `Depth` call at every use, a stored component for the accessors of
+`Deferred`) that is not made. `compiler/rejected/root_recursive.ksy` is the description with the message.
 
 **Still rejected,** each with an error that names the construct:
 
@@ -1775,9 +1776,9 @@ a design of its own (a second `Parse`, a changed `Depth` call at every use) that
 - a parse instance that would have to be parsed late and has `repeat`, `process`, `valid`, `io`, a type that depends
   on a value or needs arguments, or that an expression reads (`compiler/rejected/cycle_instance_*.ksy`); one whose type
   is declared before the type that has it is generated as always;
-- `--read-write` for a cycle that contains a late field or repetition with `size`, `terminator` or `process`, or a
-  repetition that is written with `_index` or whose elements can read nothing (see "Writing types that contain
-  themselves").
+- `--read-write` for a cycle that contains a late repetition whose elements are cut from bytes, a late field that is
+  cut with a `size` and a `terminator` or padding, or a repetition that is written
+  with `_index` or whose elements can read nothing (see "Writing types that contain themselves").
 
 ## References to the parent and the root
 
@@ -2257,10 +2258,24 @@ was measured at 1574 instructions for five levels and 2650 for nine, and it is p
 a generator that interleaves the code of `Parse` and of `Write` for every type and field kind; the compiler does not
 have one.
 
-**Rejected** with a message that names the field: a late field or a repetition whose element type is cut from bytes
-(`size`, `terminator`, `process`) or has `process`, a field whose type depends on a value (`switch-on`) in such a
-type, a repetition that is written with `_index`, and a repetition of a type in a cycle whose elements can read
-nothing (the loop that writes them could not stop at the first one that reads nothing).
+**A late field that is cut from bytes** is written as the same field is outside a cycle (see the table above). With a
+`size`, the value is parsed again from the slice that the record keeps (`X_Raw`; for a `size` that an expression gives
+and the record does not keep, from the bytes the accessor is given), written into a `Subwriter` of as many bytes as the
+field had and joined, so what the value does not use is written as zeros and a failure of the value is a failure of the
+writer of the owner. With `size-eos` the value is written where the writer is; with a `terminator` it is followed by the
+terminator (and not by it if the field says `include`, or `consume: false`). A late field with `process` is written as
+the processed bytes the record keeps, as a field with `process` is outside a cycle: the value inside is not parsed
+again, so it costs no level. Where `Deferred.<Type>_Write` is put together, the `size` is evaluated by
+`Write_Open_<Field>`, a procedure of the type that opens the `Subwriter` (the statements are not in the package of the
+type and cannot see its fields). The round trip of such a description gives the input again, or the input with the
+bytes that the value inside does not use set to zero (`x_cycle_write_cut`, `scripts/diff-python.sh`).
+
+**Rejected** with a message that names the field: a late repetition whose elements are cut from bytes (each element
+would need a writer of its own over the bytes it was cut from), a late field that is cut with a `size` and a
+terminator or padding (the value, the terminator and the padding of the size would have to be written; `Write` does not
+do that outside a cycle either), a field whose type depends on a value
+(`switch-on`) in such a type, a repetition that is written with `_index`, and a repetition of a type in a cycle whose
+elements can read nothing (the loop that writes them could not stop at the first one that reads nothing).
 
 ## Building generated code
 

@@ -9,6 +9,10 @@
 # sum of the checks of the programs; with those of ../host/files_tests it is
 # the number of checks that ../bin/tests_main reports.
 #
+# The build fails on a warning, as the steps for the development machine do
+# (-gnatwe); the expected reports of the last chance handler are not warnings
+# (-gnatw.X in the project file).
+#
 # A program also has to fit the flash of the board, 1 MiB in the linker
 # script of both run-time libraries (ld/memory-map.ld).  The linker checks
 # only that the code and the constants fit; the initial values of the
@@ -23,7 +27,15 @@ flash=1048576
 status=0
 for rts in "${@:-light-stm32f4}"; do
    echo "== tests on STM32F4, run-time $rts"
-   alr -n build -- -XRTS="$rts" -XKAITAI_STRUCT_SUBDIR="$rts" >/dev/null
+   # -gnatwe turns warnings and style violations into errors; the output of
+   # the build is shown only if it fails
+   log=$(mktemp)
+   if ! alr -n build -- -XRTS="$rts" -XKAITAI_STRUCT_SUBDIR="$rts" -cargs -gnatwe >"$log" 2>&1; then
+      cat "$log" >&2
+      rm -f "$log"
+      exit 1
+   fi
+   rm -f "$log"
    total=0
    for source in src/target_tests_*.adb; do
       program=$(basename "$source" .adb)

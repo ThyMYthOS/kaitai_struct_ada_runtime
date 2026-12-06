@@ -15,7 +15,8 @@
 #            that use it: the sample parser and those under examples/
 #   target   the tests pass on a simulated STM32F4, with a light and an
 #            embedded run-time library: all but those that need a file
-#            system, in several programs that each fit the flash
+#            system, in several programs that each fit the flash; the
+#            build fails on a warning
 #   bench    the benchmarks build and their checksums agree
 #   doc      every declaration in a visible part of the library and of the
 #            parsers under examples/ has a documentation comment, and so has

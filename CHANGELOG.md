@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The step `target` fails on warnings.** `tests/target/run.sh` builds the programs with `-gnatwe`, as the other
+  steps do, and shows the output of the build if it fails. The reports of the last chance handler on a light run-time
+  library (`-gnatw.X` in the project file) stay out of it.
 - **All tests run on the simulated STM32F4.** The flash of the board (1 MiB) was full with the embedded run-time
   library, so the 17 test packages added since had run only on the development machine. The tests are now split into
   three parts (`Tests_Part_1` to `Tests_Part_3` in `tests/src/`, which now has all test packages except

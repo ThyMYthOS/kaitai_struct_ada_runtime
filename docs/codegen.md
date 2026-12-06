@@ -1493,11 +1493,13 @@ to it counts as a step down as well. Where the type is used from outside,
 the compiler is told otherwise with `--ada-max-depth N`.
 
 Every level takes room on the stack, and the proof does not cover the size
-of the stack. Measured for `examples/extras` on a Cortex-M4 with run-time
-checks: 232 bytes per level. A light run-time library gives the main program
-4 KiB and does not notice when they are used up; with 32 levels the tests
-overwrote other memory on the simulated STM32F4. The default of 8 stays
-well within that stack. `-fstack-usage` tells what a level costs for a
+of the stack. For `examples/extras` a level is the frame of `Parse` (144 bytes)
+and of the procedure that parses one element (80), 224 bytes in all on a
+Cortex-M4 (`-fstack-usage`, run-time checks and contracts on; the table in the
+next section says how it was measured). A light run-time library gives the main
+program 4 KiB and does not notice when they are used up; with 32 levels the
+tests overwrote other memory on the simulated STM32F4. The default of 8 stays
+within that stack for `Parse`. `-fstack-usage` tells what a level costs for a
 given type.
 
 A field of its own type is not held in `T`, which Ada does not allow. Like a
@@ -1655,6 +1657,53 @@ With the default `Max_Depth` of 8 that is 1.3 KiB to 2 KiB, plus the frames of
 the types outside the cycle. The default stays; a program that parses a cycle on a
 light run-time library, which gives the main program 4 KiB and does not notice
 when they are used up, checks the number that its own types give.
+
+The other operations of a cycle, measured for the examples in the same way and
+also by running them on the simulated STM32F4: the stack of the program is
+painted before the call and the deepest painted word that was overwritten is
+read afterwards, for values nested 1 to 9 levels deep (9 levels is what
+`Max_Depth` 8 accepts), and the growth per level is the difference of two
+neighbours (the same for every pair from the third level on). The frame sums are the ones of
+`-fstack-usage` for the procedures that a level goes through. A call that is
+given arguments beyond the four that go in registers makes the caller push the
+rest, which the frame size does not include; the measured value is 16 bytes
+above the sum for each `Write` level.
+
+| Operation | Frames of one level (bytes) | Sum | Measured per level |
+|---|---|---|---|
+| `Parse`, `tree` (`dir` and `entry`) | 192 + 64 | 256 | 256 |
+| `Write`, `tree` (`Dir_Write`, `Entry_Write`) | 216 + 136 | 352 | 368 |
+| `Parse`, `tree` (`link` and `tail`) | 64 + 104 | 168 | 168 |
+| `Write`, `tree` (`Link_Write`, `Tail_Write`) | 128 + 144 | 272 | 288 |
+| `Parse`, `circular_a`/`circular_b` | 64 + 104 | 168 | 168 |
+| `Write`, `circular_a`/`circular_b` | 96 + 144 | 240 | 256 |
+| `Parse`, `cut_chain` (`frame` and `body`, `size`) | 64 + 136 | 200 | 200 |
+| `Body_Inner` of `cut_chain` | 64, once | | 200 for each level below the value, which it parses all of |
+| `Parse`, `cut_chain` (`sealed` and `vault`, `process`) | 64 + 56, once | | none |
+| `Vault_Inner` of `cut_chain` | 128, once | | none (360 for the call) |
+| `Record_Far` of `late_instance` | 56, once | | none (288 for the call) |
+
+What the nine levels that `Max_Depth` 8 accepts take in all, with the frames of
+the top-level `Parse` or `Write`, of the procedures they call and of the library
+below them: `Parse` of `examples/tree` 2.4 KiB for nested directories and 1.7 KiB
+for links, `Write` 3.6 KiB and 3.0 KiB, `circular_a` 1.6 KiB and 2.7 KiB,
+`cut_chain` `Parse` 2.0 KiB. `Write` of nested directories is the one that comes
+close to the 4 KiB of a light run-time library: the writer parses a value again
+below each level, but the value is gone when the call returns, so the stack holds
+the frames of one `Write` per level and one `Parse` below the deepest of them,
+not both for every level. A program that writes on such a library and needs more
+than 8 levels sets `--ada-max-depth` and checks the sum for its own types.
+
+A field that is cut from bytes and parsed by `Parse` (`size`, `terminator`) is a
+level of `Parse` like any other. A late field with `process` is not parsed by
+`Parse`, so `Parse` has no recursion through it and costs the same at every
+nesting; `Vault_Inner` parses one level, from the `Storage` of the caller, and
+the frames of generated code hold no room for the bytes: the caller gives each
+call an array, two of them used in turn are enough for a loop that follows the
+chain from the outermost value inwards. A parse instance is parsed by an
+operation that is called by the program, not by `Parse`, so a chain of instances
+adds nothing to the stack unless the program itself calls the operation from the
+procedure that handles the previous one.
 
 **What a user changes.** `Parse` of every type in a cycle, the top-level type
 included, has the parameter `Depth`; users outside the cycle pass `Max_Depth`.
@@ -2200,7 +2249,9 @@ per round trip:
 | 5 | 917 | 2942 |
 | 9 | 1481 | 7624 |
 
-The depth is limited by `Max_Depth`, so the worst case is bounded (at 8 levels, a factor of about 5 over `Parse`). An
+The depth is limited by `Max_Depth`, so the worst case is bounded (at 8 levels, a factor of about 5 over `Parse`). The
+stack grows linearly: 368 bytes per level for nested directories, 288 for links (the table in "Types that contain each
+other" has the others). An
 alternative that writes the late part by walking the input again, as a copy that reads and writes at the same time,
 was measured at 1574 instructions for five levels and 2650 for nine, and it is proved too (3044 checks), but it needs
 a generator that interleaves the code of `Parse` and of `Write` for every type and field kind; the compiler does not

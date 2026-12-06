@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Stack per level of a cycle.** `docs/codegen.md` gives what a level of `Depth` costs on a Cortex-M4 for `Write`
+  and for the late fields and instances, measured as frame sums and by running the examples on the simulated
+  STM32F4: `Write` 256 to 368 bytes per level (`examples/tree` directories 368, links 288; `circular_a` 256),
+  `Parse` of a late field with `size` 200, a late field with `process` and a late instance none (the operation is
+  called by the program, one level at a time). Nested directories written at 9 levels, what `Max_Depth` 8 accepts,
+  take 3.6 KiB of the 4 KiB of a light run-time library. No code changes.
 - **The step `target` fails on warnings.** `tests/target/run.sh` builds the programs with `-gnatwe`, as the other
   steps do, and shows the output of the build if it fails. The reports of the last chance handler on a light run-time
   library (`-gnatw.X` in the project file) stay out of it.

@@ -65,7 +65,16 @@ jobs:
         run: scripts/check.sh bench
 
       - name: Documentation
-        run: scripts/check.sh doc
+        run: DOC_HTML="$RUNNER_TEMP/doc" scripts/check.sh doc
+
+      # The documentation as HTML: download the artifact of the run, unpack
+      # it and open index.html
+      - name: Keep the documentation
+        uses: actions/upload-artifact@v7
+        with:
+          name: documentation
+          path: ${{ runner.temp }}/doc
+          if-no-files-found: error
 
   # The parsers under examples/ are what the compiler backend in compiler/
   # generates.  The job builds the Kaitai Struct compiler with that backend

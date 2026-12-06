@@ -4,8 +4,8 @@ The generator was run over all 334 `.ksy` files of `kaitai_struct_tests/formats`
 
 | Result | Formats |
 |---|---|
-| generated | 280 |
-| rejected by the Ada backend with a clear error | 54 |
+| generated | 282 |
+| rejected by the Ada backend with a clear error | 52 |
 | failed before the backend (an import was not found) | 0 |
 | crashed (stack trace or internal error) | 0 |
 
@@ -23,11 +23,10 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | 3 | a value of `_parent` or `_root` that is not an integer, a boolean or an enumeration | index_to_param_eos, index_to_param_expr, index_to_param_until |
 | 2 | string concatenation | expr_0, expr_3 |
 | 2 | `_root` used as a value | nav_parent2, nav_parent3 |
-| 2 | string literal with a character that a string in Shift_JIS cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE and UTF-16BE, and for other encodings only ASCII characters) | expr_str_encodings, valid_eq_str_encodings |
 | 2 | subscript of a repeated member that is not a numbered element the description uses | imports_params_def_array_usertype_imported, params_pass_array_usertype |
 | 2 | value instance that needs the buffer in a type without slices | str_literals, str_literals2 |
+| 1 | comparison of a string in Shift_JIS with a string in UTF-8 | expr_str_encodings |
 | 1 | `.reverse` of a string | expr_str_ops |
-| 1 | `_io` in a value instance | expr_io_eof |
 | 1 | `_root` in a description whose top-level type contains itself | nav_root_recursive |
 | 1 | `process` in a field whose type depends on a value | process_coerce_switch |
 | 1 | a field whose type depends on a value and can be the type itself | recursive_one |
@@ -56,30 +55,30 @@ These five formats used to fail before the backend. None of them failed in the f
 
 ## Compilation and proof of the generated parsers
 
-Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1 --timeout=5`, by the same script (`scripts/survey.sh --prove --no-cache`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used no answers of provers from an earlier run (`--no-cache`).
+Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1 --timeout=5`, by the same script (`scripts/survey.sh --prove`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used the proof cache (`GNATPROVE_CACHE`): a check that an earlier run with the same switches had proved was not proved again. The weekly run of `.github/workflows/proof.yml` proves everything without the cache.
 
-- Compiled without a message: **280 of 280**.
-- Proved without a message (no unproved check, no warning): **280 of 280**.
+- Compiled without a message: **282 of 282**.
+- Proved without a message (no unproved check, no warning): **282 of 282**.
 - No parser has a message or an unproved check.
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 44 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 44 generate, compile without a message and are proved without a message. `x_kept`, `x_rep_self` and `x_rep_minmax` needed more than the one second per check that the earlier runs gave the provers (each reached the time limit on one postcondition of `Parse`), and `switch_cast` did too in a run with one second; with five seconds all of them are proved.
+The 52 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 52 generate, compile without a message and are proved without a message. `x_kept`, `x_rep_self` and `x_rep_minmax` needed more than the one second per check that the earlier runs gave the provers (each reached the time limit on one postcondition of `Parse`), and `switch_cast` did too in a run with one second; with five seconds all of them are proved. With `--read-write`, 44 of the 52 generate (`x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_switch_size` and `x_utf32` are rejected), and all 44 compile and are proved without a message.
 
 ## With `--read-write`
 
-`scripts/survey.sh --read-write --prove --no-cache` gives the compiler the
+`scripts/survey.sh --read-write --prove` gives the compiler the
 option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 260 |
-| rejected by the Ada backend with a clear error | 74 |
+| generated | 262 |
+| rejected by the Ada backend with a clear error | 72 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 260 parsers, with their `Write`, compile without a message (260 of 260) and are
-proved without a message (260 of 260; no unproved check, no warning). Of the 280 formats that generate without
+All 262 parsers, with their `Write`, compile without a message (262 of 262) and are
+proved without a message (262 of 262; no unproved check, no warning). Of the 282 formats that generate without
 the option, 20 are rejected with it:
 
 | Count | Reason | Formats |

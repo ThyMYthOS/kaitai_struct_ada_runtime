@@ -182,7 +182,7 @@ target (`scripts/diff-python.sh`), and reports them as for the test suite. The
 proof of the survey uses the cache that `GNATPROVE_CACHE` names, if it is set: a
 check that was proved before, with the same switches, is not proved again, so a
 result that holds only with the cache is not seen. `--no-cache` proves everything
-again; use it for a result that is reported as proven.
+again; the weekly run of `.github/workflows/proof.yml` proves without the cache.
 
 ## Running the Kaitai Struct test suite
 

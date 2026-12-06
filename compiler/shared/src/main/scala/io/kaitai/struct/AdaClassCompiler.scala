@@ -353,8 +353,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     })
 
   /**
-    * `Parse` of the type calls itself, directly or through the `Parse` of other types. A field with `process` that is parsed
-    * late is not parsed by `Parse` (it keeps the bytes), so a loop that goes through one is no loop of calls.
+    * `Parse` of the type calls itself, directly or through the `Parse` of other types. A field of a user type with `process`
+    * is not parsed by `Parse` (it keeps the bytes, and an accessor parses the value), so a loop that goes through one is
+    * no loop of calls.
     */
   private def parseLoops(cs: ClassSpec): Boolean = parseRecurses(cs) && {
     def ofType(dt: DataType): List[ClassSpec] = dt match {
@@ -362,10 +363,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case st: SwitchType => st.cases.values.toList.flatMap(ofType)
       case _ => Nil
     }
-    def kept(c: ClassSpec, a: AttrLikeSpec): Boolean = !(isConverted(c, a) && (a.dataType match {
+    def kept(c: ClassSpec, a: AttrLikeSpec): Boolean = !(a.dataType match {
       case ut: UserType => AdaTranslator.hasProcess(ut)
       case _ => false
-    }))
+    })
     def nexts(c: ClassSpec): List[ClassSpec] =
       c.seq.filter(a => kept(c, a)).flatMap(a => ofType(a.dataType)) ++ c.params.flatMap(p => ofType(p.dataType)) ++
         keptOf(c).flatMap(k => ofType(k.dataType))
@@ -4409,8 +4410,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           s"  Post => $pkg" + s"Valid (Result) = (Outcome = ${KT}Success)" + (if (belongsOk) s" and then ${pkg}Belongs_To (Result, Storage);" else ";"), ""))
         val dst = "Storage (Storage'First .. Last)"
         val (pcs, args) = callArgs(ut, rcP)
+        // a value of a type of the cycle is parsed with Depth - 1, which the type refuses where Depth is 0
+        val costed = args.contains("This.Depth - 1")
+        val parseCall = s"${pkg}Parse (${(List("Result", "Storage", "Sub") ++ args).mkString(", ")});"
+        val parseAtZero = s"${pkg}Parse (${(List("Result", "Storage", "Sub") ++ args.map(x => if (x == "This.Depth - 1") "0" else x)).mkString(", ")});"
         val parseStmts = List(s"Sub := ${KS}Open (Storage (Storage'First .. Last));") ++ pcs ++
-          List(s"${pkg}Parse (${(List("Result", "Storage", "Sub") ++ args).mkString(", ")});", s"Outcome := ${KS}Status (Sub);")
+          (if (costed) List("if This.Depth > 0 then", "   " + parseCall, "else", s"   ${KS}Fail (Sub, ${KT}Limit_Exceeded);", "   " + parseAtZero, "end if;")
+           else List(parseCall)) ++ List(s"Outcome := ${KS}Status (Sub);")
         val stmts: List[String] =
           if (isZlib)
             List(s"${zlibKinds}Inflate ($src, Storage, Last, Inflated);", "case Inflated is", s"   when ${zlibKinds}Done =>") ++ ind(parseStmts, 2) ++

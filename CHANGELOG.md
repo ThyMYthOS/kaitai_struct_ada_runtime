@@ -51,6 +51,18 @@
   `release.yml` runs it when a release is published, checks that the compiler from the archive generates the parsers
   under `examples/` and that the crate from the archive builds, and attaches the files.
 
+### Fixed
+
+- **The accessor of a field with `process` in a cycle at `Depth` 0.** For a type that contains itself or is part of
+  a cycle, where the field with `process` is kept as bytes and its value is parsed by an accessor of the type itself,
+  the accessor parsed the value with `Depth - 1` also where `Depth` is 0: a range check that GNATprove could not prove,
+  and a `Constraint_Error` with run-time checks on instead of the status `Limit_Exceeded` that the other accessors of
+  a cycle give. The accessor now fails with `Limit_Exceeded` there. `Parse` of such a type no longer has a
+  `Subprogram_Variant` where it does not call itself (a field of a user type with `process` is not parsed by `Parse`),
+  which GNATprove reported as a warning. `examples/process_cycle` shows the type and its test checks the status at
+  `Depth` 0; `compiler/diff-formats/x_cycle_process` compares it with Python. The generated code of every other format is
+  unchanged.
+
 ## 0.4.0 (2026-12-06)
 
 The compiler backend generates casts, parameters of a user type that are kept as a whole, parse instances that read

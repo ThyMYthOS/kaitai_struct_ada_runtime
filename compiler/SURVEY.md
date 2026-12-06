@@ -64,7 +64,7 @@ Every generated parser (and every imported description that came with it) was co
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 39 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 39 generate, compile without a message and are proved without a message. `x_kept`, `x_rep_self` and `x_rep_minmax` needed more than the one second per check that the earlier runs gave the provers (each reached the time limit on one postcondition of `Parse`), and `switch_cast` did too in a run with one second; with five seconds all of them are proved.
+The 44 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --no-cache --formats compiler/diff-formats`): all 44 generate, compile without a message and are proved without a message. `x_kept`, `x_rep_self` and `x_rep_minmax` needed more than the one second per check that the earlier runs gave the provers (each reached the time limit on one postcondition of `Parse`), and `switch_cast` did too in a run with one second; with five seconds all of them are proved.
 
 ## With `--read-write`
 
@@ -73,14 +73,14 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 257 |
-| rejected by the Ada backend with a clear error | 77 |
+| generated | 260 |
+| rejected by the Ada backend with a clear error | 74 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 257 parsers, with their `Write`, compile without a message (257 of 257) and are
-proved without a message (257 of 257; no unproved check, no warning). Of the 280 formats that generate without the option,
-23 are rejected with it:
+All 260 parsers, with their `Write`, compile without a message (260 of 260) and are
+proved without a message (260 of 260; no unproved check, no warning). Of the 280 formats that generate without
+the option, 20 are rejected with it:
 
 | Count | Reason | Formats |
 |---|---|---|
@@ -89,11 +89,10 @@ proved without a message (257 of 257; no unproved check, no warning). Of the 280
 | 4 | a field whose type is an integer of different kinds, chosen by a value | non_standard, switch_integers, switch_multi_bool_ops, valid_switch |
 | 3 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param |
 | 2 | a value cut from bytes with a size and a terminator or padding | struct_pad_term, struct_pad_term_equal |
-| 3 | types that contain each other or contain themselves (`Write` is not generated for them) | cast_to_top, imports_circular_a, imports_circular_b |
 
-Six formats that are rejected without the option are rejected with another
-message:
-`nav_parent_recursive`, `nav_root_recursive` and `recursive_one` (the type contains itself, so
-`Write` is not generated for it), `type_ternary_opaque` (an opaque type without `Write`) and
+Three formats that are rejected without the option are rejected with another
+message: `type_ternary_opaque` (an opaque type without `Write`),
 `switch_integers2` (an integer of different kinds, chosen by a value) and
 `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
+The others keep the reason of the table "Rejected" above. `Write` is generated for types that contain themselves or
+each other, so `cast_to_top`, `imports_circular_a` and `imports_circular_b` generate with the option.

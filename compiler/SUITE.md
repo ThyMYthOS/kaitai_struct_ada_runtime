@@ -215,35 +215,34 @@ Totals of the run:
 
 | Result | Tests |
 |---|---|
-| passed | 220 |
+| passed | 222 |
 | canonical | 24 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 73 |
+| not generated | 71 |
 | not translated | 2 |
 | total | 320 |
 
-32 of the 245 test programs of this run print no `round trip` line: the input
+32 of the 247 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 31 of them are
-among the 220 that passed, because the failure is what the test expects; the
-other 189 printed `round trip: same`. The build log of this run is not free of warnings, unlike
-that of the plain run: all 245 test programs have `-gnatwu` or `-gnatwk`
+among the 222 that passed, because the failure is what the test expects; the
+other 191 printed `round trip: same`. The build log of this run is not free of warnings, unlike
+that of the plain run: all 247 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 20 more tests than the plain run: `non_standard`,
+`--read-write` rejects 18 more tests than the plain run: `non_standard`,
 `switch_integers`, `switch_multi_bool_ops`, `valid_switch` (an integer of
 different kinds chosen by a value; in `valid_switch` they are `u2le` and
 `u2be`), `str_pad_term_utf16`, `term_strz_utf16_v1` to `v4` (a terminator of
 more than one byte), `struct_pad_term`, `struct_pad_term_equal` (a value cut
 from bytes with a size and a terminator or padding), `opaque_external_type` (an
-opaque type, whose package has no `Write` in the contract), `instance_in_repeat_expr`,
+opaque type, whose package has no `Write` in the contract), and `instance_in_repeat_expr`,
 `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,
-`valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write), and
-`imports_circular_a` (a cycle of types that contain each other) and `cast_to_top` (a type that contains itself); `Write` is not generated for either.
+`valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write).
 
 ### The 24 canonical tests, by cause
 

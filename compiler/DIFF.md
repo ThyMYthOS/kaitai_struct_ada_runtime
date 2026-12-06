@@ -3,29 +3,29 @@
 Result of `scripts/diff-python.sh` (see `compiler/README.md`, "Comparing the
 Ada parsers with the Python parsers") with its defaults (200 changes of each
 data file, fixed seed) on the 334 formats of `kaitai_struct_tests` at commit
-`4108136c807f8df88df843de6571f1a7bf29c74e` and the 39 formats of
+`4108136c807f8df88df843de6571f1a7bf29c74e` and the 44 formats of
 `compiler/diff-formats`, with the backend and library of this commit and the
 Python runtime `kaitai_struct_python_runtime` at commit
 `54076c90b5c81348c0d4d005d769247d0497a007`. The Ada programs were built with
 run-time checks and with the contracts of the library and of the parsers
 executed. No program raised an exception and no contract failed. The script
-took about 19 minutes (`--jobs 2`, the default). The test data are synthetic (files of the
+took about 20 minutes (`--jobs 2`, the default). The test data are synthetic (files of the
 Kaitai test suite and changes of them); they hold no personal data.
 
 | | |
 |---|---|
-| formats | 373 |
-| compared | 305 (266 of the suite, 39 of our own) |
+| formats | 378 |
+| compared | 310 (266 of the suite, 44 of our own) |
 | skipped | 68 (53 rejected by the Ada backend, as in `SUITE.md`; 14 without a data file; 1 with an opaque type) |
 | failed to build | 0 |
-| inputs | 61305 |
-| parsed by Ada / by Python | 37120 / 37477 |
-| leaves compared in inputs with the same dump | 273634 |
+| inputs | 62310 |
+| parsed by Ada / by Python | 37653 / 38010 |
+| leaves compared in inputs with the same dump | 280803 |
 
 | Class | Inputs |
 |---|---|
-| same dump | 37073 |
-| both fail (`FAILED` on both sides) | 23768 |
+| same dump | 37606 |
+| both fail (`FAILED` on both sides) | 24240 |
 | dump over the limit (8 MB; both gave up at the same line) | 26 |
 | Python timeout or out of memory (not compared) | 17 |
 | known difference | 421 |
@@ -34,7 +34,7 @@ Kaitai test suite and changes of them); they hold no personal data.
 | only Python fails | 0 |
 | Ada exception | 0 |
 | no result | 0 |
-| total | 61305 |
+| total | 62310 |
 
 There is no difference that nothing explains: no input of the classes
 `values differ`, `only Ada fails`, `only Python fails`, `Ada exception` and
@@ -60,7 +60,7 @@ classes of `spec/python/extra` of the tests repository: of their 603 inputs Ada
 parses 383, and the dumps are the same on all of them.
 
 A format whose inputs all fail on both sides tests only what comes before the
-failure: of the 305 formats ten have no input that Ada parses
+failure: of the 310 formats ten have no input that Ada parses
 (`cast_to_top`, whose instance is the type itself one byte further, so that the dump follows it
 until the data end, `eos_exception_bytes`, `eos_exception_sized`, `eos_exception_u4`, whose data
 are made to fail at any length, `valid_fail_contents`, `valid_fail_contents_inst`, `valid_fail_eq_bytes`,
@@ -157,6 +157,10 @@ conditional field. In this run the Ada and the Python parser agree on all 201
 inputs: Ada parses 167 of them, Python the same 167, and 3279 leaves are
 compared (20 of them in the seed).
 
+The five new formats `x_cycle_cut`, `x_cycle_inst`, `x_cycle_inst_a`, `x_cycle_inst_b` and `x_write_cycle` (types that
+contain each other: a late field cut out of bytes, a late parse instance, and a mix of cycles written for
+`--read-write`) agree as well on all 201 inputs of each: Ada parses 125, 104, 114, 83 and 107 of them, Python the same.
+
 ## What the harness found when it was wrong
 
 These are not findings about the backend; they are what the first runs showed
@@ -199,7 +203,7 @@ The unchanged parsers of the same formats gave no difference.
 
 ## Not covered
 
-- Only what the data files of the tests and our 39 formats reach through
+- Only what the data files of the tests and our 44 formats reach through
   changes of bytes. A format whose data fail at once on any change (the ten
   above) is hardly tested. A change that has to be right in several places at
   once (a checksum, a length that is also stored elsewhere) is rarely found.

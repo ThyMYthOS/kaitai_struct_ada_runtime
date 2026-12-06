@@ -656,7 +656,7 @@ and a `u8` that does not fit makes the expression undefined.
 | bytes `==`, `<` | `Byte_Arrays.Equal`, `Byte_Arrays.Compare` |
 | `s.length` | `Strings.Character_Count (Buffer, S, Encoding)`; the size of the slice for an encoding of one byte per character |
 | `x.size` of a repetition | `X_Count` |
-| `_io.size`, `_io.pos`, `_io.eof` | `Size (S)`, `Pos (S)`, `Is_EOF (S)` |
+| `_io.size`, `_io.pos`, `_io.eof` | `Size (S)`, `Pos (S)`, `Is_EOF (S)`; in a value instance of the stream that `Parse` left (see "`_io` in a value instance") |
 | `sizeof<t>`, `_sizeof`, `x._sizeof` | the size in bytes, a constant of the compiler; a begun byte counts as a whole one, and a type or value of dynamic size is an error of the compiler, as in the other targets |
 
 An integer above the largest S64, up to 2**64-1, is not an S64 and takes part in no arithmetic. It is accepted as an
@@ -1069,6 +1069,36 @@ too: the cursor does not hold integers, and a slice has no place in `This` for a
 An instance whose own expressions (`repeat-expr`, `repeat-until`, `valid`, an argument or a size) name the instance
 itself is rejected: the other targets evaluate the property while the list is being built, with the elements up to the
 current one, and here the instance is whole.
+
+### `_io` in a value instance
+
+In a value instance `_io.size`, `_io.pos` and `_io.eof` are those of the stream of the type. The accessor is called
+after `Parse`, so that stream is no longer there. The record of a type that has such an instance holds a copy of the stream as
+it was when `Parse` was done (`Io_End`, set before `Is_Valid`), and the accessors ask it: `Size (This.Io_End)`,
+`Pos (This.Io_End)`, `Is_EOF (This.Io_End)`. The other targets take the stream of the object (Python: `self._io`) and
+ask it when the instance is first used, which is after the parse for a type that nothing in its own `seq` asks them in
+(a value instance is computed once and kept by Python, Java and C++ at the first use).
+
+Two cases would give another number than the other targets and are rejected, with a message that names the instance:
+
+- `_io.pos` and `_io.eof` of a type that is also read in the stream of its parent (a field or parse instance without
+  `size`, also as a case of a `switch-on`). The stream is that of the parent, and the other targets ask it where the
+  parent has got to when the instance is first used; a copy cannot know that. A type with `size` or `size-eos`, and the
+  top-level type, have a stream of their own. `_io.size` is the size of the whole stream everywhere and is always
+  accepted.
+- `_io.pos` and `_io.eof` of a value instance (or of one that it uses) that an expression of the `seq` or of a parse
+  instance of the same type uses. The other targets keep the value of the first use, in the middle of the parse, and the
+  accessor would give the end of it. An instance that only other types use is accepted: they ask it after the parse.
+
+`(c ? a : b)._io` stays rejected (`expr_io_ternary`): the two fields are of different types, so the conditional has no
+type in Ada, and a stream is not a value that the generated code passes around. `a._io.size` of a field is accepted as
+before, in every expression.
+
+The copy is five words. A record of three components (`Io_Size`, `Io_Pos`, `Io_Eof`, set at the end of `Parse`) was
+measured as the other design: it needs 24 bytes against 40, but `Parse` of a type of two `u2` with the three instances
+takes 113 instructions against 68 for the copy (62 without any instance), and an accessor takes the same 13 in both.
+`compiler/diff-formats/x_io_value.ksy` holds all of it, as substreams of a type, of the top-level type, with bits, with
+`if` and with an instance of a nested value.
 
 ## Parameters
 
@@ -2105,7 +2135,7 @@ Where the section was silent, the compiler does the following.
   terminator of more than one byte, a terminator that is included but not
   consumed, a value cut from bytes with both a size and a terminator or
   padding, `contents` with a condition, a field with a condition whose type
-  depends on a value and has no `else`, and expressions that use `_io`.
+  depends on a value and has no `else`, and expressions that use `_io` other than `_io.size`, `_io.pos` and `_io.eof`.
 
 There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file

@@ -198,6 +198,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       provider.nowClass = cs
       try {
         val t2 = new AdaTranslator(provider, this)
+        t2.valueIo = true
         val t = guard(v.path)(t2.translate(v.value))
         var guards = t.guards
         var ub = t.usesBuffer
@@ -1807,6 +1808,46 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case _ => exprKids(e).flatMap(ioAttrsOf)
   }
 
+  /** A value instance of `cs` uses `_io`: the record holds the stream as `Parse` left it, for the accessors */
+  private def valueUsesIo(cs: ClassSpec): Boolean =
+    cs.instances.values.exists {
+      case v: ValueInstanceSpec => (v.value :: v.ifExpr.toList).exists(mentionsIo)
+      case _ => false
+    }
+
+  /** The value instances of `cs` that the expressions name, and those that these name in turn */
+  private def valueNamesIn(cs: ClassSpec, es: List[Ast.expr]): Set[String] = {
+    val seen = mutable.Set[String]()
+    def walk(e: Ast.expr): Unit = e match {
+      case Ast.expr.Name(Ast.identifier(n)) if !n.startsWith("_") =>
+        memberOpt(cs, n) match {
+          case Some(v: ValueInstanceSpec) if seen.add(n) => (v.value :: v.ifExpr.toList).foreach(walk)
+          case _ =>
+        }
+      case _ => exprKids(e).foreach(walk)
+    }
+    es.foreach(walk)
+    seen.toSet
+  }
+
+  /**
+    * `_io.pos` and `_io.eof` of a value instance are what the stream had when `Parse` was done. The other targets take
+    * them where the instance is first asked, which is the same only if the stream is the type's own (the type is the
+    * root or has `size`: a type that is read in the stream of its parent leaves that stream wherever the parent goes
+    * on) and nothing in the type asks the instance before it is done (the other targets keep the first value).
+    */
+  private def checkValueIo(cs: ClassSpec, v: ValueInstanceSpec): Unit = {
+    val own = (v.value :: v.ifExpr.toList).flatMap(ioAttrsOf).toSet
+    if (own.contains("pos") || own.contains("eof")) {
+      val inStream = allClasses.exists(c => useSites(c).exists(u => u.isInstanceOf[UserTypeInstream] && u.classSpec.exists(_.nameAsStr == cs.nameAsStr)))
+      if (inStream)
+        throw new AdaUnsupported(s"`_io.pos` or `_io.eof` in the value instance `${v.id.humanReadable}` of the type `${cs.nameAsStr}`, which is also read in the stream of its parent: the other targets take them where the parent has got to when the instance is first asked, and the record cannot know that")
+      val early = valueNamesIn(cs, cs.seq.toList.flatMap(attrExprs) ++ cs.instances.values.toList.collect { case p: ParseInstanceSpec => p }.flatMap(attrExprs))
+      if (early.contains(v.id.humanReadable))
+        throw new AdaUnsupported(s"`_io.pos` or `_io.eof` in the value instance `${v.id.humanReadable}`, which an expression of the `seq` or of a parse instance of the same type uses: the other targets keep the value of the first use, in the middle of the parse, and the accessor delivers the end of it")
+    }
+  }
+
   /** `_io` is written in the expression */
   private def mentionsIo(e: Ast.expr): Boolean = e match {
     case Ast.expr.Name(Ast.identifier(Identifier.IO)) => true
@@ -3324,7 +3365,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       s"${r.adaName} : $t := ${defaultOf(t)};"
     }
     val depthComp = if (isRecursive(cs)) List("Depth : Natural := 0;") else Nil
-    val comps = List("Is_Valid : Boolean := False;") ++ ioComp ++ orderComp ++ paramComps ++ wholeComps ++ refComps ++ depthComp ++ o.comps.toList
+    val vioComps = if (valueUsesIo(cs)) List(s"Io_End : ${KS}Stream;") else Nil
+    val comps = List("Is_Valid : Boolean := False;") ++ ioComp ++ orderComp ++ paramComps ++ wholeComps ++ refComps ++ depthComp ++ vioComps ++ o.comps.toList
     specB += "   type T is record"
     specB ++= ind(comps, 2)
     specB += "   end record;"
@@ -5963,6 +6005,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   // ---------------------------------------------------------------- instances
 
   private def genValueInstance(cs: ClassSpec, v: ValueInstanceSpec, o: Out): Unit = {
+    val saved = tr.valueIo
+    tr.valueIo = true
+    try {
+      checkValueIo(cs, v)
+      genValueInstanceBody(cs, v, o)
+    } finally tr.valueIo = saved
+  }
+
+  private def genValueInstanceBody(cs: ClassSpec, v: ValueInstanceSpec, o: Out): Unit = {
     val nm = plain(idRaw(v.id))
     val bs = base(idRaw(v.id))
     val rc = RC("S", "", new Scope, v.path)
@@ -6445,8 +6496,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       else Nil
     val declAll = decls.toList ++ sc.decls.toList ++ bit ++ unmod ++ entry
     List(s"procedure Parse ($params) is") ++ ind(declAll) ++ List("begin") ++
-      ind(init ++ all ++ List(s"This.Is_Valid := ${KS}OK (S);")) ++ List("end Parse;")
+      ind(init ++ all ++ valueIoSets(cs) ++ List(s"This.Is_Valid := ${KS}OK (S);")) ++ List("end Parse;")
   }
+
+  /** What `Parse` keeps of its stream for the value instances that use `_io` */
+  private def valueIoSets(cs: ClassSpec): List[String] =
+    if (valueUsesIo(cs)) List("This.Io_End := S;") else Nil
 
   // `Order` is a parameter of Parse when the caller computes it
 }
@@ -6473,7 +6528,7 @@ object AdaClassCompiler extends LanguageCompilerStatic {
     "synchronized", "tagged", "task", "terminate", "then", "type", "until", "use", "when", "while", "with", "xor",
     // names the generated code uses itself
     "t", "parse", "valid", "belongs_to", "next", "has_element", "remaining", "max_depth", "write", "this", "buffer", "s", "order",
-    "is_valid", "io", "deferred",
+    "is_valid", "io", "deferred", "io_end",
     // Standard
     "kaitai", "boolean", "true", "false", "natural", "positive", "integer", "string", "character", "standard"
   )

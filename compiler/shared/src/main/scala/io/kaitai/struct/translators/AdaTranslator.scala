@@ -201,6 +201,8 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   var buffer: Option[String] = Some("Buffer")
   /** Name of the stream, if there is one in the context */
   var io: Option[String] = None
+  /** The expression is the one of a value instance: `_io` is the stream as `Parse` left it, `This.Io_End` */
+  var valueIo: Boolean = false
   /** Codes of values of a user type that are known to be valid */
   var knownValid: Set[String] = Set()
   /** What `_` stands for: Kaitai type and code of the value as stored */
@@ -731,7 +733,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     case Identifier.ROOT => unsupported("`_root` (only `_root._io` is supported)")
     case Identifier.PARENT => unsupported("`_parent` (what a type needs from its parent has to be passed as a parameter)")
     case Identifier.IO =>
-      ATr(io.getOrElse(unsupported("`_io` in a value instance")), 0, Nil, VStream)
+      ATr(io.getOrElse(if (valueIo) thisName + ".Io_End" else unsupported("`_io` in a value instance")), 0, Nil, VStream)
     case Identifier.ITERATOR =>
       iterator match {
         case Some((dt, code)) => fromValue(dt, code, Nil, typed = iteratorTyped)

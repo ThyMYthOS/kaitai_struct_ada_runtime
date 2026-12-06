@@ -24,6 +24,11 @@
   fails. `Kaitai.Streams` has a new procedure `Seek_Or_End`. A negative position still fails. Instances that always read
   something have the same code as before, and so has an instance whose type asks `_io.pos`: it still fails beyond the
   end, because the stream would stand at the end and not at the position that was asked for.
+- **`_io` in a value instance.** `_io.size`, `_io.pos` and `_io.eof` of a value instance are the size, the position and
+  the end of the stream as `Parse` left it: the record of such a type has the component `Io_End`, a copy of the stream
+  (`expr_io_eof`). `_io.pos` and `_io.eof` are rejected where the other targets would give another value: in a type that
+  is also read in the stream of its parent, and in an instance that an expression of the same type uses. Code of
+  types without such an instance does not change.
 - **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
   Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
   its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow

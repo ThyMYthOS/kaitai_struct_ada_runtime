@@ -1801,6 +1801,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     es.exists(walk)
   }
 
+  /** The attributes of `_io` that the expression uses */
+  private def ioAttrsOf(e: Ast.expr): List[String] = e match {
+    case Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.IO)), Ast.identifier(a)) => List(a)
+    case _ => exprKids(e).flatMap(ioAttrsOf)
+  }
+
   /** `_io` is written in the expression */
   private def mentionsIo(e: Ast.expr): Boolean = e match {
     case Ast.expr.Name(Ast.identifier(Identifier.IO)) => true
@@ -1939,7 +1945,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val rcl = rc.copy(s = l, path = p.path)
     val init = if (p.io.isDefined) s"$l := ${KS}Open (Buffer);" else s"$l := S;"
     val posT = T(p.pos.get, rcl, "Pos")
-    val seek = guarded(posT.guards, List(s"${KS}Seek ($l, ${sizeCode(posT)});"), rcl, init = false)
+    val seek = guarded(posT.guards, List(seekPos(l, posT, p, p.dataType, p.cond.repeat != NoRepeat)), rcl, init = false)
     val target = s"This.$nm"
     val reads =
       if (p.cond.repeat != NoRepeat) sliceReadStatements(cs, p, p.dataType, AdaTranslator.fixedElement(p.dataType).get, p.cond.repeat, rcl)
@@ -2437,6 +2443,50 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   private def sizeCode(t: ATr): String =
     if (t.isLiteral && t.lo >= 0 && t.hi < (BigInt(1) << 31)) t.code else s"${KT}To_Size (${t.code})"
+
+  /**
+    * Whether a parse instance of this type can read nothing: a size that is not a positive literal, or a type whose
+    * fields can all be absent. Where it certainly reads something, a position beyond the data fails at the `Seek` or
+    * at the read, the same way; where it may not, the other targets do not look at the position (`seek` is not
+    * checked there, only a read from it fails), and `Seek_Or_End` does the same.
+    */
+  private def mayReadNothing(dt: DataType): Boolean = dt match {
+    case BytesLimitType(Ast.expr.IntNum(n), _, _, _, _) => n <= 0
+    case StrFromBytesType(bt, _, _) => mayReadNothing(bt)
+    case ut: UserTypeFromBytes => mayReadNothing(ut.bytes)
+    case _ => mayBeEmpty(dt)
+  }
+
+  /**
+    * Something that is evaluated after the seek of the parse instance asks `_io.pos` of its stream: an expression of
+    * the instance other than `pos`, or one of a type that is read in that stream. `Seek_Or_End` leaves the stream at
+    * its end where the other targets leave it at the position that was asked for, so such an expression would get
+    * another number there.
+    */
+  private def posObserved(p: ParseInstanceSpec): Boolean = {
+    def asks(es: List[Ast.expr]): Boolean = es.flatMap(ioAttrsOf).contains("pos")
+    def inStream(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserTypeInstream => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(inStream)
+      case _ => Nil
+    }
+    val seen = mutable.Set[String]()
+    def inClass(c: ClassSpec): Boolean =
+      seen.add(c.nameAsStr) && (asks(c.seq.toList.flatMap(attrExprs) ++ c.instances.values.toList.flatMap {
+        case q: ParseInstanceSpec => attrExprs(q)
+        case v: ValueInstanceSpec => v.value :: v.ifExpr.toList
+      }) || (c.seq.toList.map(_.dataType) ++ c.instances.values.toList.collect { case q: ParseInstanceSpec => q.dataType })
+        .flatMap(inStream).exists(inClass))
+    asks(attrExprs(p).filterNot(e => p.pos.exists(_ eq e) || p.cond.ifExpr.exists(_ eq e))) || inStream(p.dataType).exists(inClass)
+  }
+
+  /**
+    * The statement that puts the stream where `pos` of the parse instance `p`, read as the type `dt`, says. Where
+    * the position can be seen afterwards (`posObserved`) the instance keeps `Seek`, which fails beyond the end.
+    */
+  private def seekPos(stream: String, posT: ATr, p: ParseInstanceSpec, dt: DataType, repeated: Boolean = false): String =
+    if ((repeated || mayReadNothing(dt)) && !posObserved(p)) s"${KS}Seek_Or_End ($stream, ${posT.code});"
+    else s"${KS}Seek ($stream, ${sizeCode(posT)});"
 
   private def countCode(t: ATr): String =
     if (t.isLiteral && t.lo >= 0 && t.hi < (BigInt(1) << 31)) t.code
@@ -6181,7 +6231,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     o.pub += ""
     // body
     val posT = T(p.pos.get, rc, "Pos")
-    val seek = guarded(posT.guards, List(s"${KS}Seek (L, ${sizeCode(posT)});"), rc)
+    val seek = guarded(posT.guards, List(seekPos("L", posT, p, dt)), rc)
     val reads = readValue(dt, "Result", rc, defaultTarget = true) ++ p.valid.toList.flatMap(v => validate(v, dt, "Result", rc))
     val init =
       if (rootIo) s"L : ${KS}Stream := ${KS}Open (Buffer);"
@@ -6221,7 +6271,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
       tag("param", "L", "The stream")) ++ List(s"   $openSpec", s"   with Pre => $pre, Post => ${KS}Is_Valid (L, Buffer);", "")
     val posT = T(p.pos.get, rc, "Pos")
-    val seek = guarded(posT.guards, List(s"${KS}Seek (L, ${sizeCode(posT)});"), rc)
+    val seek = guarded(posT.guards, List(seekPos("L", posT, p, p.dataType)), rc)
     val init = List("L := This.Io;")
     val sc = rc.scope
     val bit = if (sc.bit) List(s"Bit : ${KT}U64;") else Nil

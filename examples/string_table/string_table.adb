@@ -24,7 +24,7 @@ is
       is
          L : Kaitai.Streams.Stream := Kaitai.Streams.Open (Buffer, Root_Pool_Window);
       begin
-         Kaitai.Streams.Seek (L, Kaitai.Types.To_Size (Kaitai.Types.S64 (This.Name_Offset)));
+         Kaitai.Streams.Seek_Or_End (L, Kaitai.Types.S64 (This.Name_Offset));
          Kaitai.Streams.Read_Bytes_Term
            (Buffer, L, Term => 0, Include => False, Consume => True, EOS_Error => True, Data => Result);
          if not Kaitai.Strings.Is_Valid (Buffer, Result, Kaitai.Strings.UTF_8) then

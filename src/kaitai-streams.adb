@@ -84,6 +84,16 @@ is
       end if;
    end Seek;
 
+   procedure Seek_Or_End (S : in out Stream; To : S64) is
+   begin
+      if S.State = Success and then To >= 0 then
+         S.Unread := 0;
+         S.Next := S.First + Length'Min (To_Size (To), S.Last - S.First + 1);
+      else
+         Run_Out (S);
+      end if;
+   end Seek_Or_End;
+
    procedure Skip (S : in out Stream; Count : Length) is
    begin
       if Available (S, Count) then

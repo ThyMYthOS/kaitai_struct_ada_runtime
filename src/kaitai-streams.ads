@@ -156,6 +156,23 @@ is
                    and then Bits_Left (S) = Bits_Left (S'Old)
                    and then Status (S) = (if OK (S'Old) then End_Of_Stream else Status (S'Old)));
 
+   --  Move to the position To, counted from the start of the stream, or to the end if To is beyond it.  Nothing
+   --  fails because of a position beyond the end: the other targets of Kaitai Struct do not look at it when they
+   --  seek, only a read from there fails, so an instance that reads nothing succeeds at such a position.  Fails
+   --  with End_Of_Stream if To is negative, where the other targets raise an error.
+   procedure Seek_Or_End (S : in out Stream; To : S64)
+   with
+     Inline,
+     Post =>
+       Same_Window (S'Old, S)
+       and then (if OK (S'Old) and then To >= 0
+                 then OK (S) and then Pos (S) = Length'Min (To_Size (To), Size (S)) and then Bits_Left (S) = 0
+                 else
+                   not OK (S)
+                   and then Pos (S) = Pos (S'Old)
+                   and then Bits_Left (S) = Bits_Left (S'Old)
+                   and then Status (S) = (if OK (S'Old) then End_Of_Stream else Status (S'Old)));
+
    --  Move on by Count bytes.  Fails with End_Of_Stream if fewer are left.
    procedure Skip (S : in out Stream; Count : Length)
    with Inline, Post => Consumed (S'Old, S, Count);

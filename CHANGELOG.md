@@ -18,6 +18,12 @@
   leads to the three. The CI keeps it as the artifact `documentation` of every run and says on the page of the run
   what GNATdoc reports; the workflow `pages.yml` publishes the documentation of `main` as the GitHub Pages site of the
   repository.
+- **Parse instances that read nothing, beyond the end of the data.** A parse instance of a single value that can read
+  nothing (`size: 0`, `size: len` with a length of zero, a type whose fields are all absent) at a position at the end of
+  the data or beyond it no longer fails: the other targets do not look at the position of a seek, only a read from it
+  fails. `Kaitai.Streams` has a new procedure `Seek_Or_End`. A negative position still fails. Instances that always read
+  something have the same code as before, and so has an instance whose type asks `_io.pos`: it still fails beyond the
+  end, because the stream would stand at the end and not at the position that was asked for.
 - **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
   Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
   its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow

@@ -908,6 +908,25 @@ with
 Asking twice parses twice. The caller keeps the result if it needs it again.
 `io: _root._io` is a stream over the whole buffer, `Open (Buffer)`.
 
+A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
+checked there, and `read_bytes (0)` and a type that reads nothing succeed). The procedure of an instance that can read
+nothing (a `size` that is not a positive literal, `size-eos`, a type whose fields can all be absent) puts the stream
+there with `Kaitai.Streams.Seek_Or_End (L, Position)`, which goes to the end if the position is beyond it and fails only
+if it is negative, where the other targets raise an error. A read from the end fails with `End_Of_Stream` as before.
+An instance that certainly reads something (an integer, a `size` that is a positive literal, a type with a field that is
+always there) keeps `Seek`, which fails at once: the read would fail at the same place with the same reason. The
+instance that `Parse` keeps (see below) and the `X_Open` of an instance in a cycle follow the same rule, and so does a
+kept instance with `repeat`, whose count may be zero. Measured on the procedure of an instance with `size: len`
+(Valgrind, `-O2 -gnatn`, checks left out, instructions per call): 60 with `Seek` and 60 with `Seek_Or_End` for a `pos`
+that is a `u2`, 67 and 65 for one that is an `s2`; an instance that reads something has the same code as before.
+(`compiler/diff-formats/x_inst_beyond.ksy`, `x_inst_beyond_neg.ksy`.)
+
+`Seek_Or_End` leaves the stream at its end, where the other targets leave it at the position that was asked for. That
+is the same for everything but `_io.pos`. An instance whose type, or a type that is read in the same stream within it,
+asks `_io.pos` therefore keeps `Seek` also where it can read nothing, and fails beyond the end of the data where the
+other targets succeed: a failure rather than another number (`compiler/diff-formats/x_inst_beyond_pos.ksy`, the known
+difference `position-beyond-end-observed` of `scripts/diff-python.sh`).
+
 #### The window of a field as `io`
 
 `io: X._io` and `io: _root.X._io` read an instance from the stream that the field `X` of a type was parsed from, that
@@ -1035,8 +1054,8 @@ A position beyond the end of the data is not an error in the other targets, only
 checked, and `read_bytes (0)` and a loop that reads nothing succeed there). The procedure puts the stream at the end then
 (`Length'Min (pos, Size (S))`), so that a read fails with `End_Of_Stream` and a repetition that reads nothing succeeds, as
 there. A negative position fails in the other targets (`seek` raises) and here it is the end of the data too, which
-differs where nothing is read. (An instance of a single value, `size: 0` at such a position, still fails with
-`End_Of_Stream` in `Seek`; that is as before.)
+differs where nothing is read. (An instance of a single value that can read nothing, `size: 0` at such a position,
+succeeds as well; there a negative position fails, as in the other targets.)
 
 **An instance that an expression of the `seq` needs** is read by `Parse` where it is first needed and kept in `This` (see
 above). With `repeat` it is kept if its elements are integers, enumerations or booleans of a fixed size and the repetition is
@@ -1948,7 +1967,9 @@ Where the rules above are silent, the compiler does the following.
 - A type that contains itself, or is part of a cycle of types, can be nested only up to a fixed depth.
 - A failure is not an exception. It is the status of the stream.
 - `contents` fields are checked but not stored.
-- Seeking beyond the end of the stream fails at once, not at the next read.
+- Seeking beyond the end of the stream fails at once, not at the next read, where the instance certainly reads something
+  (the read would fail at the same place); an instance that can read nothing succeeds there, as in the other targets
+  (see "Instances").
 - Repetitions are not arrays. They are walked with a cursor or read by
   index.
 - An expression that overflows 64 bits makes the stream fail with

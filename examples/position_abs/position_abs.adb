@@ -32,7 +32,7 @@ is
    is
       L : Kaitai.Streams.Stream := This.Io;
    begin
-      Kaitai.Streams.Seek (L, Kaitai.Types.To_Size (Kaitai.Types.S64 (This.Index_Offset)));
+      Kaitai.Streams.Seek_Or_End (L, Kaitai.Types.S64 (This.Index_Offset));
       Index_Obj_Type.Parse (Result, Buffer, L);
       Outcome := Kaitai.Streams.Status (L);
    end Index;

@@ -33,6 +33,12 @@
   count that `Kaitai.Strings` has for them, and encodes literals in them (four bytes for each character). A string in
   UTF-32 that is not made of whole groups of four bytes, holds a surrogate or a value above U+10FFFF fails, as in
   Python. `.to_i` of such a string is rejected, as for UTF-16.
+- **String literals in Shift_JIS and IBM437.** `s == "こんにちは"` of a string in Shift_JIS, and `s == "░▒▓"` of one
+  in IBM437, compile to a comparison of bytes: the compiler encodes the literal with the Java it runs in, for the
+  characters that Java and Python map to the same bytes (checked for all one- and two-byte sequences). The library has
+  no table of either encoding. A literal with the yen sign, the overline, U+2014 or U+2015, or with a character that the
+  encoding lacks, is rejected, as are the order and `.length` of such strings (`valid_eq_str_encodings` is generated).
+  Bytes of a field that are not a character of the encoding are still accepted where Python refuses them.
 - **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
   Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
   its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow

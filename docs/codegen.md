@@ -1937,8 +1937,9 @@ Where the rules above are silent, the compiler does the following.
   a string has one encoding. A literal of printable ASCII is compared with `Strings.Equal_Literal`. Any other literal
   is encoded by the compiler into the bytes of the encoding of the string it is compared with, and compared with
   `Byte_Arrays.Equal (Buffer, X, (16#C2#, 16#A3#))`. The compiler encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE,
-  UTF-16BE (a character beyond U+FFFF as a surrogate pair), UTF-32LE and UTF-32BE; in any other encoding it encodes the ASCII characters and
-  rejects a literal with any other character. A character that the encoding cannot hold (an accented letter in an
+  UTF-16BE (a character beyond U+FFFF as a surrogate pair), UTF-32LE and UTF-32BE, and with the character sets of its
+  Java Shift_JIS and IBM437 (see the next item); in any other encoding it encodes the ASCII characters and rejects a
+  literal with any other character. A character that the encoding cannot hold (an accented letter in an
   ASCII string) is rejected as well, and so is a literal that is not valid text. Two strings are compared if they are
   in the same encoding, or both in ASCII or UTF-8. The ordering `<`, `<=`, `>`, `>=` of strings (also `valid` with `min`
   and `max`) is `Byte_Arrays.Compare (…) = Less` and the like, for strings in ASCII, UTF-8 and ISO-8859-1, where the order of
@@ -1946,6 +1947,22 @@ Where the rules above are silent, the compiler does the following.
   UTF-16 or UTF-32 and the comparison of strings in different encodings are rejected, as is `.length` of a string in
   Shift_JIS, Big5 or EUC-KR, whose characters the library cannot count. The `.length` of a literal counts characters,
   not UTF-16 units.
+- A literal in Shift_JIS or IBM437 is encoded by the compiler with the character set of the Java that it runs in, and
+  compared as bytes, without a table in the library. That is the comparison of the strings of Python, because both
+  character sets give each character from one sequence of bytes only (the Python codecs `shift_jis` and `cp437` decode
+  7,070 sequences of Shift_JIS to as many different characters, and the 256 bytes of IBM437 to 256 characters), and a
+  string in the field that Python can decode is equal to the literal exactly when its bytes are those of the literal.
+  The compiler compared the tables of Python and Java for every sequence of one and two bytes and for every character
+  that Java can encode (`compiler/diff-formats/x_str_sjis_437.ksy` has the cases, `compiler/rejected/str_sjis_*.ksy` the
+  refused ones). They agree except for 0x815C, which is U+2015 in Python and U+2014 in Java, and for the yen sign U+00A5
+  and the overline U+203E, which Java encodes as the bytes 0x5C and 0x7E of the backslash and the tilde. A literal with
+  one of these three characters, and a character that the character set does not have, is rejected. What stays
+  different from Python is the field, not the literal: bytes that are no character of the encoding fail in Python and
+  are accepted here, as in every encoding of one byte per character that Kaitai Struct knows (`encoding-not-checked`
+  of `scripts/diff-python.sh`). The order `<`, `>` and the `.length` of such strings, the comparison with a string in
+  another encoding and `.to_s` of bytes would need the table of the encoding in the library (Shift_JIS: about 7,070
+  characters, at least 28 KB as four-byte entries and more with an index; IBM437: the 128 characters above ASCII,
+  512 bytes) and are rejected (`expr_str_encodings` stays rejected for the three of them).
 - `"text".to_i` and `"text".to_i(base)` of a literal are computed by the compiler: the number, or, where the text is
   not a number in that base (`"9173abc".to_i`), no value, which every target reports as a conversion error. Here the
   expression is never defined, so an instance has `Has_X` that is `False`. A text that the targets read differently

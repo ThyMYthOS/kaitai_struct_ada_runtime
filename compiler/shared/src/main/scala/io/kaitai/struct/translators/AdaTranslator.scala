@@ -1584,7 +1584,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     */
   def encodeLiteral(lit: String, enc: String): List[Int] = {
     val cps = codePoints(lit)
-    def cannot(): Nothing = unsupported(s"string literal with a character that a string in $enc cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE, UTF-16BE, UTF-32LE and UTF-32BE, and for other encodings only ASCII characters)")
+    def cannot(): Nothing = unsupported(s"string literal with a character that a string in $enc cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE, UTF-16BE, UTF-32LE, UTF-32BE, Shift_JIS and IBM437, and for other encodings only ASCII characters)")
     enc.toUpperCase match {
       case "ASCII" | "US-ASCII" =>
         cps.map(c => if (c < 128) c else cannot())
@@ -1608,8 +1608,43 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           val b = List(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, 0)
           if (u == "UTF-32LE") b else b.reverse
         }
+      case "SHIFT_JIS" => jvmEncode(enc, "Shift_JIS", cps, Set(0x2014), cannot)
+      case "IBM437" => jvmEncode(enc, "IBM437", cps, Set(), cannot)
       case _ =>
         cps.map(c => if (c < 128) c else cannot())
+    }
+  }
+
+  /**
+    * The bytes of `cps` in a character set that the JVM has, for an encoding whose strings are equal exactly when
+    * their bytes are: the decoding of the other targets (the codecs `shift_jis` and `cp437` of Python) gives each
+    * character from one sequence of bytes only, and the JVM maps every character to that sequence (compared for every
+    * one- and two-byte sequence and every code point, see docs/codegen.md). A character is refused if it is not in
+    * the set, if the JVM does not decode its bytes to it again (U+00A5 and U+203E become 0x5C and 0x7E in Shift_JIS,
+    * which are other characters), and if it is in `differs`, the characters that the two tables map differently
+    * (U+2014: the JVM puts it at 0x815C, Python has U+2015 there).
+    */
+  private def jvmEncode(enc: String, javaName: String, cps: List[Int], differs: Set[Int], cannot: () => Nothing): List[Int] = {
+    val cs = try java.nio.charset.Charset.forName(javaName) catch {
+      case _: Exception => unsupported(s"string literal in $enc: this Java has no character set $javaName to encode it with")
+    }
+    cps.flatMap { c =>
+      if (differs.contains(c)) cannot()
+      val s = new String(Character.toChars(c))
+      val encoder = cs.newEncoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+      val bytes = try {
+        val bb = encoder.encode(java.nio.CharBuffer.wrap(s))
+        val a = new Array[Byte](bb.remaining())
+        bb.get(a)
+        a
+      } catch { case _: java.nio.charset.CharacterCodingException => cannot() }
+      val decoder = cs.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+      val back = try decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString
+        catch { case _: java.nio.charset.CharacterCodingException => cannot() }
+      if (back != s) cannot()
+      bytes.toList.map(_ & 0xFF)
     }
   }
 

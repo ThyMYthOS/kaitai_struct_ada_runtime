@@ -1,24 +1,20 @@
 with Arithmetic_Tests;
+with Bits_Arith_Tests;
 with Bits_Tests;
 with Byte_Arrays_Tests;
 with Decoding_Tests;
-with Examples_Tests;
 with Extras_Tests;
 with Float_Arithmetic_Tests;
 with Foreign_Tests;
-with Prefixed_Tests;
 with Processing_Tests;
 with Sample_Parser_Tests;
-with Showcase_Tests;
 with Streams_Tests;
 with Strings_Tests;
 with Substreams_Tests;
-with Test_Support;
-with Write_Model_Tests;
 with Writers_Tests;
 with Zlib_Tests;
 
-procedure All_Tests is
+procedure Tests_Part_1 is
 begin
    Decoding_Tests.Run;
    Streams_Tests.Run;
@@ -30,13 +26,9 @@ begin
    Zlib_Tests.Run;
    Arithmetic_Tests.Run;
    Float_Arithmetic_Tests.Run;
+   Bits_Arith_Tests.Run;
    Sample_Parser_Tests.Run;
-   Examples_Tests.Run;
-   Showcase_Tests.Run;
    Extras_Tests.Run;
    Foreign_Tests.Run;
-   Prefixed_Tests.Run;
    Writers_Tests.Run;
-   Write_Model_Tests.Run;
-   Test_Support.Summary;
-end All_Tests;
+end Tests_Part_1;

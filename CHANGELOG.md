@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **All tests run on the simulated STM32F4.** The flash of the board (1 MiB) was full with the embedded run-time
+  library, so the 17 test packages added since had run only on the development machine. The tests are now split into
+  three parts (`Tests_Part_1` to `Tests_Part_3` in `tests/src/`, which now has all test packages except
+  `tests/host/files_tests`), and `tests/target/run.sh` builds and runs one program for each part. Each uses at most
+  64 percent of the flash with the embedded run-time library. It prints the use of the flash, fails if a program
+  needs more than 1 MiB (the linker does not check the initial values of the variables; the old single program
+  needed 1052208 bytes), and prints the sum of the checks of the programs (19079, those of the host program
+  without the 15 of `files_tests`). `scripts/check.sh test` fails if a test package is in no part.
 - **Documentation as HTML.** `DOC_HTML=DIR scripts/check.sh doc` also writes the documentation that GNATdoc makes
   of the library, the file streams and the parsers under `examples/` to `DIR` as HTML, with an `index.html` that
   leads to the three. The CI keeps it as the artifact `documentation` of every run and says on the page of the run

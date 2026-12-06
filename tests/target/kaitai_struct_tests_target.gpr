@@ -1,7 +1,11 @@
 with "kaitai_struct.gpr";
 with "../../kaitai_style.gpr";
 
---  The tests of ../src for an STM32F4 (Cortex-M4), to be run in Renode.
+--  The tests of ../src for an STM32F4 (Cortex-M4), to be run in Renode: every
+--  test package of the library except those that need a file system
+--  (../host/files_tests).  The embedded run-time library leaves little of the
+--  1 MiB flash of the board, so the tests are split into the parts that
+--  ../src/tests_part_*.ads run, and each part is a program of its own.
 --
 --  RTS selects the run-time library.  "light-stm32f4" is the profile the
 --  core of the library has to run on.
@@ -17,7 +21,7 @@ project Kaitai_Struct_Tests_Target is
    for Object_Dir use "obj/" & RTS;
    for Create_Missing_Dirs use "True";
    for Exec_Dir use "bin/" & RTS;
-   for Main use ("target_tests_main.adb");
+   for Main use ("target_tests_1.adb", "target_tests_2.adb", "target_tests_3.adb");
 
    package Compiler is
       --  -gnatw.X: on a light run-time library every possible check failure

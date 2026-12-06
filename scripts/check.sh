@@ -6,13 +6,16 @@
 #   format   all sources are formatted with gnatformat
 #   build    the library builds without warnings, with checks enabled and
 #            without, and under the restrictions of a light run-time library
-#   test     the tests pass on the development machine
+#   test     the tests pass on the development machine, and every test
+#            package is run by a part of the tests that the programs for the
+#            simulated microcontroller run too
 #   fuzz     the parsers under examples/ survive input changed at random,
 #            with run-time checks on and contracts executed
 #   prove    GNATprove proves all checks of the library and of the parsers
 #            that use it: the sample parser and those under examples/
 #   target   the tests pass on a simulated STM32F4, with a light and an
-#            embedded run-time library
+#            embedded run-time library: all but those that need a file
+#            system, in several programs that each fit the flash
 #   bench    the benchmarks build and their checksums agree
 #   doc      every declaration in a visible part of the library and of the
 #            parsers under examples/ has a documentation comment, and so has
@@ -39,6 +42,21 @@ step_build() {
 }
 
 step_test() {
+   # A test package that no part runs would be run nowhere, and one in tests/host
+   # would be left out of the programs for the microcontroller
+   for spec in tests/src/*_tests.ads tests/host/*_tests.ads; do
+      unit=$(basename "$spec" .ads)
+      case $spec in
+         tests/host/files_tests.ads) runner=tests/host/tests_main.adb ;;
+         tests/host/*)
+            echo "$spec: tests/host is for what needs the host; move the package to tests/src" >&2
+            exit 1
+            ;;
+         *) runner="tests/src/tests_part_*.adb" ;;
+      esac
+      # shellcheck disable=SC2086
+      grep -qi "^with $unit;" $runner || { echo "$unit is not run by $runner" >&2; exit 1; }
+   done
    (cd tests && alr -n build -- -cargs -gnatwe && ./bin/tests_main)
 }
 

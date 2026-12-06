@@ -151,8 +151,8 @@ compiler is distributed under the GPL, version 3 or later, as upstream is.
 | `compiler/` | the backend for the Kaitai Struct compiler |
 | `examples/` | descriptions with the parsers generated from them |
 | `docs/codegen.md` | the rules generated code follows |
-| `tests/` | tests for the development machine, and a fuzz program for the parsers |
-| `tests/target/` | the same tests for a simulated STM32F4 |
+| `tests/` | the tests, run on the development machine, and a fuzz program for the parsers |
+| `tests/target/` | the programs that run the same tests on a simulated STM32F4 |
 | `bench/` | measurements that back design decisions |
 | `scripts/` | toolchain installation, checks, simulator, compiler build |
 | `kaitai_style.gpr` | coding style shared by all projects |
@@ -173,12 +173,28 @@ scripts/check.sh prove    # a single step
 |---|---|
 | `format` | sources are formatted with `gnatformat` |
 | `build` | the library builds without warnings in all configurations |
-| `test` | the tests pass on the development machine |
+| `test` | the tests pass on the development machine, and every test package is run by a part of the tests that the programs for the STM32F4 run too |
 | `fuzz` | the parsers survive input changed at random, with checks on and contracts executed |
 | `prove` | GNATprove proves all checks of the library and of the parsers under `examples/` |
-| `target` | the tests pass on a simulated STM32F4 with a light and an embedded run-time library |
+| `target` | the tests pass on a simulated STM32F4 with a light and an embedded run-time library, in three programs that each fit the flash |
 | `bench` | the benchmarks build and agree on their results |
 | `doc` | GNATdoc finds a documentation comment for every declaration that a user of the library or of a generated parser sees |
+
+### Tests
+
+All test packages are in `tests/src/`, except those that need the host: `tests/host/files_tests` (it needs a file
+system), the fuzz program and `tests/host/tests_main`, the program for the development machine. The packages are
+run by three procedures, `Tests_Part_1`, `Tests_Part_2` and `Tests_Part_3`. `tests_main` runs all three and
+`files_tests`. On the simulated STM32F4, `tests/target/run.sh` builds one program for each part
+(`tests/target/src/target_tests_*.adb`) and runs it in Renode. The embedded run-time library leaves little of the
+1 MiB flash of the board, so no program could hold all tests. Now each program uses between 55 and 64 percent of the
+flash with the embedded run-time library and fewer with the light one. `run.sh` prints the use of the flash, the
+instructions and the checks of each program and the sum of the checks, which is that of the host program without
+those of `files_tests`; it fails if a program does not print `PASSED` or needs more than the flash. A new test
+package goes into `tests/src/`, and its `Run` into the part with the most room. `scripts/check.sh test` fails if
+a package `*_tests` is in no part. When no part has room, a new part needs a procedure `Tests_Part_N`, a program
+`target_tests_N.adb` with its entry in `Main` of `tests/target/kaitai_struct_tests_target.gpr`, and a call in
+`tests_main`.
 
 A second CI job builds the compiler and checks that `examples/` is what it
 generates. The CI keeps the answers of the provers from run to run; once a

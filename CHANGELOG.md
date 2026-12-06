@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
+  Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
+  its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow
+  `release.yml` runs it when a release is published, checks that the compiler from the archive generates the parsers
+  under `examples/` and that the crate from the archive builds, and attaches the files.
+
 ## 0.4.0 (2026-12-06)
 
 The compiler backend generates casts, parameters of a user type that are kept as a whole, parse instances that read

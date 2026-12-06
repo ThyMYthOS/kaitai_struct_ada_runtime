@@ -137,6 +137,12 @@ scripts/run-kaitai-suite.sh           # the tests of the Kaitai Struct test suit
 what the script does, the same steps by hand) and lists what is supported and
 what is rejected.
 
+A release has the built compiler as a file (`kaitai-struct-compiler-ada-VERSION.zip`,
+which needs only Java) and the crate as an archive with its manifest for an
+Alire index; `scripts/package-release.sh` makes them, and the workflow
+`release.yml` checks them and attaches them when a release is published. The
+compiler is distributed under the GPL, version 3 or later, as upstream is.
+
 ## Layout
 
 | Path | Content |

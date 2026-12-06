@@ -1,0 +1,99 @@
+name: Release files
+
+# Attach to a release what a user needs without building anything from this
+# repository: the Kaitai Struct compiler with the Ada backend, and the crate
+# as an archive with its manifest for an Alire index.
+# scripts/package-release.sh makes the files; this workflow checks them and
+# uploads them.  It runs when a release is published, and by hand for a tag,
+# with or without the upload.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release
+        required: true
+      upload:
+        description: Attach the files to the release of that tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      # A tag from before this workflow has no scripts/package-release.sh; it
+      # is taken from the default branch then.  The archive of the crate is
+      # made from the commit, so the file does not get into it.
+      - name: Take the packaging script from the default branch if the tag has none
+        run: |
+          if [ ! -f scripts/package-release.sh ]; then
+             git fetch --depth 1 origin "${{ github.event.repository.default_branch }}"
+             git show FETCH_HEAD:scripts/package-release.sh > scripts/package-release.sh
+             chmod +x scripts/package-release.sh
+          fi
+
+      - name: Cache toolchain
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/bin/alr
+            ~/.local/bin/renode
+            ~/.local/share/alire
+            ~/.local/share/renode
+            ~/.alire
+            ~/.config/alire
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-toolchain.sh', '**/alire.toml') }}
+
+      - name: Install toolchain
+        run: scripts/install-toolchain.sh
+
+      - name: Cache compiler
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/kaitai_struct_compiler
+            ~/.cache/coursier
+            ~/.ivy2
+            ~/.sbt
+          key: compiler-${{ runner.os }}-${{ hashFiles('compiler/shared/**', 'compiler/upstream.patch', 'scripts/build-compiler.sh') }}
+          restore-keys: |
+            compiler-${{ runner.os }}-
+
+      - name: Make the files
+        run: scripts/package-release.sh "$TAG" "$RUNNER_TEMP/release"
+
+      # The compiler from the archive, unpacked somewhere else, generates the
+      # parsers under examples/ as they are committed.
+      - name: The packaged compiler generates the examples
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP/release/kaitai-struct-compiler-ada-$TAG.zip" -d "$RUNNER_TEMP/unpacked"
+          KSC="$RUNNER_TEMP/unpacked/kaitai-struct-compiler-ada-$TAG/bin/kaitai-struct-compiler" \
+             scripts/generate-examples.sh --check
+
+      - name: The packaged crate builds
+        run: |
+          tar -xzf "$RUNNER_TEMP/release/kaitai_struct-$TAG.tgz" -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/kaitai_struct-$TAG"
+          alr -n build
+
+      - name: Sums
+        run: cat "$RUNNER_TEMP/release/SHA512SUMS"
+
+      - name: Attach the files to the release
+        if: github.event_name == 'release' || inputs.upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/release/* --clobber

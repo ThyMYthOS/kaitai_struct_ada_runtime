@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.5.0 (2026-12-06)
 
 The compiler backend writes late fields of types that contain each other, generates parse instances that read

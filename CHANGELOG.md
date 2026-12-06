@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.4.0 (2026-12-06)
 
 The compiler backend generates casts, parameters of a user type that are kept as a whole, parse instances that read

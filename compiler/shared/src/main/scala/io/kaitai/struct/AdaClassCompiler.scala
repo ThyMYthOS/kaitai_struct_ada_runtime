@@ -731,7 +731,22 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** None if the use can be made when the value is asked for, instead of being kept; otherwise why it cannot */
   private def deferReason(e: TEdge): Option[String] = e.kind match {
     case ERep => None
-    case EInst => Some("it is a parse instance")
+    case EInst =>
+      e.attr.get match {
+        case p: ParseInstanceSpec =>
+          if (p.cond.repeat != NoRepeat) Some("it is a parse instance with `repeat`: the cursor over its elements is declared with the type")
+          else if (p.pos.isEmpty) Some("it is a parse instance without `pos`")
+          else if (AdaTranslator.hasProcess(p.dataType)) Some("it is a parse instance with `process`")
+          else if (p.valid.isDefined) Some("it is a parse instance with `valid`: the check reads the fields of the type that has it")
+          else if (p.io.isDefined) Some("it is a parse instance with `io`: the stream of another field or of the root is not the one that the operation of `Deferred` is given")
+          else if (!p.dataType.isInstanceOf[UserType] || p.dataType.isInstanceOf[SwitchType]) Some("it is a parse instance that is not of a user type, or whose type depends on a value")
+          else if (cycleWorld.exists(c => outsideExprs(c).exists(x => mentionsMember(x, e.id, c eq e.from))))
+            Some("it is a parse instance that an expression reads (or a member of it): `Parse` parses it once and keeps it")
+          else if (p.dataType.asInstanceOf[UserType].args.nonEmpty || needsFromOutside(e.to))
+            Some(s"it is a parse instance whose type ${e.to.nameAsStr} needs arguments or values from `_parent` or `_root`")
+          else None
+        case _ => Some("it is a parse instance")
+      }
     case EParam => Some("it is a parameter of a user type, which is not supported")
     case ESwitch => Some("its type depends on a value (`switch-on`)")
     case EHeld =>
@@ -814,11 +829,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         else {
           val comp = comps.head
           val in = comp.toSet
-          val cyc = g.filter(x => in(x._1) && in(x._2)).flatMap(_._3).sortBy(_.sortKey)
+          // a parse instance is chosen only where no field is
+          val cyc = g.filter(x => in(x._1) && in(x._2)).flatMap(_._3).sortBy(e => (if (e.kind == EInst) 1 else 0, e.sortKey))
           cyc.find(deferReason(_).isEmpty) match {
             case Some(e) =>
               converted += e.key
-              why(e.key) = s"The ${say(comp)} ${if (unit) "use" else "contain"} each other. This is the first field with an `if` in the cycle that no expression reads (the types taken in the order of their names, the fields in the order of `seq`)"
+              why(e.key) = s"The ${say(comp)} ${if (unit) "use" else "contain"} each other. This is the first " +
+                (if (e.kind == EInst) "use in the cycle that can be made when it is asked for, a parse instance, which Parse does not read anyway"
+                 else "field with an `if` in the cycle that no expression reads") + " (the types taken in the order of their names, the fields in the order of `seq`)"
               g = g.filterNot(_._3.exists(_.key == e.key))
             case None =>
               val reasons = cyc.map(e => s"`${edgeWhere(e)}`: ${deferReason(e).get}").distinct.mkString("; ")
@@ -923,7 +941,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // the descriptions whose late parts are in a child package: a part whose type is in another description
     val keyed = edges.map(e => e.key -> e).toMap
     val home = (late ++ converted).flatMap(k => keyed.get(k)).filter(e => classFile(e.from) != classFile(e.to)).map(e => classFile(e.from)).toSet
-    Cycles(late.toSet, converted.toSet, why.toMap, levels.toSet, levelEdges.toMap, unitOrder.toList, home, sccOf)
+    // a parse instance that is parsed late is not read by `Parse`, but a value that is walked through it nests as deep as
+    // one that `Parse` reads, so the types are one group, and the nesting is bounded by `Depth`
+    val groupEdges = parseEdges ++ edges.filter(e => e.kind == EInst && converted(e.key))
+    val adjG = groupEdges.groupBy(_.from.nameAsStr).map(kv => kv._1 -> kv._2.map(_.to.nameAsStr).distinct.sorted)
+    val groups = components(names, n => adjG.getOrElse(n, Nil)).filter(_.size > 1)
+    val sccFinal = groups.zipWithIndex.flatMap { case (c, i) => c.map(_ -> i) }.toMap
+    Cycles(late.toSet, converted.toSet, why.toMap, levels.toSet, levelEdges.toMap, unitOrder.toList, home, sccFinal)
   }
 
   /** The classes in the order in which their packages are declared: the descriptions each after those it uses, in each the nested types before the type */
@@ -3143,7 +3167,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val composedWrite = config.readWrite && cs.name.size > 1 && deferredWrite(cs)
     val childWrite = config.readWrite && isTop && deferredWrite(cs) && lateInChild
     val afterWrite = config.readWrite && isTop && deferredWrite(cs) && !lateInChild
-    val writeVariant = if (writeHasDepth(cs)) s",\n     Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)})" else ""
+    val writeVariant = if (parseLoops(cs)) s",\n     Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)})" else ""
     val (writeSegments, writeComposition) = if (composedWrite) writePieces(cs, o) else (Nil, Nil)
     if (composedWrite || childWrite) {
       val oq = lateQual(cs)
@@ -6117,6 +6141,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       genRepeatCursor(cs, p, dt, p.cond.repeat, pre, if (p.cond.ifExpr.isDefined) Some(hasNm(bs)) else None, comment, o, rc.copy(s = "S"), inst = true, rootIo = rootIo)
       return
     }
+    if (isConverted(cs, p)) {
+      genLateInstance(cs, p, o, rc, pre, if (p.cond.ifExpr.isDefined) Some(hasNm(bs)) else None, belongsOk)
+      return
+    }
     val post = dt match {
       case ut: UserType =>
         val pkg = userPkg(ut); opTypes += "Status_Kind"
@@ -6166,6 +6194,72 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val text = bodyStmts.mkString("\n")
     val unref = if (text.contains("This")) Nil else List("pragma Warnings (Off, This);")
     o.bodyAfter ++= List(s"$spec is") ++ ind(List(init) ++ sc.decls.toList ++ bit ++ unref) ++ List("begin") ++ ind(bodyStmts) ++ List(s"end $nm;", "")
+  }
+
+  /**
+    * A parse instance of a type that contains the type that has it: the types would need each other declared first.
+    * `Parse` does not read an instance, so the procedure that parses it moves to the package `Deferred`, after both
+    * types. What it needs from this type, the stream at the position that `pos` gives, a procedure here computes
+    * (`X_Open`): `pos` may read the fields of the type, which the package `Deferred` cannot see.
+    */
+  private def genLateInstance(cs: ClassSpec, p: ParseInstanceSpec, o: Out, rc: RC, pre: String, hasName: Option[String], belongsOk: Boolean): Unit = {
+    val nm = plain(idRaw(p.id))
+    val bs = base(idRaw(p.id))
+    val k = idRaw(p.id)
+    val ut = p.dataType.asInstanceOf[UserType]
+    val y = ut.classSpec.get
+    val oq = lateQual(cs)
+    val yq = lateQual(y)
+    val deep = sameCycle(cs, y)
+    if (!lateInChildOf(cs)) opTypes += "Status_Kind"
+    val openNm = s"${bs}_Open"
+    val openSpec = s"procedure $openNm (This : T; Buffer : ${KT}Bytes; L : out ${KS}Stream)"
+    o.pub ++= ind(describe(List(s"The stream of the instance ${q(k)}, positioned where its `pos` says"), DocSpec.EMPTY,
+      List("The operation of the package Deferred that parses the instance needs it, since it cannot see the private part of this package",
+        "If `pos` is not a position the stream has failed")) ++
+      tag("param", "This", "The value that has the instance") ++
+      tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      tag("param", "L", "The stream")) ++ List(s"   $openSpec", s"   with Pre => $pre, Post => ${KS}Is_Valid (L, Buffer);", "")
+    val posT = T(p.pos.get, rc, "Pos")
+    val seek = guarded(posT.guards, List(s"${KS}Seek (L, ${sizeCode(posT)});"), rc)
+    val init = List("L := This.Io;")
+    val sc = rc.scope
+    val bit = if (sc.bit) List(s"Bit : ${KT}U64;") else Nil
+    val stmts = init ++ seek
+    val text = stmts.mkString("\n")
+    val unref = (if (text.contains("This")) Nil else List("pragma Warnings (Off, This);")) ++
+      (if (text.contains("Buffer")) Nil else List("pragma Warnings (Off, Buffer);"))
+    o.bodyAfter ++= List(s"$openSpec is") ++ ind(sc.decls.toList ++ bit ++ unref) ++ List("begin") ++ ind(stmts) ++ List(s"end $openNm;", "")
+    // the parts of the package Deferred
+    if (!lateDirect(cs) && deep && !o.depthExported) {
+      o.depthExported = true
+      o.pub ++= ind(render(List(P("How many levels of nesting are left below This. The operations of the package Deferred pass it on, reduced by one, to the parsers that they call"))) ++ List(
+        "function Depth (This : T) return Natural", "with Pre => Valid (This);", ""))
+      o.privFuncs += "function Depth (This : T) return Natural"
+      o.privFuncs += "is (This.Depth);"
+      o.privFuncs += ""
+    }
+    val name = takeLateName(p.path, if (lateDirect(cs)) nm else latePfx(cs) + bs)
+    val depth = if (lateDirect(cs)) "This.Depth" else s"${oq}Depth (This)"
+    val preQ = s"${oq}Valid (This)" + (if (belongsOk) s" and then ${oq}Belongs_To (This, Buffer)" else "") +
+      hasName.map(h => s" and then $oq$h (This)").getOrElse("")
+    val postQ = s"${yq}Valid (Result) = (Outcome = ${KT}Success)" + (if (hasBelongs(y)) s" and then ${yq}Belongs_To (Result, Buffer)" else "")
+    val sig = s"procedure $name (This : ${oq}T; Buffer : ${KT}Bytes; Result : out ${yq}T; Outcome : out ${KT}Status_Kind)"
+    val spec = ind(describe(List(s"Instance ${q(k)} of ${q(cs.nameAsStr)}, ${whatIs(ut)}"), p.doc,
+      List("It has a position of its own in the data (`pos`), which Parse does not read: this procedure parses it at every call, and This does not keep it",
+        lateWhy(cs, p)) ++ hasName.map(h => s"Requires that it is there ($h)").toList) ++
+      tag("param", "This", "The value that has the instance") ++
+      tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      tag("param", "Result", "The instance. Valid if and only if Outcome is Success") ++
+      tag("param", "Outcome", "Success, or why the instance could not be parsed") ++ List(
+      sig, "with", s"  Pre  => $preQ,", s"  Post => $postQ;", ""))
+    val parse =
+      if (deep) List(s"   if $depth > 0 then", s"      ${yq}Parse (Result, Buffer, L, $depth - 1);", "   else",
+        s"      ${KS}Fail (L, ${KT}Limit_Exceeded);", s"      ${yq}Parse (Result, Buffer, L, 0);", "   end if;")
+      else List(s"   ${yq}Parse (${(List("Result", "Buffer", "L") ++ maxDepthArg(cs, y)).mkString(", ")});")
+    val body = List(s"$sig is", s"   L : ${KS}Stream;", "begin", s"   $oq$openNm (This, Buffer, L);") ++ parse ++ List(
+      s"   Outcome := ${KS}Status (L);", s"end $name;", "")
+    lateParts += LatePart(cs, spec, Nil, body)
   }
 
   // ------------------------------------------------------- the window of an `io`

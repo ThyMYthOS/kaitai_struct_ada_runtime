@@ -1,7 +1,7 @@
-# error: it is a parse instance
+# error: it is a parse instance with `repeat`
 #
-# An instance is never parsed late: a cycle that only an instance (here with `repeat`)
-# could open is rejected.
+# An instance without `repeat` that closes a cycle is parsed late (see `x_cycle_inst`). One with `repeat` has a cursor
+# over its elements, which is declared with the type: a cycle that only such an instance could open is rejected.
 meta:
   id: cycle_instance_repeat
 seq:

@@ -1479,11 +1479,11 @@ out, since they are parsed again when they are asked for anyway:
 1. If the cycle has a repetition, no field is changed: the repetition is the use
    that is left out where the type of its elements has to be declared after the
    type that has it, and the other repetitions stay as they are. A cycle that is
-   already open through a repetition needs no other change. (A parse instance is
-   parsed when it is asked for as well, but it is never left out: its accessor
-   would need what the record keeps for its position, which a nested package
-   cannot see.)
-2. Otherwise a field with `if`.
+   already open through a repetition needs no other change. (A parse instance
+   without `repeat` is parsed when it is asked for as well, and so is one whose
+   type needs the type that has it: rule 2.)
+2. Otherwise a field with `if`, and where no field qualifies, a parse instance
+   without `repeat` (see "A late parse instance" below).
 3. Never a field whose content an expression reads: `a.x` in an `if`, a `size`,
    a `repeat-expr`, an instance, a `valid` or an argument, in any type of the
    description. The check is by the name of the field, so a member of another
@@ -1622,6 +1622,31 @@ a key that reads a field is no candidate (`compiler/rejected/cycle_process_key.k
 by `Parse`, so a loop of types that goes through such a field is no loop of calls of `Parse`, and a type that has none
 gets no `Subprogram_Variant` (the prover would warn that no recursive call is visible). `examples/cut_chain` has both.
 
+**A late parse instance.** `Parse` does not read an instance, so an instance of a type that contains the type that has
+it needs nothing from that type for `Parse`; only the procedure that parses it, which names the type of the instance,
+cannot be declared before that type has been. The procedure moves to `Deferred` as `<Type>_<Instance>` (`This`,
+`Buffer`, `Result`, `Outcome`), and what it needs from the type, the stream at the position that `pos` gives, a
+procedure of the type works out: `<Instance>_Open (This, Buffer, L)`. `pos` may read the fields of the type, which
+`Deferred` cannot see, and a position that is not one fails `L` as before. The instance keeps its `if` (`Has_X`, in
+the precondition). A value is walked through its instances as deep as one that `Parse` reads, so the types that have
+such an instance are one group with the types that `Parse` goes through (`Depth` is a parameter of all, stored in the
+record), and the operation at `Depth` 0 fails with `Limit_Exceeded`. Where `Parse` goes through no loop, the type gets
+no `Subprogram_Variant`, since the prover would warn that no recursive call is visible; `Write`, which ignores
+instances, is the same. A field with `if` is chosen before an instance, in any type of the cycle. An instance is a
+candidate only if it has no `repeat` (the cursor over the elements is declared with the type), no `process`, no
+`valid` (the check reads the fields), no `io` (the stream of another field is not the stream of the operation), a type
+that is a user type with no arguments and no values from `_parent` or `_root`, and no expression reads it (it is then
+parsed once and kept). `compiler/diff-formats/x_cycle_inst` (nested types) and `x_cycle_inst_a` and `_b` (descriptions
+that import each other) have it; `examples/late_instance` shows the shape.
+
+**`_root` in a type that contains itself** (`nav_root_recursive`) stays rejected. The meaning is clear (`_root` of a
+nested value is the outermost value: Python passes `self._root` down), and a definition exists: the outermost
+`Parse` would hand its value of the field that is read (`Root_Value`) down to every nested `Parse`, and the accessors
+of `Deferred` would pass the stored one. It needs two entry points of `Parse` for the top-level type (the outermost
+call does not know the value before it has read it, the nested calls get it as an argument), a component for each
+`_root.x` that is read, and it works only where the field is read before the first nested value is parsed. That is
+a design of its own (a second `Parse`, a changed `Depth` call at every use) that this change does not make.
+
 **Still rejected,** each with an error that names the construct:
 
 - a `switch-on` whose cases are in the cycle;
@@ -1635,14 +1660,15 @@ gets no `Subprogram_Variant` (the prover would warn that no recursive call is vi
 - `_root.x` where the top-level type is part of a cycle, as for a type that
   contains itself;
 - a cycle in which every field is read in every value (no `if`, no repetition),
-  and a cycle that goes through a parse instance or a parameter of a user type
-  (the parameter is not supported at all: `enum_to_i_class_border_1` and `_2`
-  are rejected for it, and the message says so);
+  and a cycle that goes through a parameter of a user type, or through a parse
+  instance that cannot be parsed late (see above; the parameter is not supported at all:
+  `enum_to_i_class_border_1` and `_2` are rejected for it, and the message says so);
 - a repetition that is parsed late and uses `_index`, has `process`, or has
   elements that need arguments; a repetition whose elements depend on a value
   (`switch-on`) in a cycle;
-- a parse instance, with or without `repeat`, that would have to be parsed late;
-  one whose type is declared before the type that has it is generated as always;
+- a parse instance that would have to be parsed late and has `repeat`, `process`, `valid`, `io`, a type that depends
+  on a value or needs arguments, or that an expression reads (`compiler/rejected/cycle_instance_*.ksy`); one whose type
+  is declared before the type that has it is generated as always;
 - `--read-write` for a cycle that contains a late field or repetition with `size`, `terminator` or `process`, or a
   repetition that is written with `_index` or whose elements can read nothing (see "Writing types that contain
   themselves").

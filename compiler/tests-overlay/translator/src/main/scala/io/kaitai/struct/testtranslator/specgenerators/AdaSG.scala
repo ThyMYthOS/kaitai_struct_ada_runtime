@@ -286,9 +286,16 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         val o = ctx.name("Outcome")
         // an instance with the `io` of a field of the root takes the window that Parse of the root kept
         val winArg = cc.instanceWindow(cs, p).filterNot(_.own).map(w => s"${pkgOf(top)}.${w.accessor} (R), ").getOrElse("")
+        // an instance that closes a cycle of types is parsed by an operation of the package Deferred
+        val callee = cc.lateNames(cs, p) match {
+          case Some(n) =>
+            if (n.isLibraryUnit) withPkgs += n.pkg
+            s"${n.pkg}.${n.accessor}"
+          case None => s"$pkg.$nm"
+        }
         ctx.step(
           List(s"$l : ${storedAda(p.dataType)};", s"$o : ${KT}Status_Kind;"),
-          List(s"$pkg.$nm ($obj, $buf, $winArg$l, $o);")
+          List(s"$callee ($obj, $buf, $winArg$l, $o);")
         )
         useType(KT + "Status_Kind")
         ctx.need(s"$o = ${KT}Success")

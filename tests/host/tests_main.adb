@@ -10,6 +10,7 @@ with Casts_Tests;
 with Shared_Header_Tests;
 with String_Table_Tests;
 with Files_Tests;
+with Late_Instance_Tests;
 with Float_Array_Tests;
 with Float_Reading_Tests;
 with Float_Steps_Tests;
@@ -31,6 +32,7 @@ begin
    Circular_Tests.Run;
    Cut_Chain_Tests.Run;
    Files_Tests.Run;
+   Late_Instance_Tests.Run;
    Float_Array_Tests.Run;
    Float_Reading_Tests.Run;
    Float_Steps_Tests.Run;

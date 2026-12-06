@@ -329,8 +329,15 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           windows += w.accessor
           s"Window_${w.accessor}, "
         }.getOrElse("")
+        // an instance that closes a cycle of types is parsed by an operation of the package Deferred
+        val callee = cc.lateNames(cs, p) match {
+          case Some(n) =>
+            if (n.isLibraryUnit) withs += n.pkg
+            s"${n.pkg}.${n.accessor}"
+          case None => s"$pkg.$mname"
+        }
         val leaf = blk(List(s"$l : ${storedAda(p.dataType)};", s"$o : ${KT}Status_Kind;"), List(
-          s"$pkg.$mname ($obj, $buf, $winArg$l, $o);",
+          s"$callee ($obj, $buf, $winArg$l, $o);",
           s"if $o /= ${KT}Success then",
           s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
           "else") ++ ind(adaLeaf(p.dataType, l, buf, path)) ++ List("end if;"))

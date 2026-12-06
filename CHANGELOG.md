@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A parse instance that closes a cycle.** Where no repetition and no field with `if` can open a cycle of types, an
+  instance without `repeat` can: `Parse` does not read it, so the procedure that parses it moves to `Deferred`
+  (`<Type>_<Instance>`), after the types, and a procedure of the type (`<Instance>_Open`) works out the stream at its
+  `pos`. The types are one group with those that `Parse` goes through, so a walk through the instances is bounded by
+  `Depth`; a type with no loop of `Parse` has no `Subprogram_Variant`. Rejected with a message that names the instance:
+  `repeat`, `process`, `valid`, `io`, arguments, a type that depends on a value, an instance that an expression reads
+  (`compiler/rejected/cycle_instance_*.ksy`). `nav_root_recursive` stays rejected; `docs/codegen.md` says what it
+  needs. `compiler/diff-formats/x_cycle_inst*`, `examples/late_instance`.
 - **A late field with `size`, `terminator` or `process`.** In types that contain each other, the field that is parsed
   late may be cut out of the bytes (`size`, `size-eos`, `terminator`, `size` with `terminator`) or have `process` with a
   key that reads no value. The record keeps the cut bytes as a slice (`X_Raw`, 16 bytes, where the stream that a late

@@ -1536,10 +1536,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
 
   /**
     * Strings are compared, and their digits are read, byte by byte. That is the comparison of the characters only
-    * where a character of the literal is one byte, which it is not in UTF-16.
+    * where a character of the literal is one byte, which it is not in UTF-16 and UTF-32.
     */
   private def byteWise(enc: String, what: String): Unit =
-    if (enc.toUpperCase.startsWith("UTF-16")) unsupported(s"$what of a string in $enc")
+    if (enc.toUpperCase.startsWith("UTF-16") || enc.toUpperCase.startsWith("UTF-32")) unsupported(s"$what of a string in $enc")
 
   /**
     * The comparison of the string `s` in encoding `enc` with the literal `lit`. A literal of printable ASCII in an
@@ -1550,8 +1550,8 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   private def strLiteral(s: ATr, lit: String, enc: String): String = {
     val b = useBuffer()
     val e = enc.toUpperCase
-    val utf16 = e == "UTF-16LE" || e == "UTF-16BE"
-    if (!utf16 && lit.forall(c => c >= 32 && c <= 126))
+    val wide = e == "UTF-16LE" || e == "UTF-16BE" || e == "UTF-32LE" || e == "UTF-32BE"
+    if (!wide && lit.forall(c => c >= 32 && c <= 126))
       s"Kaitai.Strings.Equal_Literal ($b, ${s.code}, \"${lit.replace("\"", "\"\"")}\")"
     else
       s"Kaitai.Byte_Arrays.Equal ($b, ${s.code}, ${aggregate(encodeLiteral(lit, enc))})"
@@ -1578,13 +1578,13 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
 
   /**
     * The bytes of `lit` in the encoding `enc`, for the encodings that can be encoded here without a table: ASCII,
-    * UTF-8, ISO-8859-1, UTF-16LE and UTF-16BE. A character that the encoding cannot represent is an error: the
+    * UTF-8, ISO-8859-1, UTF-16LE, UTF-16BE, UTF-32LE and UTF-32BE. A character that the encoding cannot represent is an error: the
     * string would be different from any string in that encoding. In any other encoding only ASCII characters are
     * encoded, as the one byte they are in every encoding that is based on ASCII.
     */
   def encodeLiteral(lit: String, enc: String): List[Int] = {
     val cps = codePoints(lit)
-    def cannot(): Nothing = unsupported(s"string literal with a character that a string in $enc cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE and UTF-16BE, and for other encodings only ASCII characters)")
+    def cannot(): Nothing = unsupported(s"string literal with a character that a string in $enc cannot hold or that the Ada backend cannot encode in it (it encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE, UTF-16BE, UTF-32LE and UTF-32BE, and for other encodings only ASCII characters)")
     enc.toUpperCase match {
       case "ASCII" | "US-ASCII" =>
         cps.map(c => if (c < 128) c else cannot())
@@ -1603,6 +1603,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           else { val v = c - 0x10000; List(0xD800 + (v >> 10), 0xDC00 + (v & 0x3FF)) }
         }
         units.flatMap(w => if (u == "UTF-16LE") List(w & 0xFF, w >> 8) else List(w >> 8, w & 0xFF))
+      case u @ ("UTF-32LE" | "UTF-32BE") =>
+        cps.flatMap { c =>
+          val b = List(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, 0)
+          if (u == "UTF-32LE") b else b.reverse
+        }
       case _ =>
         cps.map(c => if (c < 128) c else cannot())
     }

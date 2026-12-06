@@ -101,7 +101,7 @@ fi
 # format matches, and what the programs say about the failure (the `#why` lines; empty for
 # the side that parsed) matches the regexps.  Keep the list short and specific.
 KNOWN_DIFFERENCES=(
-   "encoding-not-checked@@py-fails@@.*@@.*@@^UnicodeDecodeError: '(?!ascii|utf-8|utf-16)@@Ada checks strings only in ASCII, UTF-8 and UTF-16; in any other encoding every byte is accepted (docs/codegen.md, Rules of the compiler)@@"
+   "encoding-not-checked@@py-fails@@.*@@.*@@^UnicodeDecodeError: '(?!ascii|utf-8|utf-16|utf-32)@@Ada checks strings only in ASCII, UTF-8, UTF-16 and UTF-32; in any other encoding every byte is accepted (docs/codegen.md, Rules of the compiler)@@"
    "depth-or-repetition-limit@@ada-fails@@.*@@^parse LIMIT_EXCEEDED\$@@.*@@a type that contains itself is parsed to a depth of 8, and a repetition without progress ends with Limit_Exceeded (docs/codegen.md, Types that contain themselves)@@"
    "overflow-64@@ada-fails@@.*@@^undefined @@.*@@an expression that does not fit into 64 bits is not defined in Ada, Python has integers of any size (docs/codegen.md, What differs); only if the Python value of the instance is outside S64@@outside-s64"
    "float-limit@@ada-fails@@x_floats.*|x_rep_minmax.*|expr_array|floating_points|float_to_i|valid_fail_range_float|x_float_steps@@^(undefined |parse ARITHMETIC_ERROR\$)@@.*@@an expression with a float that is infinity or not-a-number, or whose result would be, is not defined in Ada, and neither is an operation that has an operand above 2**500 and whose result the library cannot show to be finite (docs/codegen.md, What differs); the other targets compute on with infinity and not-a-number; only if the Python dump has a float that is infinity, not-a-number or above 2**500@@float-limit"

@@ -154,6 +154,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case "UTF-8" => "Kaitai.Strings.UTF_8"
     case "UTF-16LE" => "Kaitai.Strings.UTF_16LE"
     case "UTF-16BE" => "Kaitai.Strings.UTF_16BE"
+    case "UTF-32LE" => "Kaitai.Strings.UTF_32LE"
+    case "UTF-32BE" => "Kaitai.Strings.UTF_32BE"
     case e if e.startsWith("UTF-16") || e.startsWith("UTF-32") || e.startsWith("UCS") || e.startsWith("UTF-7") =>
       throw new AdaUnsupported(s"encoding $enc")
     case _ if !EncodingList.canonicalSet.contains(enc) =>

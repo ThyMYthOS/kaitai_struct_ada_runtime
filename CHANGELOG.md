@@ -29,6 +29,10 @@
   (`expr_io_eof`). `_io.pos` and `_io.eof` are rejected where the other targets would give another value: in a type that
   is also read in the stream of its parent, and in an instance that an expression of the same type uses. Code of
   types without such an instance does not change.
+- **Strings in UTF-32LE and UTF-32BE.** The compiler maps the two encodings to the validity check and the character
+  count that `Kaitai.Strings` has for them, and encodes literals in them (four bytes for each character). A string in
+  UTF-32 that is not made of whole groups of four bytes, holds a surrogate or a value above U+10FFFF fails, as in
+  Python. `.to_i` of such a string is rejected, as for UTF-16.
 - **Files of a release.** A release has the Kaitai Struct compiler with the Ada backend as an archive that runs with
   Java alone (`kaitai-struct-compiler-ada-VERSION.zip`), the crate as an archive (`kaitai_struct-VERSION.tgz`) with
   its manifest for an Alire index, and their SHA-512 sums. `scripts/package-release.sh` makes them; the workflow

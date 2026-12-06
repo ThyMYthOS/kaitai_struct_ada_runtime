@@ -1916,25 +1916,28 @@ Where the rules above are silent, the compiler does the following.
   the same type as the parameter. Otherwise it is converted, and a value
   outside the range of the parameter makes the stream fail with
   `Arithmetic_Error`.
-- A string in `ASCII`, `UTF-8`, `UTF-16LE` or `UTF-16BE` is checked; every
+- A string in `ASCII`, `UTF-8`, `UTF-16LE`, `UTF-16BE`, `UTF-32LE` or `UTF-32BE` is checked; every
   other encoding that Kaitai Struct knows is `Single_Byte`, which accepts
   everything. A name that it does not know is rejected, so that a misspelt
   encoding is not taken for one that accepts everything. The encodings
-  `UTF-16` without byte order, `UTF-32` and the like are rejected.
+  `UTF-16` and `UTF-32` without byte order and the like are rejected. A string in UTF-32 is valid if it has whole
+  groups of four bytes, each a code point up to U+10FFFF that is not a surrogate (a byte order mark is the character
+  U+FEFF, as in Python's `UTF-32LE`); `.length` counts the groups, and a terminator of `terminator: 0` with `strz` is
+  four zero bytes.
 - Strings are compared (`==`, `!=`, also a `switch-on` and `valid`) with a literal or with each other byte by byte.
   That is the comparison of the characters because the parser has checked that the string is valid in its encoding and
   a string has one encoding. A literal of printable ASCII is compared with `Strings.Equal_Literal`. Any other literal
   is encoded by the compiler into the bytes of the encoding of the string it is compared with, and compared with
-  `Byte_Arrays.Equal (Buffer, X, (16#C2#, 16#A3#))`. The compiler encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE and
-  UTF-16BE (a character beyond U+FFFF as a surrogate pair); in any other encoding it encodes the ASCII characters and
+  `Byte_Arrays.Equal (Buffer, X, (16#C2#, 16#A3#))`. The compiler encodes ASCII, UTF-8, ISO-8859-1, UTF-16LE,
+  UTF-16BE (a character beyond U+FFFF as a surrogate pair), UTF-32LE and UTF-32BE; in any other encoding it encodes the ASCII characters and
   rejects a literal with any other character. A character that the encoding cannot hold (an accented letter in an
   ASCII string) is rejected as well, and so is a literal that is not valid text. Two strings are compared if they are
   in the same encoding, or both in ASCII or UTF-8. The ordering `<`, `<=`, `>`, `>=` of strings (also `valid` with `min`
   and `max`) is `Byte_Arrays.Compare (…) = Less` and the like, for strings in ASCII, UTF-8 and ISO-8859-1, where the order of
   the bytes is the order of the code points; for other encodings it is rejected. `to_i` of a string in
-  UTF-16 and the comparison of strings in different encodings are rejected, as is `.length` of a string in Shift_JIS,
-  Big5 or EUC-KR, whose characters the library cannot count. The `.length` of a literal counts characters, not UTF-16
-  units.
+  UTF-16 or UTF-32 and the comparison of strings in different encodings are rejected, as is `.length` of a string in
+  Shift_JIS, Big5 or EUC-KR, whose characters the library cannot count. The `.length` of a literal counts characters,
+  not UTF-16 units.
 - `"text".to_i` and `"text".to_i(base)` of a literal are computed by the compiler: the number, or, where the text is
   not a number in that base (`"9173abc".to_i`), no value, which every target reports as a conversion error. Here the
   expression is never defined, so an instance has `Has_X` that is `False`. A text that the targets read differently

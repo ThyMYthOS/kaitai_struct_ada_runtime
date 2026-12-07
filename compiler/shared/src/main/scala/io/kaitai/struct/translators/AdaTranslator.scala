@@ -1323,6 +1323,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         val guard = if (r.lo > 0) Nil else List(s"Kaitai.Arithmetic.Modulo_OK (${r.code})")
         val hi = if (r.lo > 0) r.hi - 1 else S64Max
         int(s"Kaitai.Arithmetic.Modulo (${l.code}, ${r.code})", 0, g ++ guard, 0, hi, ub)
+      case Ast.operator.LShift if r.lo == r.hi && r.lo >= 0 && r.lo <= 62 && inS64(l.lo << r.lo.toInt, l.hi << r.lo.toInt) =>
+        // No bit is lost, so the shift is the product with a power of two, which the provers know and which needs no
+        // bound of Bit_Shift_Left
+        val factor = BigInt(1) << r.lo.toInt
+        int(s"Kaitai.Arithmetic.Multiply (${l.code}, $factor)", 0, g, l.lo << r.lo.toInt, l.hi << r.lo.toInt, ub)
       case Ast.operator.LShift =>
         val guard = if (r.lo >= 0 && r.hi <= 63) Nil else List(s"Kaitai.Arithmetic.Shift_OK (${r.code})")
         val (lo, hi) =

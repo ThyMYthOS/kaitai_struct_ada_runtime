@@ -689,6 +689,30 @@ end if;
 
 A condition that is always true is left out together with the `if`.
 
+### Masks and shifts
+
+What the provers know about an expression that is not asked first is what its parts say about themselves. The functions
+of `Kaitai.Arithmetic` state the bounds that the bit operations keep, so that a sum of masked and shifted bytes is proven
+without a question:
+
+| Function | Postcondition |
+|---|---|
+| `Bit_And (A, B)` | `0 .. A` if `A >= 0`, and `0 .. B` if `B >= 0` |
+| `Bit_Or (A, B)` | for `A >= 0` and `B >= 0`: not below `A` or `B`, and `Bit_Or (A, B) - A <= B` |
+| `Bit_Xor (A, B)` | for `A >= 0` and `B >= 0`: not negative, and `Bit_Xor (A, B) - A <= B` |
+| `Bit_Shift_Right (A, N)` | `0 .. A` if `A >= 0`, and `A .. -1` otherwise |
+
+`(b & 0xF0) >> 4` of a `u1` is therefore in `0 .. 240` for the prover, and `digit * 10_000_000` and the sum of eight such
+products are in `S64` (`compiler/diff-formats/x_mask_shift.ksy`, which is the value of a packed decimal number as the
+test format `bcd_user_type_be` computes it). Without these postconditions 42 of the 151 checks of that expression did
+not prove at `--level=1 --timeout=5`.
+
+`a << n` with a literal `n` of at most 62 and an operand whose known range stays in `S64` after the shift is generated
+as `Multiply (A, 2**N)`: no bit is lost then, the result is the same, and the provers know a product but not a shift
+to the left. `Bit_Shift_Left (A, N)` is generated where the range does not settle it; it has no postcondition, because
+the bound of a shift by a distance that is not known needs a power of two with a variable exponent, which the provers
+do not handle.
+
 Measured: asking first costs about 20 instructions per record with two
 expressions on x86-64, and about 105 on a Cortex-M4 if a product has an
 operand wider than 32 bits. Carrying a validity flag along with the value or

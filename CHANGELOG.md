@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `Kaitai.Arithmetic.Bit_And`, `Bit_Or`, `Bit_Xor` and `Bit_Shift_Right` have postconditions that bound the result for
+  operands that are not negative (see "Masks and shifts" in `docs/codegen.md`), proven in a new body that converts with
+  `Ada.Unchecked_Conversion`; they are `Inline_Always`, so that the instruction count is the same as before, with and
+  without `-gnatn`.
+  A value instance such as the digits and the sum of a packed decimal number (`(b & 0xF0) >> 4`, `digit * 10_000_000`
+  and eight such products added) proves now; before, 42 of its 151 checks stayed open.
+- The compiler generates `a << n` as `Multiply (A, 2**N)` where `n` is a literal and the range that it knows for `a`
+  keeps the result in `S64`; the value is the same.
+- `compiler/diff-formats/x_mask_shift.ksy`: masks, shifts, `|`, `^` and products of bytes, compared with the Python
+  target.
+
 ## 0.5.0 (2026-12-06)
 
 The compiler backend writes late fields of types that contain each other, generates parse instances that read

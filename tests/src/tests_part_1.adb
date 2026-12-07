@@ -1,3 +1,4 @@
+with Arithmetic_Bounds_Tests;
 with Arithmetic_Tests;
 with Bits_Arith_Tests;
 with Bits_Tests;
@@ -25,6 +26,7 @@ begin
    Processing_Tests.Run;
    Zlib_Tests.Run;
    Arithmetic_Tests.Run;
+   Arithmetic_Bounds_Tests.Run;
    Float_Arithmetic_Tests.Run;
    Bits_Arith_Tests.Run;
    Sample_Parser_Tests.Run;

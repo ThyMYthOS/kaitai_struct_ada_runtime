@@ -85,20 +85,26 @@ is
    --  The bitwise operators of the expression language.  They work on the
    --  two's complement of their operands, as in the other targets.
 
-   --  Bit by bit and
+   --  Bit by bit and.  Where an operand is not negative, it limits the result: 0 <= Bit_And (A, B) <= A.
    function Bit_And (Left, Right : S64) return S64
-   is (To_S64 (U64'Mod (Left) and U64'Mod (Right)))
-   with Inline;
+   with
+     Inline_Always,
+     Post => (if Left >= 0 then Bit_And'Result in 0 .. Left) and then (if Right >= 0 then Bit_And'Result in 0 .. Right);
 
-   --  Bit by bit inclusive or
+   --  Bit by bit inclusive or.  For operands that are not negative the result is not below either operand and at
+   --  most their sum.
    function Bit_Or (Left, Right : S64) return S64
-   is (To_S64 (U64'Mod (Left) or U64'Mod (Right)))
-   with Inline;
+   with
+     Inline_Always,
+     Post =>
+       (if Left >= 0 and then Right >= 0
+        then Bit_Or'Result >= Left and then Bit_Or'Result >= Right and then Bit_Or'Result - Left <= Right);
 
-   --  Bit by bit exclusive or
+   --  Bit by bit exclusive or.  For operands that are not negative the result is not negative and at most their sum.
    function Bit_Xor (Left, Right : S64) return S64
-   is (To_S64 (U64'Mod (Left) xor U64'Mod (Right)))
-   with Inline;
+   with
+     Inline_Always,
+     Post => (if Left >= 0 and then Right >= 0 then Bit_Xor'Result >= 0 and then Bit_Xor'Result - Left <= Right);
 
    --  True if Amount is a valid shift distance, 0 to 63
    function Shift_OK (Amount : S64) return Boolean
@@ -106,16 +112,21 @@ is
    with Inline;
 
    --  The "<<" of the expression language.  Bits shifted out at the top
-   --  are lost, as in Java and Go.
+   --  are lost, as in Java and Go.  It has no postcondition: the bound of a shift by a distance that is not known
+   --  needs a power of two with a variable exponent, which the provers do not handle.  Generated code multiplies
+   --  where the range of the operand is known (see "Masks and shifts" in docs/codegen.md).
    function Bit_Shift_Left (Value, Amount : S64) return S64
    is (To_S64 (Shift_Left (U64'Mod (Value), Natural (Amount))))
    with Inline, Pre => Shift_OK (Amount);
 
    --  The ">>" of the expression language.  The sign is kept, so that the
-   --  result is that of a division by a power of two rounded down.
+   --  result is that of a division by a power of two rounded down.  The result is not above Value if that is not
+   --  negative, and not below it if it is.
    function Bit_Shift_Right (Value, Amount : S64) return S64
-   is (To_S64 (Shift_Right_Arithmetic (U64'Mod (Value), Natural (Amount))))
-   with Inline, Pre => Shift_OK (Amount);
+   with
+     Inline_Always,
+     Pre  => Shift_OK (Amount),
+     Post => (if Value >= 0 then Bit_Shift_Right'Result in 0 .. Value else Bit_Shift_Right'Result in Value .. -1);
 
 private
 

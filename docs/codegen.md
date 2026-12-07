@@ -1283,6 +1283,110 @@ of `zlib`.
 
 `examples/extras` shows this and the next two sections.
 
+## Made bytes and strings
+
+Most bytes and strings of a description are slices of the input. Some are made: `x.to_s` of an integer, `a + b` of
+strings, an f-string, `s.reverse`, `[a, b, 0x4b].as<bytes>`. They have no place in the input, and a parser has no
+memory of its own, so the library has what a value is made in. It is in two packages that need no heap, no secondary
+stack and no exception, and that all of the proofs of the repository cover. The compiler does not call them yet; this
+section is the contract that generated code is to follow.
+
+The interface for a made value, which the owner of the repository decided on after measuring three designs:
+
+- An accessor of such a value is a procedure that takes the array it makes the value in, as the accessors of fields with
+  `process` do (`Storage : in out Bytes; Last : out Length; Outcome : out Status_Kind`). The value is
+  `Storage (Storage'First .. Last)`. An array that is too small gives `Capacity_Exceeded`, never an exception. The
+  value is made at every call, as the value of a value instance is. `Parse` and the type stay as they are for a
+  description that makes no value.
+- Where the size follows from the description (the digits of a `u1`, a string of three characters), the accessor is
+  also a function that returns a `Kaitai.Texts.Text (N)`, a bounded value of the capacity that the description gives.
+  It needs no array of the caller and no `Outcome`.
+- `Parse` makes a value that it needs itself (as a `size` or in an `if`) in a local array of a size that the
+  description bounds.
+
+### `Kaitai.Composing`
+
+A value is written piece by piece to an array, `Work`. The part that is written is `Work (Work'First .. Last)`, and
+every operation appends after `Last`. `OK` is sticky: an operation that finds it `False` does nothing, so the code for
+a value is a flat list of appends and one test of `OK`. An append that does not fit changes neither `Work` nor `Last`
+and sets `OK` to `False`. The postconditions say what was written: the bytes before `Last` are unchanged, and the
+bytes appended are those of the source.
+
+| In the description | Operation |
+|---|---|
+| a byte array literal or a computed byte | `Append_Bytes (Work, Last, Source, OK)` |
+| a field or other slice of the input | `Append_Slice (Work, Last, Buffer, Item, OK)` |
+| a string literal, one byte for each character | `Append_Literal (Work, Last, Literal, OK)` |
+| `x.to_s` of an integer | `Append_Integer (Work, Last, Value, OK)`, `Decimal_Size (Value)` bytes |
+| a part of the value made so far, once more | `Append_Copy (Work, Last, Item, OK)` |
+| `s.reverse` | `Append_Slice`, then `Reverse_Characters (Work, Item)` on the part that was appended |
+
+```ada
+procedure Key (This : T; Buffer : Bytes; Storage : in out Bytes; Last : out Length; Outcome : out Status_Kind)
+with Pre => Valid (This) and then Storage'First >= 1
+is
+   OK : Boolean := True;
+begin
+   Last := Storage'First - 1;
+   Append_Literal (Storage, Last, "v", OK);
+   Append_Integer (Storage, Last, S64 (Version (This)), OK);
+   Append_Literal (Storage, Last, "-", OK);
+   Append_Slice (Storage, Last, Buffer, Tag_Raw (This), OK);
+   if not OK then
+      Last := Storage'First - 1;
+   end if;
+   Outcome := (if OK then Success else Capacity_Exceeded);
+end Key;
+```
+
+`Decimal_Size` and `Append_Integer` give what `to_s` gives in the other targets: the digits without leading zeros, a
+`-` in front of a negative number and no `+`: `0` is `0`, -5 is `-5`, and the least `S64` is `-9223372036854775808`
+(20 bytes; no value needs more). Python's `str` gives the same. `Append_Integer` writes the digits in place; formatting
+with `Kaitai.Strings.Put_Integer` and appending the result takes 213 instead of 149 instructions per integer of eight
+digits on x86-64.
+
+`Reverse_Characters` reverses by characters (code points), as the Python, Java, JavaScript and Ruby targets do, not by
+bytes as C++, Lua and PHP do, which make invalid UTF-8 of any text that is not ASCII. The string is ASCII or UTF-8.
+It does not fail and does not raise on bytes that are not well formed UTF-8: every byte that is not a continuation
+byte (`16#80# .. 16#BF#`) begins a unit that is that byte and the continuation bytes behind it, continuation bytes at
+the start are a unit of their own, and the units are written in the opposite order, each with its bytes in order. For
+a well formed string the units are the characters. A string in another encoding (UTF-16, UTF-32) is not covered
+by this operation.
+
+An accessor that makes a value in an array of its caller states `Storage'First >= 1` in its precondition, as the
+accessors of fields with `process` do, and needs no more. An empty array can have any bounds, also a last index below
+the first minus one (`Bytes (5 .. 1)`); the append operations take such an array: their precondition, `Is_Cursor (Work,
+Last)`, and the room they report, `Room (Work, Last)`, are written with `Work'Length`, not with `Work'Last`, so that
+nothing can be appended to it and an empty value fits. `Kaitai.Strings.To_UTF_8` and `Kaitai.Zlib.Decompress` ask for
+`Target'Last >= Target'First - 1` in addition, because their postconditions say `Last in Target'First - 1 ..
+Target'Last`.
+
+The array that a made value is in holds copies of what was read from the input. If the input is personal data (and a
+name, a date or a vendor string in a file often is, for instance in the sense of the GDPR), so is the array: erase it
+when it is no longer needed and do not log it.
+
+### `Kaitai.Texts`
+
+`Text (Capacity)` is a byte array or a string of at most `Capacity` bytes as a value of its own: `Size` and
+`Data (1 .. Size)`. One type serves both, as a `Slice` does: the description says whether a value is bytes or a string
+and in which encoding, so the code picks `Kaitai.Byte_Arrays` or `Kaitai.Strings` for what depends on it. A function
+that returns a `Text` of a constrained subtype (`subtype Key_Text is Text (24);`) needs neither heap nor secondary
+stack, also on a light run-time library; one that returns an unconstrained `Text` would.
+
+| Operation | |
+|---|---|
+| `Assign (Item, Source)`, `Assign (Item, Buffer, Slice)` | make `Item` hold the bytes of an array or a slice; they must fit |
+| `Content (Item)` | the bytes as a `Slice` of `Item.Data`, for the operations of `Kaitai.Strings` and `Kaitai.Byte_Arrays` |
+| `Left = Right` | the same bytes; the capacities may differ and the bytes after `Size` do not count |
+| `Equal (Item, Bytes)`, `Equal (Item, Buffer, Slice)`, `Equal_Literal (Item, Literal)` | against bytes, a slice of the input and a literal |
+| `Compare (Left, Right)` | the order of `Kaitai.Byte_Arrays.Compare` |
+
+A comparison of a made value with another value needs no copy where the pieces are slices of the input or literals:
+`a + b == c` is `Size (A) + Size (B) = Size (C)` and `Equal (Buffer, A, C (First .. First + Size (A) - 1))` and the
+same for `B` over the rest of `C`, with the slices `Byte_Arrays.Equal` takes. The library has no operation for it, since
+that is a conjunction of the operations that exist; a value that is made from `to_s` or `reverse` is compared after it
+is made.
+
 ## Foreign code
 
 Two constructs of Kaitai Struct call code that the description does not

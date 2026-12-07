@@ -12,6 +12,18 @@
   keeps the result in `S64`; the value is the same.
 - `compiler/diff-formats/x_mask_shift.ksy`: masks, shifts, `|`, `^` and products of bytes, compared with the Python
   target.
+- New package `Kaitai.Composing`: what bytes and strings need that a description makes and the input does not hold.
+  `Append_Bytes`, `Append_Slice`, `Append_Copy`, `Append_Literal` and `Append_Integer` write after a cursor in an array
+  of the caller with a flag `OK` that stays `False` after the first append that does not fit, so that the code for a
+  value is a list of appends and one test. `Decimal_Size` gives the length of `x.to_s` (`-5` is `-5`, the least `S64`
+  has 20 bytes, as in Python). `Reverse_Characters` reverses a UTF-8 or ASCII string in place by characters, and
+  gives the same units for bytes that are not well formed UTF-8 without a failure.
+- New package `Kaitai.Texts`: `Text (Capacity)`, a byte array or string of bounded size as a value (`Assign`,
+  `Content`, `=`, `Equal`, `Equal_Literal`, `Compare`). A function that returns it as a constrained subtype needs no
+  secondary stack, also on a light run-time library.
+- Both are proven (no unproved check), tested on the host and on the target, including 310 reverse strings from Python
+  (`scripts/gen-reverse-vectors.py`) and every malformed string of up to five bytes from a set of six. The compiler
+  does not generate calls to them yet. `docs/codegen.md` has the section "Made bytes and strings".
 
 ## 0.5.0 (2026-12-06)
 

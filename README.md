@@ -108,6 +108,7 @@ type declares; a caller that does not use it writes `Parse (R, Buffer, S)`.
 | `Kaitai.Bits`, `Kaitai.Floats` | bit field arithmetic; floats from their bits |
 | `Kaitai.Byte_Arrays` | search, comparison, minimum and maximum, without copying |
 | `Kaitai.Strings` | validity and character count for ASCII, UTF-8, UTF-16 and UTF-32, conversion to UTF-8, numbers from and to text |
+| `Kaitai.Composing`, `Kaitai.Texts` | making bytes and strings that the input does not hold: `to_s` of an integer, concatenation, `reverse`, in an array of the caller; a bounded value for them |
 | `Kaitai.Arithmetic` | integer arithmetic of expressions that cannot overflow |
 | `Kaitai.Float_Arithmetic` | floating point arithmetic of expressions that cannot overflow, and `to_i` |
 | `Kaitai.Processing`, `Kaitai.Zlib` | `process`: xor, rotation, zlib decompression |

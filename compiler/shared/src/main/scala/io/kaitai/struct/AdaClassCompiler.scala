@@ -6076,7 +6076,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // reading one element
     val usesThis = elemStmts0.exists(_.contains("This"))
     val elemStmtsText = elemStmts0
-    val needsHelper = isSlice || usesIndex || elemStmts0.size != 1 || elScope.decls.nonEmpty
+    // an argument that asks the stream (`_io.pos`, `_io.size`, `_io.eof`) names S, which Next does not have: the
+    // helper has it as its parameter
+    val asksStream = elemStmts0.size == 1 && "\\bS\\b".r.findFirstIn(elemStmts0.head.replace("(Element, Buffer, S", "")).nonEmpty
+    val needsHelper = isSlice || usesIndex || elemStmts0.size != 1 || elScope.decls.nonEmpty || asksStream
     val helper = s"Parse_${bs}_Element"
     val helperParams = s"Buffer : ${KT}Bytes; S : in out ${KS}Stream; " + (if (usesThis) "This : T; " else "") +
       (if (usesIndex) s"Index : ${KT}Length; " else "") + s"Element : out $elT"

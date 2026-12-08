@@ -92,7 +92,7 @@ Every generated parser (and every imported description that came with it) was co
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 64 of the 74 generate (`x_cond_parse`, `x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_made_switch`, `x_switch_size` and `x_utf32` are rejected), and all 64 compile and are proved without a message.
+The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 64 of the 74 generate (`x_cond_parse`, `x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_made_switch`, `x_switch_size` and `x_utf32` are rejected), and all 64 compile and are proved without a message. `x_rep_io_arg` was added after this survey and surveyed on its own: it is generated, compiled and proved without a message, plain and with `--read-write`.
 
 ## The gallery
 
@@ -106,9 +106,9 @@ The formats of the repository `kaitai_struct_formats` (192 in its directories, a
 | compiled without a message | 72 of 73 | 68 of 68 |
 | proved without a message | 69 of 73 | 66 of 68 |
 
-Four formats that are generated are not clean. These are findings of this survey; the generated code of all four is the same as it was before M10 (compared file by file), so none of them was caused by a change of this milestone, and none was fixed in it:
+Four formats that are generated were not clean. These are findings of this survey; the generated code of all four was the same as it was before M10 (compared file by file), so none of them was caused by a change of this milestone:
 
-- `common/utf8_string` does not compile: a repetition `repeat: eos` of a type with the parameter `_io.pos` generates `Next` with `Kaitai.Streams.Pos (S)`, where `S` is not declared in that procedure (`utf8_string.adb:52`). The generated code is wrong; the compiler should reject the construct or pass the position of the cursor. With `--read-write` the format is rejected.
+- `common/utf8_string` did not compile in this survey: a repetition `repeat: eos` of a type with the argument `_io.pos` generated `Next` with `Kaitai.Streams.Pos (S)`, where `S` is not declared in that procedure. This is fixed since (the element is parsed by a procedure of its own); the format compiles and is proved without a message, and gives the same values as the Python target on 301 inputs. The table above is that of the survey, before the fix.
 - `image/gif` has two checks that the provers do not prove in five seconds (`gif.adb:287`, a division by a value that is not known to be positive, and `gif.adb:403`, `Same_Window`), with `--read-write` three.
 - `image/webp` and `image/wmf` have a flow warning "unused assignment" in the generated code (`webp.adb:251`, `wmf.adb:205`); with `--read-write` `wmf` has it and `webp` is proved.
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: a repetition whose element takes what the stream says as an argument (`type: item(_io.pos)` with `repeat`)
+  generated a procedure `Next` of the cursor that named the stream `S` of `Parse`, which it does not have, so that the
+  package did not compile (`common/utf8_string` of the format gallery). The element is now parsed by a procedure of its
+  own that both call. No other format of the Kaitai Struct suite, the gallery or `compiler/diff-formats` changes.
+  `compiler/diff-formats/x_rep_io_arg.ksy` compares such repetitions with the Python target.
 - The compiler generates `s.substring(from, to)`. Of a string that is a field it is a slice of the input without a copy
   (`Kaitai.Strings.Substring`), usable in `Parse` (`size`, `valid`, `if`, `switch-on`, comparisons); of a made value it
   is one more part of the made value (`Kaitai.Composing.Keep_Substring`); of a constant with constant offsets it is

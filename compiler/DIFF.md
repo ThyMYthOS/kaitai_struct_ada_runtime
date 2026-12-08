@@ -38,6 +38,9 @@ Kaitai test suite and changes of them); they hold no personal data.
 | no result | 0 |
 | total | 71958 |
 
+`compiler/diff-formats/x_rep_io_arg.ksy` was added after this run and compared on its own (301 inputs, 192 parsed
+by both, no difference); it is not in the numbers above.
+
 There is no difference that nothing explains: no input of the classes
 `values differ`, `only Ada fails`, `only Python fails`, `Ada exception` and
 `no result`. The exit status of the script is 0.

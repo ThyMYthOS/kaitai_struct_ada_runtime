@@ -12,11 +12,11 @@ at worst be rejected. GNATprove proves the library and the generated parsers
 automatically.
 
 **Status:** usable for a large part of the language, not complete. The
-compiler generates parsers for 282 of the 334 formats of the Kaitai Struct
+compiler generates parsers for 302 of the 334 formats of the Kaitai Struct
 test suite, all of them proven, and rejects the rest with an error that names
 the construct; [compiler/SURVEY.md](compiler/SURVEY.md) has the list. Of the
-320 tests of that suite 266 pass, one fails because of a documented
-difference, two cannot be translated, and 51 are for formats that are
+320 tests of that suite 285 pass, one fails because of a documented
+difference, two cannot be translated, and 32 are for formats that are
 rejected ([compiler/SUITE.md](compiler/SUITE.md)). With the option
 `--read-write` the compiler also generates `Write`, which writes a parsed
 value again. There are no operations yet that change a value or build one
@@ -189,7 +189,7 @@ system), the fuzz program and `tests/host/tests_main`, the program for the devel
 run by three procedures, `Tests_Part_1`, `Tests_Part_2` and `Tests_Part_3`. `tests_main` runs all three and
 `files_tests`. On the simulated STM32F4, `tests/target/run.sh` builds one program for each part
 (`tests/target/src/target_tests_*.adb`) and runs it in Renode. The embedded run-time library leaves little of the
-1 MiB flash of the board, so no program could hold all tests. Now each program uses between 56 and 72 percent of the
+1 MiB flash of the board, so no program could hold all tests. Now each program uses between 57 and 74 percent of the
 flash with the embedded run-time library and fewer with the light one. `run.sh` prints the use of the flash, the
 instructions and the checks of each program and the sum of the checks, which is that of the host program without
 those of `files_tests`; it fails if a program does not print `PASSED` or needs more than the flash. It also measures

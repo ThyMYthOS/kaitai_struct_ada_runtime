@@ -70,15 +70,15 @@ stack 512):
 
 | Program | Stack, light | Stack, embedded | Secondary | Interrupt, embedded | Instr., light | Instr., embedded |
 |---|---|---|---|---|---|---|
-| `target_tests_1` | 3972 | 4032 | 288 | 8 | 180.8 million | 181.3 million |
-| `target_tests_2` | 1996 | 1984 | 144 | 8 | 43.3 million | 43.6 million |
-| `target_tests_3` | 4396 | 4400 | 344 | 8 | 32.1 million | 33.2 million |
+| `target_tests_1` | 3972 | 3992 | 288 | 8 | 181.6 million | 182.2 million |
+| `target_tests_2` | 1996 | 1984 | 144 | 8 | 43.4 million | 43.6 million |
+| `target_tests_3` | 4396 | 4400 | 344 | 8 | 32.2 million | 33.3 million |
 
 The deepest point is `Tree_Tests` (a recursive type parsed to its fixed depth). The secondary stack is used by the
 test code (the library and generated parsers are written to use none). Of what has a limit, the flash is nearest to
-it with the embedded run-time library (56 to 72 percent), then the secondary stack (344 of 512 bytes, 67 percent in
-part 3), the stack (4400 of 8192 bytes, 54 percent), and the instructions of part 1 (181 million of 400 million; of
-the 200 million that two simulated seconds were, 90 percent).
+it with the embedded run-time library (57 to 74 percent), then the secondary stack (344 of 512 bytes, 67 percent in
+part 3), the stack (4400 of 8192 bytes, 54 percent), and the instructions of part 1 (182 million of 400 million; of
+the 200 million that two simulated seconds were, 91 percent).
 
 ## Time
 

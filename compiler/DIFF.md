@@ -3,38 +3,40 @@
 Result of `scripts/diff-python.sh` (see `compiler/README.md`, "Comparing the
 Ada parsers with the Python parsers") with its defaults (200 changes of each
 data file, fixed seed) on the 334 formats of `kaitai_struct_tests` at commit
-`4108136c807f8df88df843de6571f1a7bf29c74e` and the 52 formats of
-`compiler/diff-formats`, with the backend and library of this commit and the
+`4108136c807f8df88df843de6571f1a7bf29c74e` and the 74 formats of
+`compiler/diff-formats`, with the backend and library of the commit before this
+document was updated (run on 2026-12-08, by `scripts/diff-python.sh` without
+options) and the
 Python runtime `kaitai_struct_python_runtime` at commit
 `54076c90b5c81348c0d4d005d769247d0497a007`. The Ada programs were built with
 run-time checks and with the contracts of the library and of the parsers
 executed. No program raised an exception and no contract failed. The script
-took about 19 minutes (`--jobs 2`, the default). The test data are synthetic (files of the
+took about 20 minutes (`--jobs 2`, the default). The test data are synthetic (files of the
 Kaitai test suite and changes of them); they hold no personal data.
 
 | | |
 |---|---|
-| formats | 386 |
-| compared | 320 (268 of the suite, 52 of our own) |
-| skipped | 66 (51 rejected by the Ada backend, as in `SUITE.md`; 14 without a data file; 1 with an opaque type) |
+| formats | 408 |
+| compared | 358 (284 of the suite, 74 of our own) |
+| skipped | 50 (32 rejected by the Ada backend, as in `SUITE.md`; 14 without a data file; 4 without a dump program: the opaque types and the processed choices) |
 | failed to build | 0 |
-| inputs | 64320 |
-| parsed by Ada / by Python | 38612 / 39033 |
-| leaves compared in inputs with the same dump | 297085 |
+| inputs | 71958 |
+| parsed by Ada / by Python | 42993 / 43410 |
+| leaves compared in inputs with the same dump | 402063 |
 
 | Class | Inputs |
 |---|---|
-| same dump | 38517 |
-| both fail (`FAILED` on both sides) | 25179 |
+| same dump | 42791 |
+| both fail (`FAILED` on both sides) | 28434 |
 | dump over the limit (8 MB; both gave up at the same line) | 26 |
 | Python timeout or out of memory (not compared) | 17 |
-| known difference | 581 |
+| known difference | 690 |
 | values differ | 0 |
 | only Ada fails | 0 |
 | only Python fails | 0 |
 | Ada exception | 0 |
 | no result | 0 |
-| total | 64320 |
+| total | 71958 |
 
 There is no difference that nothing explains: no input of the classes
 `values differ`, `only Ada fails`, `only Python fails`, `Ada exception` and
@@ -47,12 +49,14 @@ data file are the tests that the suite has no input for (`cast_to_imported`,
 `opaque_external_type_02_child`, `opaque_external_type_02_parent`,
 `opaque_with_param`, `params_def`, `params_def_array_usertype_imported`,
 `params_def_enum_imported`, `params_def_usertype_imported`, `str_literals`,
-`switch_cast`, `to_string_custom`); one of them is rejected by the backend as
-well (`str_literals`), which is why 51 and not 52
-rejected formats are
-counted above. The one format with an opaque type that the survey generates and that has a
-data file, `opaque_external_type`, is skipped: its dump program would have to
-walk the members of `hello_world`, which are not known to it.
+`switch_cast`, `to_string_custom`; `str_literals` is generated now, and has no
+data file). The four formats that the survey generates and for which no dump
+program can be made are `opaque_external_type` and `type_ternary_opaque`
+(their dump program would have to walk the members of `hello_world`, which are
+not known to it) and `process_coerce_usertype1` and `process_coerce_usertype2`
+(`buf` is a choice between a field and a processed field, so that what it
+refers to is in the buffer or in an array of the caller, according to the
+branch).
 
 The three formats with a custom `process` (`process_custom`,
 `process_custom_no_args`, `process_term_struct`) are compared, with the Python
@@ -60,7 +64,7 @@ classes of `spec/python/extra` of the tests repository: of their 603 inputs Ada
 parses 383, and the dumps are the same on all of them.
 
 A format whose inputs all fail on both sides tests only what comes before the
-failure: of the 320 formats ten have no input that Ada parses
+failure: of the 358 formats ten have no input that Ada parses
 (`cast_to_top`, whose instance is the type itself one byte further, so that the dump follows it
 until the data end, `eos_exception_bytes`, `eos_exception_sized`, `eos_exception_u4`, whose data
 are made to fail at any length, `valid_fail_contents`, `valid_fail_contents_inst`, `valid_fail_eq_bytes`,
@@ -78,7 +82,7 @@ only the four constants of its instances.
 ## Known differences
 
 Listed in the script, each with its reason; counted, not hidden. The script
-has nine entries.
+has twelve entries.
 
 | Id | Inputs | Formats | Reason |
 |---|---|---|---|
@@ -91,6 +95,9 @@ has nine entries.
 | `wrong-case-cast` | 27 | `x_cast_wrong` (`r.as_q_n`) | a cast of the field of a `switch-on` to a case that the value is not has no value in Ada: the accessor of the case is not defined (`docs/codegen.md`, What differs); Python returns the object of the case that the value is, and here that has a member of the same name; Java raises a `ClassCastException` |
 | `argument-out-of-range` | 102 | `x_param_range` | an argument that lies outside the range of the parameter of its type is not accepted in Ada: the caller fails with `Arithmetic_Error` before the call (`docs/codegen.md`, Parameters); Python has integers of any size and does not look at the argument |
 | `position-beyond-end-observed` | 112 | `x_inst_beyond_pos` (`r.nested`) | a parse instance beyond the end of the data whose type asks `_io.pos` fails in Ada: the stream cannot stand beyond its end, and the end as the position would be another number than the other targets give (`docs/codegen.md`, Instances). The Ada parser ends with `END_OF_STREAM` where Python parses |
+| `alias-of-conditional` | 2 | `x_const_alias` (`alias_int`) | a value instance without `if` that is another instance with `if` under a new name is not defined where the condition does not hold: `Has_X` is false and the dump fails; Python gives `None` (`docs/codegen.md`, What differs). Only where the instance that is aliased is absent |
+| `rotate-beyond-7-python` | 6 | `x_cond_process` | `ror` by an amount of 8 or more in a conditional expression: Ada rotates by the amount modulo 8, the runtime of the Python target shifts by a negative count and fails (`ValueError: negative shift count`; `docs/codegen.md`, What differs). Only if the amount is 8 or more |
+| `fstring-substring` | 101 | `x_substr_fstr` (`f_sub`, `f_const`, `f_from_0`) | the Python target writes `substring` of an f-string without parentheses around the string (`'<' + name + '>'[a:b]`), so that it slices the last piece only and gives a string that is not the substring; Ada gives the substring of the whole string (`docs/codegen.md`, What differs) |
 
 The documented difference "no partial results" cannot show, since a dump with
 any failure is `FAILED` on both sides. "ASCII strings with bytes >= 0x80" did
@@ -105,9 +112,17 @@ limit (`rc=124`). Smallest: 12 bytes `0200000800000000ff1bffff`. The format read
 with `repeat: expr` of `qty_entries` elements, each a string of `filename_len`
 bytes; with `filename_len` = 0 every element is empty and `qty_entries` can be
 2 or 3 thousand million. Python iterates over all of them and keeps a list.
-Ada gives `FAILED` (dump too large), since `Parse` leaves the loop at
-the first element that read nothing (see "What the first run found", 4). The
-count is not compared, so these inputs are not counted as the same. The 26
+The Ada parser does not fail on these inputs: `Parse` leaves the loop at the
+first element that read nothing (see "What the first run found", 4) and returns
+at once (the smallest input: 0.05 s for the whole dump program). What fails is
+the dump program: it walks the `qty_entries` elements that the value has, and
+stops at 8 MB with `FAILED` (`dump too large`), which the table shows as
+`Ada: FAILED`. The two sides give up for different reasons, and the count is
+not compared. The same 17 inputs, 2 with `MemoryError` and 15 stopped by the
+time limit (the split depends on the load of the machine), are found when the
+script of the commit before the step that added conditional expressions
+between bytes or strings (b2f8fe0) is run with the compiler of that commit, so
+that the behaviour does not come from the changes of M10. The 26
 inputs "over the limit" have a dump of more than 8 MB on both sides.
 
 ## What the first run found

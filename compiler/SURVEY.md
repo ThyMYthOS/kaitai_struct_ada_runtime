@@ -1,49 +1,78 @@
 # Survey of the Kaitai Struct test formats
 
-The generator was run over all 334 `.ksy` files of `kaitai_struct_tests/formats` by `scripts/survey.sh --prove`, with the import path `formats/` and `formats/ks_path/` (what the tests call `$KS_PATH`) and, for `imports_abs`, a checkout of `kaitai_struct_formats` as `KSF_DIR`.
+Produced on 2026-12-08 by `scripts/survey.sh --prove` (and `--read-write`), with the compiler and the library of the commit before this document was updated, over the 334 `.ksy` files of `kaitai_struct_tests/formats` (import path `formats/` and `formats/ks_path/`, which is what the tests call `$KS_PATH`; for `imports_abs` a checkout of `kaitai_struct_formats` as `KSF_DIR`), over the 192 formats of the gallery `kaitai_struct_formats` (one run for each of its 22 directories and 7 sub-directories, with the directory as `--formats`) and over the 74 descriptions of `compiler/diff-formats`. The proof cache `GNATPROVE_CACHE` was used (see "Compilation and proof"). The surveys of the gallery and of `compiler/diff-formats` were run with a compiler that did not yet decide `==` and `!=` of two boolean literals; the code that it generates for these formats is the same (compared file by file with `generate` of both compilers), so they were not repeated.
 
 | Result | Formats |
 |---|---|
-| generated | 282 |
-| rejected by the Ada backend with a clear error | 52 |
+| generated | 302 |
+| rejected by the Ada backend with a clear error | 32 |
 | failed before the backend (an import was not found) | 0 |
 | crashed (stack trace or internal error) | 0 |
 
 Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports_abs` fails before the backend (1 of the 334); the other numbers do not change.
 
+## Milestone M10: before and after
+
+"Before" is the compiler of commit 070d398 (the start of M10), "after" the tree measured here; both were run by the same scripts on the same formats (the numbers of 070d398 are those that this document had, and the formats of the gallery were generated again with that compiler).
+
+| | before | after |
+|---|---|---|
+| suite, generated / rejected (334 formats) | 282 / 52 | **302 / 32** |
+| suite with `--read-write` | 262 / 72 | **281 / 53** |
+| gallery, generated / rejected (192 formats) | 68 / 124 | **73 / 119** |
+| gallery with `--read-write` | 63 / 129 | **68 / 124** |
+| `compiler/diff-formats`, generated (of 52 / of 74 descriptions) | 52 of 52 | **74 of 74** |
+| `compiler/diff-formats` with `--read-write` | 44 of 52 | **64 of 74** |
+| suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
+| suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
+
+No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
+
+The 20 formats of the suite that are generated now and were rejected at 070d398 (19 with `--read-write`; `type_ternary_opaque` needs an opaque type that has no `Write`):
+
+| Construct | Formats |
+|---|---|
+| `.to_s` of an integer, string concatenation, string interpolation, a string or bytes that the description makes from fields | `bcd_user_type_be`, `bcd_user_type_le`, `enum_to_i`, `enum_to_i_invalid`, `expr_0`, `expr_3`, `expr_fstring_0`, `expr_bytes_cmp`, `expr_bytes_non_literal`, `expr_bytes_ops`, `str_literals`, `str_literals2` |
+| a conditional expression between bytes or strings that do not lie in the same place, `process` in a branch | `combine_bytes`, `combine_str`, `process_coerce_bytes`, `process_coerce_usertype1`, `process_coerce_usertype2`, `type_ternary_opaque` |
+| `substring` (after `.reverse` and `.to_s` of an integer, which were generated earlier in M10) | `expr_str_ops`, `expr_ops_parens` |
+
+The five formats of the gallery that are generated now are `archive/android_bootldr_asus`, `archive/lzh`, `archive/xar`, `common/dos_datetime` and `filesystem/vfat`.
+
 ## Rejected
 
 | Count | Reason | Formats |
 |---|---|---|
-| 5 | `.to_s` of an integer | bcd_user_type_be, bcd_user_type_le, enum_to_i, enum_to_i_invalid, expr_ops_parens |
-| 5 | expression that depends on a processed value | process_coerce_bytes, process_coerce_usertype1, process_coerce_usertype2, type_ternary, type_ternary_opaque |
 | 5 | value instance that is an array, other than a repeated field under another name | expr_calc_array_ops, params_pass_array_int, params_pass_array_str, params_pass_array_struct, type_ternary_2nd_falsy |
-| 4 | value instance of bytes or string that is not a field | combine_bytes, combine_str, expr_bytes_cmp, expr_bytes_ops |
 | 3 | `_io` of a value from outside other than `.size` | process_repeat_usertype_dynarg_custom, process_repeat_usertype_dynarg_rotate, process_repeat_usertype_dynarg_xor |
 | 3 | a value of `_parent` or `_root` that is not an integer, a boolean or an enumeration | index_to_param_eos, index_to_param_expr, index_to_param_until |
-| 2 | string concatenation | expr_0, expr_3 |
 | 2 | `_root` used as a value | nav_parent2, nav_parent3 |
 | 2 | subscript of a repeated member that is not a numbered element the description uses | imports_params_def_array_usertype_imported, params_pass_array_usertype |
-| 2 | value instance that needs the buffer in a type without slices | str_literals, str_literals2 |
-| 1 | comparison of a string in Shift_JIS with a string in UTF-8 | expr_str_encodings |
-| 1 | `.reverse` of a string | expr_str_ops |
-| 1 | `_root` in a description whose top-level type contains itself | nav_root_recursive |
-| 1 | `process` in a field whose type depends on a value | process_coerce_switch |
-| 1 | a field whose type depends on a value and can be the type itself | recursive_one |
-| 1 | conditional expression that is not an integer or a boolean | expr_io_ternary |
-| 1 | encoding name that Kaitai Struct does not know (`ASCII\\x`) | str_encodings_escaping_enc |
-| 1 | field whose type depends on a value, used in an expression | switch_integers2 |
-| 1 | method `to_s` | str_encodings_escaping_to_s |
-| 1 | parse instance of a nested value | expr_2 |
-| 1 | string interpolation | expr_fstring_0 |
+| 1 | `.value` of a choice between a field and a field with `process`: the value of the second exists only when it is asked for | type_ternary |
+| 1 | `_io.pos` in an expression of a parse instance | instance_in_sized |
+| 1 | `_io` of a conditional expression between values of two types | expr_io_ternary |
 | 1 | `_parent` in the top-level type of a description, which has no parent | nav_parent_recursive |
 | 1 | `_parent` member that is parsed after the field that needs it | debug_array_user_current_excluded |
 | 1 | `_parent` or `_root` followed by a member that the type does not have or that cannot be passed | instance_io_user_earlier |
-| 1 | the key `parent: false` on a field of a type that uses `_parent` | nav_parent_false |
-| 1 | `_io.pos` in an expression of a parse instance | instance_in_sized |
-| 1 | cast to `bytes` of a list whose elements are not literal bytes | expr_bytes_non_literal |
+| 1 | `_root` in a description whose top-level type contains itself | nav_root_recursive |
+| 1 | `process` in a field whose type depends on a value | process_coerce_switch |
+| 1 | a field whose type depends on a value and can be the type itself | recursive_one |
+| 1 | comparison of a string in Shift_JIS with a string in UTF-8 | expr_str_encodings |
+| 1 | encoding name that Kaitai Struct does not know (`ASCII\\x`) | str_encodings_escaping_enc |
+| 1 | field whose type depends on a value, used in an expression | switch_integers2 |
+| 1 | method `to_s` (of bytes, with an encoding that the test builds) | str_encodings_escaping_to_s |
+| 1 | parse instance of a nested value | expr_2 |
 | 1 | parse instance that cannot be kept in an expression (its type depends on a value) | io_local_var |
 | 1 | subscript of a repeated member with an index that is not a constant | imports_abs |
+| 1 | the key `parent: false` on a field of a type that uses `_parent` | nav_parent_false |
+
+### What stays rejected, grouped
+
+- **`_parent` and `_root` as values (10 formats).** The parsed values have no `_parent` or `_root`: what a type needs from them is passed as a parameter, and only an integer, a boolean or an enumeration can be (`index_to_param_*` pass an array, `nav_parent2` and `nav_parent3` use `_root` as a value). `nav_root_recursive`, `nav_parent_recursive`, `nav_parent_false`, `debug_array_user_current_excluded` and `instance_io_user_earlier` need a value that the nested type cannot know or that is parsed after the field that needs it.
+- **Arrays that are values or elements that are not numbered (8 formats).** A value instance that is an array (`expr_calc_array_ops`, `params_pass_array_*`, `type_ternary_2nd_falsy`), an element of a repeated member that the description does not use by number, a subscript with an index that is not a constant (`imports_abs`): the elements are parsed one by one and not kept, and finding one would parse those before it again at every use.
+- **`_io` of a value from outside (4 formats).** `process_repeat_usertype_dynarg_*` need the `_io` of an element of the parent, and `instance_in_sized` the position of the stream in an instance that is evaluated before the stream is at that place.
+- **Types that depend on a value (5 formats).** `process_coerce_switch`, `recursive_one`, `switch_integers2`, `io_local_var` and `expr_2` use a field or a parse instance whose type is chosen by a value, in a place where the Ada accessor would have to know the type.
+- **Conditional expressions (2 formats).** `type_ternary` takes `.value` of a choice that has a processed branch; `expr_io_ternary` takes `_io` of a choice between two types.
+- **Strings (3 formats).** `expr_str_encodings` compares strings in Shift_JIS and UTF-8 (the compiler does not convert), `str_encodings_escaping_enc` has an encoding name that Kaitai Struct does not know, `str_encodings_escaping_to_s` a method of bytes that the compiler does not have.
 
 ## Formats that failed before the backend, and what happened to them
 
@@ -57,13 +86,33 @@ These five formats used to fail before the backend. None of them failed in the f
 
 Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1 --timeout=5`, by the same script (`scripts/survey.sh --prove`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used the proof cache (`GNATPROVE_CACHE`): a check that an earlier run with the same switches had proved was not proved again. The weekly run of `.github/workflows/proof.yml` proves everything without the cache.
 
-- Compiled without a message: **282 of 282**.
-- Proved without a message (no unproved check, no warning): **282 of 282**.
+- Compiled without a message: **302 of 302**.
+- Proved without a message (no unproved check, no warning): **302 of 302**.
 - No parser has a message or an unproved check.
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 52 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 52 generate, compile without a message and are proved without a message. `x_kept`, `x_rep_self` and `x_rep_minmax` needed more than the one second per check that the earlier runs gave the provers (each reached the time limit on one postcondition of `Parse`), and `switch_cast` did too in a run with one second; with five seconds all of them are proved. With `--read-write`, 44 of the 52 generate (`x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_switch_size` and `x_utf32` are rejected), and all 44 compile and are proved without a message.
+The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 64 of the 74 generate (`x_cond_parse`, `x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_made_switch`, `x_switch_size` and `x_utf32` are rejected), and all 64 compile and are proved without a message.
+
+## The gallery
+
+The formats of the repository `kaitai_struct_formats` (192 in its directories, at the commit that the checkout `KSF_DIR` has) are not part of the tests; they show what real descriptions need. The survey was run once for each of the 22 directories and 7 sub-directories that hold descriptions (`scripts/survey.sh --prove --formats DIR` with `KSF_DIR` for the imports between directories), plain and with `--read-write`:
+
+| | plain | `--read-write` |
+|---|---|---|
+| generated | 73 | 68 |
+| rejected by the Ada backend | 119 | 124 |
+| failed before the backend, crashed | 0 | 0 |
+| compiled without a message | 72 of 73 | 68 of 68 |
+| proved without a message | 69 of 73 | 66 of 68 |
+
+Four formats that are generated are not clean. These are findings of this survey; the generated code of all four is the same as it was before M10 (compared file by file), so none of them was caused by a change of this milestone, and none was fixed in it:
+
+- `common/utf8_string` does not compile: a repetition `repeat: eos` of a type with the parameter `_io.pos` generates `Next` with `Kaitai.Streams.Pos (S)`, where `S` is not declared in that procedure (`utf8_string.adb:52`). The generated code is wrong; the compiler should reject the construct or pass the position of the cursor. With `--read-write` the format is rejected.
+- `image/gif` has two checks that the provers do not prove in five seconds (`gif.adb:287`, a division by a value that is not known to be positive, and `gif.adb:403`, `Same_Window`), with `--read-write` three.
+- `image/webp` and `image/wmf` have a flow warning "unused assignment" in the generated code (`webp.adb:251`, `wmf.adb:205`); with `--read-write` `wmf` has it and `webp` is proved.
+
+What the gallery formats that stay rejected need is the same as for the suite, with the weights of a real corpus (119 formats): `_root` and `_parent` as values and values from outside that are not integers, booleans or enumerations (46), a field whose type depends on a value inside a cycle of types, or a cycle that no field can break (31), parse instances of nested values, used in expressions, whose type depends on a value or without `pos` (17), fields and repetitions whose type depends on a value (7), a subscript of a repeated member with an index that is not a constant (5), `_io` and windows of fields of the parent (4), mixed types in a `switch-on` (4), division of floats (3), and two single cases (a cast of an integer that can lie outside the type, a conditional expression between UTF-16 strings of two byte orders). `image/nitf` and `image/png` use `substring`, which is generated now; the first construct that the compiler rejects in them is another one (`nitf`: a value of `_parent` that is an array, `_parent.header.ldnfo`; `png`: `_root` as a value and a parse instance whose type depends on a value), so it is not known what else they would need after that.
 
 ## With `--read-write`
 
@@ -72,26 +121,25 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 262 |
-| rejected by the Ada backend with a clear error | 72 |
+| generated | 281 |
+| rejected by the Ada backend with a clear error | 53 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 262 parsers, with their `Write`, compile without a message (262 of 262) and are
-proved without a message (262 of 262; no unproved check, no warning). Of the 282 formats that generate without
-the option, 20 are rejected with it:
+All 281 parsers, with their `Write`, compile without a message (281 of 281) and are
+proved without a message (281 of 281; no unproved check, no warning). Of the 302 formats that generate without
+the option, 21 are rejected with it:
 
 | Count | Reason | Formats |
 |---|---|---|
 | 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
 | 5 | a terminator of more than one byte | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
 | 4 | a field whose type is an integer of different kinds, chosen by a value | non_standard, switch_integers, switch_multi_bool_ops, valid_switch |
-| 3 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param |
+| 4 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param, type_ternary_opaque |
 | 2 | a value cut from bytes with a size and a terminator or padding | struct_pad_term, struct_pad_term_equal |
 
-Three formats that are rejected without the option are rejected with another
-message: `type_ternary_opaque` (an opaque type without `Write`),
-`switch_integers2` (an integer of different kinds, chosen by a value) and
-`instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
+Two formats that are rejected without the option are rejected with another
+message: `switch_integers2` (an integer of different kinds, chosen by a value)
+and `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
 The others keep the reason of the table "Rejected" above. `Write` is generated for types that contain themselves or
 each other, so `cast_to_top`, `imports_circular_a` and `imports_circular_b` generate with the option.

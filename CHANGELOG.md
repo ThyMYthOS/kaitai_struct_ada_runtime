@@ -58,6 +58,18 @@
   number of digits, `Kaitai.Byte_Arrays.Equal_At`, `Kaitai.Texts.Compare` with bytes and slices, `First_Byte`,
   `Last_Byte`, `Min_Byte`, `Max_Byte`, `To_Integer_OK`, `To_Integer`; `Bit_Or` and `Bit_Xor` of two bytes or two
   16-bit values are bounded by 255 and 65535. All proven.
+- The programs for the simulated STM32F4 report their stack use and fail when too little is left.
+  `scripts/renode-run.sh` fills the stack of the environment task with a pattern, reads it back and prints `stack: N of
+  M bytes` (also `interrupt stack:` and `secondary stack:`); it fails if less than 2 KiB of the stack are left (the
+  embedded run-time library needs 1.8 KiB to report an unhandled exception). `tests/target/run.sh` uses it: 3972, 1996
+  and 4396 of 8192 bytes with the light run-time library, 4032, 1984 and 4400 with the embedded one; with
+  `STACK_SIZE=0x1000` it fails, as it should. `bench/target` was measured the same way, all 105 programs of both
+  run-time libraries in the three modes, and its stack was too small: `target_instance` used all 4096 bytes and
+  `target_repeat` with 1000 elements needs 24.7 KiB, so the benchmark programs link 32 KiB now (the next deepest
+  program uses under 0.5 KiB). The time limit of the test programs is 4 simulated seconds: Renode runs 100 million
+  instructions per second, not 200, so the 2 seconds were room for 200 million and `target_tests_1` took 181 million;
+  that, not the stack, is why a program with more tests failed with "did not print DONE". `docs/target-tests.md` is new
+  and says what an integrator has to provide.
 
 ## 0.5.0 (2026-12-06)
 

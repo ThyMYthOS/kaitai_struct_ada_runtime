@@ -152,6 +152,7 @@ compiler is distributed under the GPL, version 3 or later, as upstream is.
 | `compiler/` | the backend for the Kaitai Struct compiler |
 | `examples/` | descriptions with the parsers generated from them |
 | `docs/codegen.md` | the rules generated code follows |
+| `docs/target-tests.md` | stack, time and flash of the tests on the microcontroller, and what an integrator provides |
 | `tests/` | the tests, run on the development machine, and a fuzz program for the parsers |
 | `tests/target/` | the programs that run the same tests on a simulated STM32F4 |
 | `bench/` | measurements that back design decisions |
@@ -188,14 +189,16 @@ system), the fuzz program and `tests/host/tests_main`, the program for the devel
 run by three procedures, `Tests_Part_1`, `Tests_Part_2` and `Tests_Part_3`. `tests_main` runs all three and
 `files_tests`. On the simulated STM32F4, `tests/target/run.sh` builds one program for each part
 (`tests/target/src/target_tests_*.adb`) and runs it in Renode. The embedded run-time library leaves little of the
-1 MiB flash of the board, so no program could hold all tests. Now each program uses between 55 and 64 percent of the
+1 MiB flash of the board, so no program could hold all tests. Now each program uses between 56 and 72 percent of the
 flash with the embedded run-time library and fewer with the light one. `run.sh` prints the use of the flash, the
 instructions and the checks of each program and the sum of the checks, which is that of the host program without
-those of `files_tests`; it fails if a program does not print `PASSED` or needs more than the flash. A new test
-package goes into `tests/src/`, and its `Run` into the part with the most room. `scripts/check.sh test` fails if
-a package `*_tests` is in no part. When no part has room, a new part needs a procedure `Tests_Part_N`, a program
-`target_tests_N.adb` with its entry in `Main` of `tests/target/kaitai_struct_tests_target.gpr`, and a call in
-`tests_main`.
+those of `files_tests`; it fails if a program does not print `PASSED` or needs more than the flash. It also measures
+how much of the 8 KiB stack of each program is used (a pattern in the stack area that is read back after the run) and
+fails if less than 2 KiB are left; `docs/target-tests.md` has the numbers and says what an integrator has to
+provide. A new test package goes into `tests/src/`, and its `Run` into the part with the most room.
+`scripts/check.sh test` fails if a package `*_tests` is in no part. When no part has room, a new part needs a
+procedure `Tests_Part_N`, a program `target_tests_N.adb` with its entry in `Main` of
+`tests/target/kaitai_struct_tests_target.gpr`, and a call in `tests_main`.
 
 A second CI job builds the compiler and checks that `examples/` is what it
 generates. The CI keeps the answers of the provers from run to run; once a
@@ -222,7 +225,9 @@ more instructions.
   stack. A type that contains itself, or is part of a cycle of types, is parsed
   recursively up to a fixed depth; `docs/codegen.md` says what a level costs. `Kaitai.Zlib` needs about
   2 KiB of stack.
-- A light run-time library does not notice a stack overflow.
+- A light run-time library does not notice a stack overflow, and the embedded one does not either. The tests for the
+  microcontroller measure the stack use of every program; `docs/target-tests.md` has the numbers and what a user has to
+  size.
 - Generated parsers do not store repetitions and do not keep references to
   parent values; `docs/codegen.md` lists what differs from other Kaitai
   Struct targets.

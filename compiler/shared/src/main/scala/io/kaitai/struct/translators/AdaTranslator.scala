@@ -48,6 +48,11 @@ case class MInt(code: String, lo: BigInt, hi: BigInt) extends MP
 case class MByte(code: String, lo: BigInt, hi: BigInt) extends MP
 /** The characters (or the bytes, if `bytewise`) of the parts in the opposite order */
 case class MRev(parts: List[MP], bytewise: Boolean) extends MP
+/**
+  * The characters of the parts that `substring (from, to)` selects (Kaitai.Strings.Substring, in the encoding `enc`
+  * that the parts have it). `from` and `to` are codes of S64, the two leaves that follow those of the parts.
+  */
+case class MSub(parts: List[MP], from: String, to: String, enc: String) extends MP
 /** The parts of `a` if the condition holds, those of `b` if not */
 case class MCond(cond: String, a: List[MP], b: List[MP]) extends MP
 /**
@@ -81,6 +86,7 @@ object Made {
     case _: MInt => 1
     case _: MByte => 1
     case MRev(ps, _) => minSize(ps)
+    case _: MSub => 0
     case MCond(_, a, b) => math.min(minSize(a), minSize(b))
     case _: MProc => 0
   }.sum
@@ -91,6 +97,7 @@ object Made {
     case MInt(_, lo, hi) => Some(math.max(lo.toString.length, hi.toString.length))
     case MByte(_, _, _) => Some(1)
     case MRev(ps, _) => bound(ps)
+    case MSub(ps, _, _, _) => bound(ps)
     case MCond(_, a, b) => for (x <- bound(a); y <- bound(b)) yield math.max(x, y)
     case MProc(_, b, _, _, _) => b
   }
@@ -99,6 +106,7 @@ object Made {
     case _: MSlice => true
     case _: MProc => true
     case MRev(ps, _) => hasSlices(ps)
+    case MSub(ps, _, _, _) => hasSlices(ps)
     case MCond(_, a, b) => hasSlices(a) || hasSlices(b)
     case _ => false
   }
@@ -109,6 +117,7 @@ object Made {
     case MInt(c, lo, hi) => List(MLeaf('I', c, lo, hi, 0, path))
     case MByte(c, lo, hi) => List(MLeaf('B', c, lo, hi, 0, path))
     case MRev(ps, _) => leaves(ps, path)
+    case MSub(ps, f, t, _) => leaves(ps, path) ++ List(MLeaf('A', f, 0, 0, 0, path), MLeaf('A', t, 0, 0, 0, path))
     case MCond(c, a, b) => List(MLeaf('C', c, 0, 0, 0, path)) ++ leaves(a, path :+ c) ++ leaves(b, path :+ s"not ($c)")
     case MProc(c, b, op, key, _) =>
       MLeaf('S', c, 0, 0, b.getOrElse(Int.MaxValue), path) ::
@@ -124,6 +133,7 @@ object Made {
   def simplify(parts: List[MP]): List[MP] = {
     val ps = parts.map {
       case MRev(x, bw) => MRev(simplify(x), bw)
+      case MSub(x, f, t, e) => MSub(simplify(x), f, t, e)
       case MCond(c, a, b) => MCond(c, simplify(a), simplify(b))
       case other => other
     }
@@ -141,6 +151,7 @@ object Made {
     case MInt(_, lo, hi) => s"I$lo..$hi"
     case MByte(_, lo, hi) => s"B$lo..$hi"
     case MRev(ps, bw) => s"R${if (bw) "b" else "c"}(${shape(ps)})"
+    case MSub(ps, _, _, e) => s"U$e(${shape(ps)})"
     case MCond(_, a, b) => s"C(${shape(a)}|${shape(b)})"
     case MProc(_, b, op, _, lit) => s"P$op/${b.getOrElse(-1)}/${lit.mkString(",")}"
   }.mkString(";")
@@ -1187,6 +1198,14 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       case MInt(_, _, _) => s"Kaitai.Types.S64 (Kaitai.Composing.Decimal_Size (${names.next()}))"
       case MByte(_, _, _) => names.next(); "1"
       case MRev(ps, _) => s"(${sum(ps)})"
+      case MSub(ps, _, _, e) =>
+        // the characters of the parts (the bytes where the encoding has one byte per character) that `substring` keeps
+        if (!isStr && e != "ASCII" && !singleByteAscii(e))
+          unsupported(s"the number of bytes of `substring` of a string in $e, which depends on the characters that it holds")
+        val n = sum(ps)
+        val f = names.next()
+        val t = names.next()
+        s"Kaitai.Strings.Substring_Size ($n, $f, $t)"
       case MCond(_, a, b) =>
         val c = names.next()
         val x = sum(a)
@@ -1612,6 +1631,44 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     }
   }
 
+  /**
+    * `s.substring (from, to)`: the characters of `s` from the position `from` up to, not including, `to`. The positions
+    * are read as the Python target reads the bounds of a slice `s[from:to]` (Kaitai.Strings.Clamp_Offset): a negative
+    * one counts from the end, one beyond the string is its end, and the result is empty if `to` is not after `from`.
+    * The expression is defined wherever its operands are. A string that is a slice of the input gives a slice of it,
+    * which is not copied; a literal with literal positions is folded; a made string (or a literal with positions that
+    * are not literals) gives a made string with one more part.
+    */
+  private def substring(v: ATr, from: ATr, to: ATr): ATr = {
+    val gs = dedupe(v.guards ++ from.guards ++ to.guards)
+    def libEnc(enc: String): String = {
+      val e = enc.toUpperCase
+      if (e.startsWith("UTF-16") || e.startsWith("UTF-32") || AdaTranslator.MultiByte.contains(e))
+        unsupported(s"`substring` of a string in $enc: the library walks over the characters of ASCII, UTF-8 and the encodings of one byte per character only")
+      env.encodingName(enc, Nil)
+    }
+    v.vt match {
+      case VStrLit(text) if from.isLiteral && to.isLiteral && from.guards.isEmpty && to.guards.isEmpty =>
+        val cps = codePoints(text).toVector
+        val n = BigInt(cps.size)
+        def clamp(o: BigInt): Int = (if (o < 0) (o + n).max(0) else o.min(n)).toInt
+        val (a, b) = (clamp(from.lo), clamp(to.lo))
+        val r = new String((if (b > a) cps.slice(a, b) else Vector()).flatMap(c => Character.toChars(c)).toArray)
+        guarded(ATr(r, 0, Nil, VStrLit(r), isLiteral = true), v)
+      case VStr(enc) =>
+        val e = libEnc(enc)
+        val b = useBuffer()
+        // the slice is part of the field, whose size a made value that uses it needs bounded
+        val code = s"Kaitai.Strings.Substring ($b, ${v.code}, ${from.code}, ${to.code}, $e)"
+        ATr(code, 0, gs, VStr(enc), hi = v.hi, native = Some((code, "Slice")), usesBuffer = true, members = v.member.toList ++ v.members)
+      case VStrLit(_) | VMade(_) if isStrish(v) =>
+        val (ps, enc) = strParts(v)
+        libEnc(enc)
+        mkMade(List(MSub(ps, from.code, to.code, enc)), true, enc, gs)
+      case _ => unsupported("`substring` of something that is not a string")
+    }
+  }
+
   private def translateCall(func: Ast.expr, args: Seq[Ast.expr]): ATr = func match {
     case Ast.expr.Attribute(obj, Ast.identifier("to_i")) if args.size == 1 =>
       val v = translate(obj)
@@ -1675,6 +1732,13 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       val res = mkMade(m.parts, true, if (e == "ISO-8859-1" || latin1.contains(e)) "ISO-8859-1" else "ASCII", ov.guards ++ guards)
       // a byte of ISO-8859-1 above 127 is not ASCII: the encoding of the result tells it
       res
+    case Ast.expr.Attribute(obj, Ast.identifier("substring")) if args.size == 2 =>
+      val v = translate(obj)
+      val from = translate(args(0))
+      val to = translate(args(1))
+      requireInt(from)
+      requireInt(to)
+      substring(v, from, to)
     case Ast.expr.Attribute(_, Ast.identifier(m)) => unsupported(s"method `$m`")
     case _ => unsupported("call")
   }

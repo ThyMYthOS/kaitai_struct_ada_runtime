@@ -347,6 +347,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         List("declare", s"   $st : constant ${KT}Length := $last;", "begin") ++ ind(inner) ++
           ind(List(s"if $ok then", s"   ${KC}${if (bw) "Reverse_Bytes" else "Reverse_Characters"} ($work, (First => $st + 1, Last => $last));", "end if;")) ++
           List("end;")
+      case MSub(ps, _, _, enc) =>
+        opTypes += "Length"
+        val st = s"Start_${depth.next()}"
+        val inner = appendLines(ps, work, last, ok, names, depth)
+        val from = names.next()
+        val to = names.next()
+        List("declare", s"   $st : constant ${KT}Length := $last;", "begin") ++ ind(inner) ++
+          ind(List(s"if $ok then", s"   ${KC}Keep_Substring ($work, $last, $st, $from, $to, ${encodingName(enc, Nil)});", "end if;")) ++
+          List("end;")
       case MCond(_, a, b) =>
         val c = names.next()
         val x = ind(appendLines(a, work, last, ok, names, depth))
@@ -373,8 +382,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       }
     }
     opTypes += "Length"
-    val size = tr.sizeCode(m.parts, false, names.iterator)
-    val post = s"$name'Result.Size = ${KT}Length ($size)"
+    // the number of bytes of a substring of UTF-8 follows from the characters that it holds, not from the sizes of the leaves
+    // (the bound in S64, so that the `use type` of S64, which the size of the leaves put in the operators, is used)
+    val post = try s"$name'Result.Size = ${KT}Length (${tr.sizeCode(m.parts, false, names.iterator)})"
+    catch { case _: AdaUnsupported => tr.ops += "S64"; s"${KT}S64 ($name'Result.Size) <= $cap" }
     val head = s"function $name (${params.mkString("; ")}) return $ty"
     val spec = List(s"subtype $ty is ${KX}Text ($cap);", "", head) ++
       (if (pre.isEmpty) List(s"with Post => $post;") else List("with", s"  Pre  => ${pre.mkString("\n and then ")},", s"  Post => $post;")) ++ List("")
@@ -1507,6 +1518,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         }
       case BinOp(l, _, r) => both(l, r) { (a, b) => if (isIntLike(a) && isIntLike(b)) Some(OVal(CalcIntType)) else None }
       case Compare(l, _, r) => both(l, r)((_, _) => Some(OVal(CalcBooleanType)))
+      // the part of an outside string: a string, which the caller computes where an expression with it needs it
+      case Call(Attribute(v, Ast.identifier("substring")), Seq(from, to)) =>
+        both(v, from) {
+          case (OVal(_: StrType), f) if isIntLike(f) => Some(OVal(CalcStrType))
+          case _ => None
+        }.flatMap { case (sv, x) => outTypeOf(cs, to).filter(t => isIntLike(t._1)).map(t => (sv, x || t._2)) }
       case BoolOp(_, vs) =>
         val ts = vs.map(outTypeOf(cs, _))
         if (ts.forall(t => t.exists(x => isBoolLike(x._1)))) Some((OVal(CalcBooleanType), ts.exists(_.get._2))) else None
@@ -1553,6 +1570,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case BoolOp(_, vs) => vs.exists(hasWholeValue(cs, _))
       case UnaryOp(_, v) => hasWholeValue(cs, v)
       case IfExp(a, b, c) => hasWholeValue(cs, a) || hasWholeValue(cs, b) || hasWholeValue(cs, c)
+      case Call(Attribute(v, Ast.identifier("substring")), args) => hasWholeValue(cs, v) || args.exists(hasWholeValue(cs, _))
       case Call(f, args) => hasWholeValue(cs, f) || args.exists(hasWholeValue(cs, _))
       case Subscript(a, b) => hasWholeValue(cs, a) || hasWholeValue(cs, b)
       case _ => false
@@ -1590,6 +1608,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case Some(ValidationMax(e)) => List(e)
     case Some(ValidationRange(lo, hi)) => List(lo, hi)
     case Some(ValidationAnyOf(vs)) => vs.toList
+    // the check translates `l != r` as `l == r`, and an expression of values from outside is found as it is translated
+    case Some(ValidationExpr(Ast.expr.Compare(l, Ast.cmpop.NotEq, r))) => List(Ast.expr.Compare(l, Ast.cmpop.Eq, r))
     case Some(ValidationExpr(e)) => List(e)
     case _ => Nil
   }

@@ -1,3 +1,5 @@
+with Kaitai.Processing;
+
 package body Kaitai.Composing
   with SPARK_Mode
 is
@@ -40,6 +42,53 @@ is
          end if;
       end if;
    end Append_Slice;
+
+   procedure Append_Xor_One
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Key : Byte; OK : in out Boolean) is
+   begin
+      if OK then
+         if Size (Item) <= Room (Work, Last) then
+            if not Is_Empty (Item) then
+               Kaitai.Processing.Xor_One (Buffer (Item.First .. Item.Last), Key, Work (Last + 1 .. Last + Size (Item)));
+            end if;
+            Last := Last + Size (Item);
+         else
+            OK := False;
+         end if;
+      end if;
+   end Append_Xor_One;
+
+   procedure Append_Xor_Many
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Key : Bytes; OK : in out Boolean) is
+   begin
+      if OK then
+         if Size (Item) <= Room (Work, Last) then
+            if not Is_Empty (Item) then
+               Kaitai.Processing.Xor_Many
+                 (Buffer (Item.First .. Item.Last), Key, Work (Last + 1 .. Last + Size (Item)));
+            end if;
+            Last := Last + Size (Item);
+         else
+            OK := False;
+         end if;
+      end if;
+   end Append_Xor_Many;
+
+   procedure Append_Rotated
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Amount : Integer; OK : in out Boolean) is
+   begin
+      if OK then
+         if Size (Item) <= Room (Work, Last) then
+            if not Is_Empty (Item) then
+               Kaitai.Processing.Rotate_Left
+                 (Buffer (Item.First .. Item.Last), Amount, Work (Last + 1 .. Last + Size (Item)));
+            end if;
+            Last := Last + Size (Item);
+         else
+            OK := False;
+         end if;
+      end if;
+   end Append_Rotated;
 
    procedure Append_Copy (Work : in out Bytes; Last : in out Length; Item : Slice; OK : in out Boolean) is
    begin

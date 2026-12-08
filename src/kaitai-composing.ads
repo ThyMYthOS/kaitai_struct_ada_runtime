@@ -143,6 +143,61 @@ is
                    and then (for all I in 1 .. Size (Item) => Work (Last'Old + I) = Buffer (Item.First + (I - 1)))
                  else Last = Last'Old and then Work = Work'Old);
 
+   --  Append the bytes of Item of Buffer, each combined with Key by exclusive or: a field with `process: xor(key)` of
+   --  an integer key, as Kaitai.Processing.Xor_One makes it, appended to the value that is made
+   procedure Append_Xor_One
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Key : Byte; OK : in out Boolean)
+   with
+     Pre  => Is_Cursor (Work, Last) and then Within (Item, Buffer),
+     Post =>
+       Is_Cursor (Work, Last)
+       and then (if not OK'Old then not OK)
+       and then (if OK'Old then OK = (Size (Item) <= Room (Work, Last'Old)))
+       and then (if OK
+                 then
+                   Last = Last'Old + Size (Item)
+                   and then (for all I in Work'First .. Last'Old => Work (I) = Work'Old (I))
+                   and then (for all I in 1 .. Size (Item) =>
+                               Work (Last'Old + I) = (Buffer (Item.First + (I - 1)) xor Key))
+                 else Last = Last'Old and then Work = Work'Old);
+
+   --  Append the bytes of Item of Buffer, each combined by exclusive or with a byte of Key, which is used from its
+   --  start again whenever its end is reached (`process: xor([1, 2, 3])`, Kaitai.Processing.Xor_Many)
+   procedure Append_Xor_Many
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Key : Bytes; OK : in out Boolean)
+   with
+     Pre  => Is_Cursor (Work, Last) and then Within (Item, Buffer) and then Key'Length > 0,
+     Post =>
+       Is_Cursor (Work, Last)
+       and then (if not OK'Old then not OK)
+       and then (if OK'Old then OK = (Size (Item) <= Room (Work, Last'Old)))
+       and then (if OK
+                 then
+                   Last = Last'Old + Size (Item)
+                   and then (for all I in Work'First .. Last'Old => Work (I) = Work'Old (I))
+                   and then (for all I in 1 .. Size (Item) =>
+                               Work (Last'Old + I)
+                               = (Buffer (Item.First + (I - 1)) xor Key (Key'First + (I - 1) mod Length (Key'Length))))
+                 else Last = Last'Old and then Work = Work'Old);
+
+   --  Append the bytes of Item of Buffer, each rotated to the left by Amount bits (`process: rol(n)`, and `ror(n)` as
+   --  8 - n; Kaitai.Processing.Rotate_Left); any Amount stands for the same amount modulo 8
+   procedure Append_Rotated
+     (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; Amount : Integer; OK : in out Boolean)
+   with
+     Pre  => Is_Cursor (Work, Last) and then Within (Item, Buffer),
+     Post =>
+       Is_Cursor (Work, Last)
+       and then (if not OK'Old then not OK)
+       and then (if OK'Old then OK = (Size (Item) <= Room (Work, Last'Old)))
+       and then (if OK
+                 then
+                   Last = Last'Old + Size (Item)
+                   and then (for all I in Work'First .. Last'Old => Work (I) = Work'Old (I))
+                   and then (for all I in 1 .. Size (Item) =>
+                               Work (Last'Old + I) = Rotate_Left (Buffer (Item.First + (I - 1)), Amount mod 8))
+                 else Last = Last'Old and then Work = Work'Old);
+
    --  Append a copy of Work (Item), which lies in the part written so far
    procedure Append_Copy (Work : in out Bytes; Last : in out Length; Item : Slice; OK : in out Boolean)
    with

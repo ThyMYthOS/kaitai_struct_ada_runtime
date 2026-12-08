@@ -244,6 +244,37 @@ package body Composing_Tests is
          Check (not OK and then Last = 10 and then Work (11) = 99, "sticky for a copy");
       end;
 
+      Group ("Composing.Append_Xor_One, Append_Xor_Many, Append_Rotated");
+      declare
+         Input : constant Bytes (11 .. 20) := (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+         Last  : Count := 0;
+         OK    : Boolean := True;
+         Work  : Bytes (1 .. 12) := (others => 99);
+      begin
+         Append_Xor_One (Work, Last, Input, (First => 13, Last => 15), 15, OK);
+         Check (OK and then Last = 3 and then Work (1 .. 4) = (12, 11, 10, 99), "xor with one byte");
+         Append_Xor_Many (Work, Last, Input, (First => 13, Last => 16), (1, 2), OK);
+         Check
+           (OK and then Last = 7 and then Work (4 .. 8) = (2, 6, 4, 4, 99),
+            "xor with bytes that are used again from their start");
+         Append_Rotated (Work, Last, Input, (First => 11, Last => 11), 1, OK);
+         Append_Rotated (Work, Last, Input, (First => 11, Last => 11), 9, OK);
+         Append_Rotated (Work, Last, Input, (First => 11, Last => 11), -1, OK);
+         Check
+           (OK and then Last = 10 and then Work (8 .. 11) = (2, 2, 128, 99),
+            "rotate to the left by an amount modulo 8, also for an amount that is above 7 or negative");
+         Append_Xor_One (Work, Last, Input, (First => 14, Last => 13), 255, OK);
+         Append_Xor_Many (Work, Last, Input, (First => 14, Last => 13), (1 => 1), OK);
+         Append_Rotated (Work, Last, Input, (First => 14, Last => 13), 3, OK);
+         Check (OK and then Last = 10 and then Work (11) = 99, "an empty slice appends nothing");
+         Append_Xor_One (Work, Last, Input, (First => 11, Last => 13), 1, OK);
+         Check (not OK and then Last = 10 and then Work (11 .. 12) = (99, 99), "what does not fit changes nothing");
+         Append_Xor_Many (Work, Last, Input, (First => 11, Last => 11), (1 => 1), OK);
+         Append_Rotated (Work, Last, Input, (First => 11, Last => 11), 1, OK);
+         Check
+           (not OK and then Last = 10 and then Work (11) = 99, "sticky: a later append that would fit does nothing");
+      end;
+
       Group ("Composing.Append_Byte");
       declare
          Last : Count := 3;

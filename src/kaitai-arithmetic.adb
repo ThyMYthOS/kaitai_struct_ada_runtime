@@ -29,6 +29,12 @@ is
          pragma Assert (C >= L and then C >= R);
          pragma Assert (C <= L + R);
          pragma Assert (C < 2**63);
+         if Left < 256 and then Right < 256 then
+            pragma Assert (C < 256);
+         end if;
+         if Left < 65_536 and then Right < 65_536 then
+            pragma Assert (C < 65_536);
+         end if;
       end if;
       return Decoding.To_S64 (C);
    end Bit_Or;
@@ -42,6 +48,12 @@ is
          pragma Assert (L = U64 (Left) and then R = U64 (Right));
          pragma Assert (C <= L + R);
          pragma Assert (C < 2**63);
+         if Left < 256 and then Right < 256 then
+            pragma Assert (C < 256);
+         end if;
+         if Left < 65_536 and then Right < 65_536 then
+            pragma Assert (C < 65_536);
+         end if;
       end if;
       return Decoding.To_S64 (C);
    end Bit_Xor;

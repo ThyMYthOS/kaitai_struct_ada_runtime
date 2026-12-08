@@ -36,6 +36,12 @@ package body Byte_Arrays_Tests is
       Check (Strip_Right (Data, (First => 21, Last => 26), 0) = (First => 21, Last => 24), "padding of two");
       Check (Is_Empty (Strip_Right (Data, Empty, 32)), "empty slice");
 
+      Group ("Byte_Arrays.Equal_At");
+      Check (Equal_At (Data, (First => 21, Last => 23), 1, (66, 0)), "piece at the end");
+      Check (Equal_At (Data, (First => 21, Last => 23), 0, (65, 66)), "piece at the start");
+      Check (Equal_At (Data, (First => 21, Last => 23), 3, (1 .. 0 => 0)), "empty piece at the end");
+      Check (not Equal_At (Data, (First => 21, Last => 23), 1, (66, 1)), "last byte differs");
+      Check (not Equal_At (Data, (First => 21, Last => 23), 1, (67, 0)), "first byte differs");
       Group ("Byte_Arrays.Equal");
       Check (Equal (Data, (First => 21, Last => 22), (65, 66)), "equal");
       Check (not Equal (Data, (First => 21, Last => 22), (65, 67)), "differs in the last byte");

@@ -52,6 +52,20 @@ is
       return True;
    end Equal;
 
+   function Equal_At (Buffer : Bytes; Item : Slice; Offset : Length; Expected : Bytes) return Boolean is
+      Count : constant Length := Length (Expected'Length);
+   begin
+      for I in 1 .. Count loop
+         if Buffer (Item.First + Offset + (I - 1)) /= Expected (Expected'First + (I - 1)) then
+            return False;
+         end if;
+         pragma
+           Loop_Invariant
+             (for all J in 1 .. I => Buffer (Item.First + Offset + (J - 1)) = Expected (Expected'First + (J - 1)));
+      end loop;
+      return True;
+   end Equal_At;
+
    function Find_Multi (Buffer : Bytes; Item : Slice; Term : Bytes) return Length is
       Unit : constant Length := Term'Length;
       From : Length := Item.First;

@@ -2,52 +2,6 @@ package body Kaitai.Composing
   with SPARK_Mode
 is
 
-   function Decimal_Size (Value : S64) return Length is
-      Magnitude : constant U64 := (if Value < 0 then U64 (-(Value + 1)) + 1 else U64 (Value));
-      Digits_Of : constant Length :=
-        (if Magnitude < 10
-         then 1
-         elsif Magnitude < 100
-         then 2
-         elsif Magnitude < 1_000
-         then 3
-         elsif Magnitude < 10_000
-         then 4
-         elsif Magnitude < 100_000
-         then 5
-         elsif Magnitude < 1_000_000
-         then 6
-         elsif Magnitude < 10_000_000
-         then 7
-         elsif Magnitude < 100_000_000
-         then 8
-         elsif Magnitude < 1_000_000_000
-         then 9
-         elsif Magnitude < 10_000_000_000
-         then 10
-         elsif Magnitude < 100_000_000_000
-         then 11
-         elsif Magnitude < 1_000_000_000_000
-         then 12
-         elsif Magnitude < 10_000_000_000_000
-         then 13
-         elsif Magnitude < 100_000_000_000_000
-         then 14
-         elsif Magnitude < 1_000_000_000_000_000
-         then 15
-         elsif Magnitude < 10_000_000_000_000_000
-         then 16
-         elsif Magnitude < 100_000_000_000_000_000
-         then 17
-         elsif Magnitude < 1_000_000_000_000_000_000
-         then 18
-         elsif Magnitude < 10_000_000_000_000_000_000
-         then 19
-         else 20);
-   begin
-      return Digits_Of + (if Value < 0 then 1 else 0);
-   end Decimal_Size;
-
    procedure Append_Bytes (Work : in out Bytes; Last : in out Length; Source : Bytes; OK : in out Boolean) is
    begin
       if OK then
@@ -59,6 +13,18 @@ is
          end if;
       end if;
    end Append_Bytes;
+
+   procedure Append_Byte (Work : in out Bytes; Last : in out Length; Value : Byte; OK : in out Boolean) is
+   begin
+      if OK then
+         if Room (Work, Last) >= 1 then
+            Work (Last + 1) := Value;
+            Last := Last + 1;
+         else
+            OK := False;
+         end if;
+      end if;
+   end Append_Byte;
 
    procedure Append_Slice (Work : in out Bytes; Last : in out Length; Buffer : Bytes; Item : Slice; OK : in out Boolean)
    is
@@ -141,6 +107,47 @@ is
       end if;
    end Append_Integer;
 
+   --  Reverse Work (From .. To) in place
+   procedure Reverse_Range (Work : in out Bytes; From, To : Length)
+   with
+     Pre  => From in Work'Range and then To in From .. Work'Last,
+     Post =>
+       (for all I in Work'Range =>
+          (if I not in From .. To then Work (I) = Work'Old (I) else Work (I) = Work'Old (From + (To - I))))
+   is
+      Left  : Length := From;
+      Right : Length := To;
+   begin
+      while Left < Right loop
+         pragma Loop_Variant (Increases => Left);
+         pragma Loop_Invariant (Left in From .. To and then Right in From .. To);
+         pragma Loop_Invariant (Left - From = To - Right);
+         pragma
+           Loop_Invariant
+             (for all I in Work'Range =>
+                (if I not in From .. To
+                 then Work (I) = Work'Loop_Entry (I)
+                 elsif I < Left or else I > Right
+                 then Work (I) = Work'Loop_Entry (From + (To - I))
+                 else Work (I) = Work'Loop_Entry (I)));
+         declare
+            Tmp : constant Byte := Work (Left);
+         begin
+            Work (Left) := Work (Right);
+            Work (Right) := Tmp;
+         end;
+         Left := Left + 1;
+         Right := Right - 1;
+      end loop;
+   end Reverse_Range;
+
+   procedure Reverse_Bytes (Work : in out Bytes; Item : Slice) is
+   begin
+      if Size (Item) >= 2 then
+         Reverse_Range (Work, Item.First, Item.Last);
+      end if;
+   end Reverse_Bytes;
+
    procedure Reverse_Characters (Work : in out Bytes; Item : Slice) is
       Old   : constant Bytes (Work'Range) := Work
       with Ghost;
@@ -149,44 +156,11 @@ is
       function Is_Continuation (B : Byte) return Boolean
       is (B in 16#80# .. 16#BF#);
 
-      --  Reverse Work (From .. To) in place
-      procedure Reverse_Range (From, To : Length)
-      with
-        Pre  => From in Work'Range and then To in From .. Work'Last,
-        Post =>
-          (for all I in Work'Range =>
-             (if I not in From .. To then Work (I) = Work'Old (I) else Work (I) = Work'Old (From + (To - I))))
-      is
-         Left  : Length := From;
-         Right : Length := To;
-      begin
-         while Left < Right loop
-            pragma Loop_Variant (Increases => Left);
-            pragma Loop_Invariant (Left in From .. To and then Right in From .. To);
-            pragma Loop_Invariant (Left - From = To - Right);
-            pragma
-              Loop_Invariant
-                (for all I in Work'Range =>
-                   (if I not in From .. To
-                    then Work (I) = Work'Loop_Entry (I)
-                    elsif I < Left or else I > Right
-                    then Work (I) = Work'Loop_Entry (From + (To - I))
-                    else Work (I) = Work'Loop_Entry (I)));
-            declare
-               Tmp : constant Byte := Work (Left);
-            begin
-               Work (Left) := Work (Right);
-               Work (Right) := Tmp;
-            end;
-            Left := Left + 1;
-            Right := Right - 1;
-         end loop;
-      end Reverse_Range;
    begin
       if Count < 2 then
          return;
       end if;
-      Reverse_Range (Item.First, Item.Last);
+      Reverse_Range (Work, Item.First, Item.Last);
       --  Every continuation byte now stands in front of the byte that begins its character
       declare
          Position : Length := Item.First;
@@ -209,7 +183,7 @@ is
                   pragma Loop_Invariant (for all I in Position .. Stop - 1 => Is_Continuation (Work (I)));
                   Stop := Stop + 1;
                end loop;
-               Reverse_Range (Position, Stop);
+               Reverse_Range (Work, Position, Stop);
                Position := Stop + 1;
             else
                Position := Position + 1;

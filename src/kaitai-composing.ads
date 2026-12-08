@@ -22,16 +22,68 @@ package Kaitai.Composing
   with Pure, SPARK_Mode, Always_Terminates
 is
 
+   --  The number of digits of Magnitude in decimal, 1 for 0
+   function Digit_Count (Magnitude : U64) return Length
+   is (if Magnitude < 10
+       then 1
+       elsif Magnitude < 100
+       then 2
+       elsif Magnitude < 1_000
+       then 3
+       elsif Magnitude < 10_000
+       then 4
+       elsif Magnitude < 100_000
+       then 5
+       elsif Magnitude < 1_000_000
+       then 6
+       elsif Magnitude < 10_000_000
+       then 7
+       elsif Magnitude < 100_000_000
+       then 8
+       elsif Magnitude < 1_000_000_000
+       then 9
+       elsif Magnitude < 10_000_000_000
+       then 10
+       elsif Magnitude < 100_000_000_000
+       then 11
+       elsif Magnitude < 1_000_000_000_000
+       then 12
+       elsif Magnitude < 10_000_000_000_000
+       then 13
+       elsif Magnitude < 100_000_000_000_000
+       then 14
+       elsif Magnitude < 1_000_000_000_000_000
+       then 15
+       elsif Magnitude < 10_000_000_000_000_000
+       then 16
+       elsif Magnitude < 100_000_000_000_000_000
+       then 17
+       elsif Magnitude < 1_000_000_000_000_000_000
+       then 18
+       elsif Magnitude < 10_000_000_000_000_000_000
+       then 19
+       else 20);
+
    --  The number of characters of the decimal form of Value, as Append_Integer writes it: the digits without leading
    --  zeros, and a '-' in front if Value is negative.  This is what `.to_s` of the expression language gives, and
-   --  what Python's str gives: -5 is "-5", S64'First is "-9223372036854775808" and 0 is "0".
+   --  what Python's str gives: -5 is "-5", S64'First is "-9223372036854775808" and 0 is "0".  The definition is
+   --  visible, so that a proof that a value of a known range fits an array can see how many digits it has.
    function Decimal_Size (Value : S64) return Length
+   is (Digit_Count (if Value < 0 then U64 (-(Value + 1)) + 1 else U64 (Value)) + (if Value < 0 then 1 else 0))
    with
      Post =>
        Decimal_Size'Result in 1 .. 20
        and then (if Value in 0 .. 9 then Decimal_Size'Result = 1)
        and then (if Value in -9 .. -1 then Decimal_Size'Result = 2)
-       and then (if Value = S64'First then Decimal_Size'Result = 20);
+       and then (if Value = S64'First then Decimal_Size'Result = 20)
+       and then (if Value in 0 .. 99 then Decimal_Size'Result <= 2)
+       and then (if Value in 0 .. 999 then Decimal_Size'Result <= 3)
+       and then (if Value in 0 .. 9_999 then Decimal_Size'Result <= 4)
+       and then (if Value in 0 .. 99_999 then Decimal_Size'Result <= 5)
+       and then (if Value in -99 .. 999 then Decimal_Size'Result <= 3)
+       and then (if Value in -999 .. 9_999 then Decimal_Size'Result <= 4)
+       and then (if Value in -9_999 .. 99_999 then Decimal_Size'Result <= 5)
+       and then (if Value in -99_999 .. 999_999 then Decimal_Size'Result <= 6);
 
    --  True if Last is a cursor in Work: Work (Work'First .. Last) is part of Work, and Last is Work'First - 1 if Work
    --  is empty, whatever its bounds.  It says the same as `Last in Work'First - 1 .. Work'Last` for an array that has
@@ -59,6 +111,21 @@ is
                    and then (for all I in Work'First .. Last'Old => Work (I) = Work'Old (I))
                    and then (for all I in 1 .. Length (Source'Length) =>
                                Work (Last'Old + I) = Source (Source'First + (I - 1)))
+                 else Last = Last'Old and then Work = Work'Old);
+
+   --  Append one byte
+   procedure Append_Byte (Work : in out Bytes; Last : in out Length; Value : Byte; OK : in out Boolean)
+   with
+     Pre  => Is_Cursor (Work, Last),
+     Post =>
+       Is_Cursor (Work, Last)
+       and then (if not OK'Old then not OK)
+       and then (if OK'Old then OK = (Room (Work, Last'Old) >= 1))
+       and then (if OK
+                 then
+                   Last = Last'Old + 1
+                   and then (for all I in Work'First .. Last'Old => Work (I) = Work'Old (I))
+                   and then Work (Last) = Value
                  else Last = Last'Old and then Work = Work'Old);
 
    --  Append the bytes of Item of Buffer
@@ -124,6 +191,17 @@ is
                    and then (for all I in Last'Old + 1 + (if Value < 0 then 1 else 0) .. Last => Work (I) in 48 .. 57)
                    and then (if Value = 0 then Last = Last'Old + 1 and then Work (Last) = 48)
                  else Last = Last'Old and then Work = Work'Old);
+
+   --  Reverse the bytes of Item of Work in place, `.reverse` of a string in an encoding of one byte for each
+   --  character (ISO-8859-1, IBM437 and the like).  The bytes outside Item do not change.
+   procedure Reverse_Bytes (Work : in out Bytes; Item : Slice)
+   with
+     Pre  => Within (Item, Work),
+     Post =>
+       (for all I in Work'Range =>
+          (if I not in Item.First .. Item.Last
+           then Work (I) = Work'Old (I)
+           else Work (I) = Work'Old (Item.First + (Item.Last - I))));
 
    --  Reverse the characters of the UTF-8 string Item of Work in place, `.reverse` of the expression language, which
    --  reverses by characters (code points), as the Python, Java, JavaScript and Ruby targets do.  A character of

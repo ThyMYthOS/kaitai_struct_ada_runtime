@@ -98,13 +98,18 @@ is
      Inline_Always,
      Post =>
        (if Left >= 0 and then Right >= 0
-        then Bit_Or'Result >= Left and then Bit_Or'Result >= Right and then Bit_Or'Result - Left <= Right);
+        then Bit_Or'Result >= Left and then Bit_Or'Result >= Right and then Bit_Or'Result - Left <= Right)
+       and then (if Left in 0 .. 255 and then Right in 0 .. 255 then Bit_Or'Result in 0 .. 255)
+       and then (if Left in 0 .. 65_535 and then Right in 0 .. 65_535 then Bit_Or'Result in 0 .. 65_535);
 
    --  Bit by bit exclusive or.  For operands that are not negative the result is not negative and at most their sum.
    function Bit_Xor (Left, Right : S64) return S64
    with
      Inline_Always,
-     Post => (if Left >= 0 and then Right >= 0 then Bit_Xor'Result >= 0 and then Bit_Xor'Result - Left <= Right);
+     Post =>
+       (if Left >= 0 and then Right >= 0 then Bit_Xor'Result >= 0 and then Bit_Xor'Result - Left <= Right)
+       and then (if Left in 0 .. 255 and then Right in 0 .. 255 then Bit_Xor'Result in 0 .. 255)
+       and then (if Left in 0 .. 65_535 and then Right in 0 .. 65_535 then Bit_Xor'Result in 0 .. 65_535);
 
    --  True if Amount is a valid shift distance, 0 to 63
    function Shift_OK (Amount : S64) return Boolean

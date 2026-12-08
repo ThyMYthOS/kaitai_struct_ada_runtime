@@ -243,6 +243,24 @@ package body Composing_Tests is
          Append_Copy (Work, Last, (First => 1, Last => 1), OK);
          Check (not OK and then Last = 10 and then Work (11) = 99, "sticky for a copy");
       end;
+
+      Group ("Composing.Append_Byte");
+      declare
+         Last : Count := 3;
+         OK   : Boolean := True;
+         Work : Bytes (4 .. 5) := (others => 99);
+      begin
+         Append_Byte (Work, Last, 200, OK);
+         Check (OK and then Last = 4 and then Work = (200, 99), "one byte, from Work'First");
+         Append_Byte (Work, Last, 0, OK);
+         Check (OK and then Last = 5 and then Work = (200, 0), "a second byte, which fills Work");
+         Append_Byte (Work, Last, 7, OK);
+         Check (not OK and then Last = 5 and then Work = (200, 0), "no room: nothing changes");
+         OK := True;
+         Last := 0;
+         Append_Byte (Work (1 .. 0), Last, 7, OK);
+         Check (not OK and then Last = 0, "an empty array has no room");
+      end;
       declare
          Last : Count := 0;
          OK   : Boolean := True;
@@ -283,6 +301,26 @@ package body Composing_Tests is
          Append_Literal (Work, Last, "-", OK);
          Append_Slice (Work, Last, Tag, (First => 101, Last => 103), OK);
          Check (not OK and then Last = 4, "one failure in the middle, the pieces before it stay");
+      end;
+
+      Group ("Composing.Reverse_Bytes");
+      declare
+         Work : Bytes (3 .. 12) := (65, 66, 67, 68, 69, 70, 71, 72, 73, 74);
+      begin
+         Reverse_Bytes (Work, (First => 5, Last => 9));
+         Check (Work = (65, 66, 71, 70, 69, 68, 67, 72, 73, 74), "five bytes in the middle, the rest unchanged");
+         Reverse_Bytes (Work, (First => 5, Last => 9));
+         Check (Work = (65, 66, 67, 68, 69, 70, 71, 72, 73, 74), "twice is the identity");
+         Reverse_Bytes (Work, (First => 6, Last => 5));
+         Reverse_Bytes (Work, (First => 6, Last => 6));
+         Check (Work = (65, 66, 67, 68, 69, 70, 71, 72, 73, 74), "empty and one byte");
+         Reverse_Bytes (Work, (First => 3, Last => 12));
+         Check (Work = (74, 73, 72, 71, 70, 69, 68, 67, 66, 65), "all of it");
+         Work := (16#C3#, 16#BC#, 16#61#, 16#E9#, 16#F6#, 0, 0, 0, 0, 0);
+         Reverse_Bytes (Work, (First => 3, Last => 7));
+         Check
+           (Work (3 .. 7) = (16#F6#, 16#E9#, 16#61#, 16#BC#, 16#C3#),
+            "bytes above 127 are single characters, not parts of one");
       end;
 
       Group ("Composing.Reverse_Characters");

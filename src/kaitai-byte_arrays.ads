@@ -56,6 +56,17 @@ is
        = (Size (Item) = Expected'Length
           and then (for all I in Item.First .. Item.Last => Buffer (I) = Expected (Expected'First + (I - Item.First))));
 
+   --  True if the bytes of Item from the one after Offset bytes are exactly those of Expected, which have to fit into
+   --  Item from there.  It compares a piece of a longer value, such as a concatenation, without making it.
+   function Equal_At (Buffer : Bytes; Item : Slice; Offset : Length; Expected : Bytes) return Boolean
+   with
+     Pre  =>
+       Within (Item, Buffer) and then Offset <= Size (Item) and then Length (Expected'Length) <= Size (Item) - Offset,
+     Post =>
+       Equal_At'Result
+       = (for all I in 1 .. Length (Expected'Length) =>
+            Buffer (Item.First + Offset + (I - 1)) = Expected (Expected'First + (I - 1)));
+
    --  Index of the first unit of Item that equals Term, or Item.Last + 1 if
    --  there is none.  Item is taken as a sequence of units that are as long
    --  as Term, which is how the Kaitai Struct stream API looks for a

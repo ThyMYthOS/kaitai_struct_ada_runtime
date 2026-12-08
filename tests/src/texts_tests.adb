@@ -114,6 +114,63 @@ package body Texts_Tests is
          Check (Compare (Smaller, Bigger) = Greater and then Compare (Bigger, Bigger) = Same, "empty");
       end;
 
+      Group ("Texts.Compare with bytes and slices");
+      declare
+         Item : Text (8);
+         Buf  : constant Bytes (5 .. 12) := (9, 1, 2, 3, 4, 1, 2, 5);
+      begin
+         Assign (Item, (1, 2, 3));
+         Check (Compare (Item, Bytes'(1, 2, 3)) = Same, "bytes, same");
+         Check (Compare (Item, Bytes'(1, 2, 4)) = Less, "bytes, less");
+         Check (Compare (Item, Bytes'(1, 2)) = Greater, "bytes, the longer is greater");
+         Check (Compare (Item, Bytes'(1, 2, 3, 0)) = Less, "bytes, the shorter is less");
+         Check (Compare (Item, Bytes'(1 .. 0 => 0)) = Greater, "bytes, against empty");
+         Check (Compare (Item, Buf, (First => 6, Last => 8)) = Same, "slice, same");
+         Check (Compare (Item, Buf, (First => 10, Last => 12)) = Less, "slice, less");
+         Check (Compare (Item, Buf, (First => 5, Last => 8)) = Less, "slice, less at the first byte");
+         Check (Compare (Item, Buf, (First => 9, Last => 8)) = Greater, "slice, empty");
+         Assign (Item, (1 .. 0 => 0));
+         Check (Compare (Item, Buf, (First => 9, Last => 8)) = Same, "both empty");
+         Check (Compare (Item, Bytes'(1 .. 0 => 0)) = Same, "both empty, bytes");
+      end;
+
+      Group ("Texts.First_Byte, Last_Byte, Min_Byte, Max_Byte");
+      declare
+         Item : Text (8);
+      begin
+         Assign (Item, (7, 200, 3, 90));
+         Check (First_Byte (Item) = 7 and then Last_Byte (Item) = 90, "first and last");
+         Check (Min_Byte (Item) = 3 and then Max_Byte (Item) = 200, "least and largest");
+         Item.Data (5) := 0;
+         Item.Data (6) := 255;
+         Check (Min_Byte (Item) = 3 and then Max_Byte (Item) = 200, "bytes behind Size do not count");
+         Assign (Item, (1 => 42));
+         Check
+           (First_Byte (Item) = 42
+            and then Last_Byte (Item) = 42
+            and then Min_Byte (Item) = 42
+            and then Max_Byte (Item) = 42,
+            "one byte");
+         Assign (Item, (1 .. 0 => 0));
+         Check (Min_Byte (Item) = 255 and then Max_Byte (Item) = 0, "empty");
+      end;
+
+      Group ("Texts.To_Integer");
+      declare
+         Item : Text (8);
+      begin
+         Assign (Item, (49, 50, 51));
+         Check (To_Integer_OK (Item, 10) and then To_Integer (Item, 10) = 123, "decimal");
+         Check (To_Integer_OK (Item, 8) and then To_Integer (Item, 8) = 83, "octal");
+         Check (not To_Integer_OK (Item, 2), "not binary");
+         Assign (Item, (45, 55));
+         Check (To_Integer_OK (Item, 10) and then To_Integer (Item, 10) = -7, "negative");
+         Assign (Item, (49, 120));
+         Check (not To_Integer_OK (Item, 10), "not a number");
+         Assign (Item, (1 .. 0 => 0));
+         Check (not To_Integer_OK (Item, 10), "empty");
+      end;
+
       Group ("Texts, a made value returned by a function");
       declare
          Tag : constant Bytes (3 .. 5) := (65, 67, 75);

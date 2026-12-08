@@ -1,5 +1,3 @@
-with Kaitai.Strings;
-
 package body Kaitai.Texts
   with SPARK_Mode
 is
@@ -69,5 +67,29 @@ is
 
    function Compare (Left, Right : Text) return Kaitai.Byte_Arrays.Order
    is (Kaitai.Byte_Arrays.Compare (Left.Data (1 .. Left.Size), Right.Data (1 .. Right.Size)));
+
+   function Compare (Item : Text; Other : Bytes) return Kaitai.Byte_Arrays.Order
+   is (Kaitai.Byte_Arrays.Compare (Item.Data (1 .. Item.Size), Other));
+
+   function Compare (Item : Text; Buffer : Bytes; Other : Slice) return Kaitai.Byte_Arrays.Order
+   is (Kaitai.Byte_Arrays.Compare (Item.Data (1 .. Item.Size), Buffer (Other.First .. Other.Last)));
+
+   function First_Byte (Item : Text) return Byte
+   is (Item.Data (1));
+
+   function Last_Byte (Item : Text) return Byte
+   is (Item.Data (Item.Size));
+
+   function Min_Byte (Item : Text) return Byte
+   is (Kaitai.Byte_Arrays.Min (Item.Data, Content (Item)));
+
+   function Max_Byte (Item : Text) return Byte
+   is (Kaitai.Byte_Arrays.Max (Item.Data, Content (Item)));
+
+   function To_Integer_OK (Item : Text; Base : S64) return Boolean
+   is (Kaitai.Strings.To_Integer_OK (Item.Data, Content (Item), Base));
+
+   function To_Integer (Item : Text; Base : S64) return S64
+   is (Kaitai.Strings.To_Integer (Item.Data, Content (Item), Base));
 
 end Kaitai.Texts;

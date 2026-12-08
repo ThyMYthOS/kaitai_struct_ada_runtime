@@ -9,6 +9,7 @@
 --  only are here.
 
 with Kaitai.Byte_Arrays;
+with Kaitai.Strings;
 with Kaitai.Types; use Kaitai.Types;
 
 package Kaitai.Texts
@@ -90,5 +91,52 @@ is
    --  Left compared with Right byte by byte, as Kaitai.Byte_Arrays.Compare does
    function Compare (Left, Right : Text) return Kaitai.Byte_Arrays.Order
    with Post => Compare'Result = Kaitai.Byte_Arrays.Compare (Left.Data (1 .. Left.Size), Right.Data (1 .. Right.Size));
+
+   --  Item compared with Other byte by byte, as Kaitai.Byte_Arrays.Compare does
+   function Compare (Item : Text; Other : Bytes) return Kaitai.Byte_Arrays.Order
+   with Post => Compare'Result = Kaitai.Byte_Arrays.Compare (Item.Data (1 .. Item.Size), Other);
+
+   --  Item compared with the bytes Other of Buffer byte by byte, as Kaitai.Byte_Arrays.Compare does
+   function Compare (Item : Text; Buffer : Bytes; Other : Slice) return Kaitai.Byte_Arrays.Order
+   with
+     Pre  => Within (Other, Buffer),
+     Post =>
+       Compare'Result = Kaitai.Byte_Arrays.Compare (Item.Data (1 .. Item.Size), Buffer (Other.First .. Other.Last));
+
+   --  The first byte of Item
+   function First_Byte (Item : Text) return Byte
+   with Pre => Item.Size > 0, Post => First_Byte'Result = Item.Data (1);
+
+   --  The last byte of Item
+   function Last_Byte (Item : Text) return Byte
+   with Pre => Item.Size > 0, Post => Last_Byte'Result = Item.Data (Item.Size);
+
+   --  The smallest byte of Item; 255 if Item is empty
+   function Min_Byte (Item : Text) return Byte
+   with
+     Post =>
+       (for all I in 1 .. Item.Size => Min_Byte'Result <= Item.Data (I))
+       and then (if Item.Size = 0
+                 then Min_Byte'Result = Byte'Last
+                 else (for some I in 1 .. Item.Size => Min_Byte'Result = Item.Data (I)));
+
+   --  The largest byte of Item; 0 if Item is empty
+   function Max_Byte (Item : Text) return Byte
+   with
+     Post =>
+       (for all I in 1 .. Item.Size => Max_Byte'Result >= Item.Data (I))
+       and then (if Item.Size = 0
+                 then Max_Byte'Result = Byte'First
+                 else (for some I in 1 .. Item.Size => Max_Byte'Result = Item.Data (I)));
+
+   --  True if Item is a number in the sense of Kaitai.Strings.To_Integer_OK, for the bytes of Item
+   function To_Integer_OK (Item : Text; Base : S64) return Boolean
+   with Post => To_Integer_OK'Result = Kaitai.Strings.To_Integer_OK (Item.Data, Content (Item), Base);
+
+   --  The number that Item stands for, as Kaitai.Strings.To_Integer gives it
+   function To_Integer (Item : Text; Base : S64) return S64
+   with
+     Pre  => To_Integer_OK (Item, Base),
+     Post => To_Integer'Result = Kaitai.Strings.To_Integer (Item.Data, Content (Item), Base);
 
 end Kaitai.Texts;

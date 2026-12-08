@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- The compiler generates `c ? a : b` where `a` and `b` are bytes or strings that do not lie in the same place: two
+  slices of the input stay a slice (`Kaitai.Types.Slice'(if C then A else B)`, no copy, usable in `Parse`), a slice and
+  a literal, a made value or the processed bytes of a field make a value that the accessor copies into `Storage`, and
+  a use that needs part of it (`.length`, `.first`, `[i]`, a comparison) is evaluated on the chosen branch where it
+  lies, which takes 3 to 47 instead of 123 to 211 instructions and saves 276 bytes of text in a description of six such
+  uses. A condition that is known when the code is generated chooses its branch, and the branch that is not chosen is
+  not translated. Processed branches: `xor` with a literal, an integer or bytes that the description gives, `rol` and
+  `ror`; a choice between two fields of one user type of which one has `process` is an accessor that parses the chosen
+  one. `combine_bytes`, `combine_str`, `process_coerce_bytes`, `process_coerce_usertype1` and `process_coerce_usertype2`
+  of the Kaitai Struct suite and `archive/xar` of the format gallery are generated; `type_ternary` (`.value` of a
+  processed user type that is chosen), `process_coerce_switch` and `type_ternary_opaque` with `--read-write` stay
+  rejected. `not` of a literal is folded (`expr_3`: `(not False)` is `(True)`). `compiler/rejected/` loses
+  `made_ternary_slice` and `bytes_ternary_const` and has `cond_user_types`, `cond_strings_encodings`,
+  `cond_process_zlib`, `cond_process_key_field`, `cond_process_user_attr` and `cond_process_switch`.
+  `examples/cond_values`, `compiler/diff-formats/x_cond_slice.ksy`, `x_cond_types.ksy`, `x_cond_process.ksy`,
+  `x_cond_parse.ksy`.
+- `Kaitai.Composing.Append_Xor_One`, `Append_Xor_Many` and `Append_Rotated`: append a slice after a cursor with the
+  `xor` or the rotation of `Kaitai.Processing` applied, with the contract of `Append_Slice`; proven.
 - `Kaitai.Arithmetic.Bit_And`, `Bit_Or`, `Bit_Xor` and `Bit_Shift_Right` have postconditions that bound the result for
   operands that are not negative (see "Masks and shifts" in `docs/codegen.md`), proven in a new body that converts with
   `Ada.Unchecked_Conversion`; they are `Inline_Always`, so that the instruction count is the same as before, with and

@@ -1,5 +1,6 @@
 with Casts_Tests;
 with Circular_Tests;
+with Cond_Values_Tests;
 with Const_Values_Tests;
 with Made_Limits_Tests;
 with Made_Values_Tests;
@@ -27,6 +28,7 @@ begin
    Casts_Tests.Run;
    String_Table_Tests.Run;
    Circular_Tests.Run;
+   Cond_Values_Tests.Run;
    Const_Values_Tests.Run;
    Made_Values_Tests.Run;
    Made_Limits_Tests.Run;

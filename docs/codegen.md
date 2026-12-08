@@ -1442,8 +1442,8 @@ encodings are rejected with a message that says that one would have to be conver
 that the comparison with it re-encodes the made string in its encoding. `.reverse` is by characters for ASCII and
 UTF-8 (`Reverse_Characters`, also for a string that is not well formed), by bytes for the encodings of one byte per
 character (`Reverse_Bytes`), and rejected for UTF-16, UTF-32 and the other encodings of more than one byte
-(`made_reverse_utf16`). A choice between a slice of the input and a made value or a constant is not generated
-(`made_ternary_slice`).
+(`made_reverse_utf16`). A choice between a slice of the input and a made value, a constant or processed bytes is a
+made value as well (see "Conditional expressions between values that lie elsewhere").
 
 What the measurements decided. All numbers are instructions per call (Valgrind, `-O2 -gnatn -gnatp`, x86-64) and
 bytes of Cortex-M4 text (`light-stm32f4`, `-O2 -gnatn -gnatp`), proof checks of GNATprove with `--level=1`.
@@ -1472,6 +1472,61 @@ needs no `Text`. The values are made at every call, so that a loop that asks for
 repeatedly; keep the result if it is needed more than once. The arrays hold copies of the input; as for the other
 made values, erase them when they are personal data (a name, a date or a vendor string often is, in the sense of
 the GDPR).
+
+### Conditional expressions between values that lie elsewhere
+
+`c ? a : b` where `a` and `b` are bytes or strings that are not at the same place is generated in these cases.
+
+- Both branches are slices of the input (fields, or one of them a slice that is made of a field), in one encoding: the
+  value is the slice function `Kaitai.Types.Slice'(if C then A else B)`. Nothing is copied and the value has no bound,
+  so that it can be the `size`, the `repeat-expr` or the `valid` of `Parse`, and `.length`, `[i]`, `==` and the other
+  uses of a slice work on it as they do on a field. (The qualified expression is needed because the prefix of a
+  selection cannot be an `if` expression.) The fields that the choice reads are carried as `members` of the value, so
+  that the bound of each is required.
+- One branch is a slice and the other a literal, a made value (`"#" + sel.to_s`) or processed bytes: the value is a made
+  value with one part that is the condition, and its accessor copies the chosen branch into `Storage`. A use that needs
+  only part of the value (`.length`, `.first`, `.last`, `[i]`, `==`, `!=`, ordering with a literal) is evaluated for
+  each branch where it lies, without a copy, and the condition chooses the result: `(c ? name : "none").length` is `(if
+  C then Character_Count (Buffer, This.Name, UTF_8) else 4)`. A branch that is not defined (a field under `if`, a
+  division by zero) only matters where the condition chooses it: the guards of each branch are `(if C then GA else GB)`,
+  as for an integer, and a branch that reads the buffer makes the use read it.
+- A branch that is processed bytes of a field (`process: xor(k)` where `k` is a literal, an integer field or an
+  expression that has at most `0 .. 255`, or bytes that the description gives; `rol` and `ror` with a literal or an
+  integer) is made from the raw bytes where the value is made: `Append_Xor_One`, `Append_Xor_Many` and `Append_Rotated`
+  of `Kaitai.Composing`, which apply `Kaitai.Processing` to the part that has just been appended. The size of the
+  processed bytes is that of the field, which gives the bound.
+- A choice between two fields of one user type, one of which has `process` (`process_coerce_usertype1`, `2`): the
+  accessor is a procedure `(This, Buffer, Storage, Result : out Pkg.T, Outcome)` that parses the chosen branch, from the
+  field or from the processed bytes that it undoes into `Storage`.
+- A condition that is known when the code is generated (a literal, an instance that is a literal, `not` of one) chooses
+  the branch; the branch that is not chosen is not translated, so that it may be one that the backend could not generate
+  (`type_ternary_opaque`).
+- Two fields of the same user type (not processed) are `(if C then A else B)` of the type, as for integers.
+
+Rejected, with a message, and `compiler/rejected/` has a description of each: a choice between values of different user
+types (`cond_user_types`), between strings in different encodings (`cond_strings_encodings`; one would have to be
+converted), `process: zlib` and a custom process in a branch (`cond_process_zlib`, the processed bytes need an array of
+their own and the size is not that of the field), `xor` with a key that is a field of bytes (`cond_process_key_field`),
+a member of a processed user type that is chosen (`.value` of `c ? a : processed`, `cond_process_user_attr`, which
+`type_ternary` needs) and a `process` in a field whose type depends on a value (`cond_process_switch`, which
+`process_coerce_switch` needs). A size that has no bound is rejected where `Parse` needs it, as for any made value. With
+`--read-write` the conditionals are generated and written as the fields they read; the writer does not see them.
+
+What the measurements decided (instructions per call, Valgrind, `-O2 -gnatn -gnatp`, x86-64; text of the Cortex-M4,
+`light-stm32f4`, the same flags; `meas_cond`, a description with six uses of `c ? slice : literal`). Making the value in
+a `Text` and using that (variant b) against using each branch where it is (variant a, which is generated): `== literal`
+159 and 38 with the first branch taken (the selector 7) and 211 and 9 with the other (3), `== slice` 144 and 49 (144 and
+39), `< literal` 166 and 47 (202 and 4), `.first` 127 and 7 (132 and 3), `[i]` 123 and 7 (128 and 3); the slice function
+is 2.5 in both. Making the whole value (the accessor, 121 instructions) is the same in both. The text of the package is
+1268 bytes against 1544, and GNATprove has 16 checks fewer (3425 against 3441 for the package and the library together);
+every check is proved in both. The time of the proof is not a result: the two runs were not made alone on the machine.
+The rules of the choice: a use that needs the value as a whole makes it (the accessor, the function); anything else
+works on the branch where it is.
+
+The Python target gives the same values; `compiler/diff-formats/x_cond_slice.ksy`, `x_cond_types.ksy`,
+`x_cond_process.ksy` and `x_cond_parse.ksy` compare them with it (the choice in `size`, `repeat-expr`, `valid`, `if`,
+`switch-on`, a nested type with a parameter and a repeated type), and `examples/cond_values` shows them. The arrays hold
+copies of the input; as for the other made values, erase them when they are personal data.
 
 ### Constants of bytes and strings
 
@@ -1507,13 +1562,14 @@ that follows from a constant is a number of the generated code, so that `greetin
 `"ab" + "cd"`, `.reverse` of a string, `.to_s` of an integer, `.to_s("UTF-8")`, `.to_s("ASCII")` and
 `.to_s("ISO-8859-1")` of constant bytes (ASCII if every byte is below 128) and `f"x{1 + 1}"`. A string that is made
 from a field is made when it is asked for (see "Made from fields"). `substring`, a conditional expression between a
-slice and a constant, `to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in
-ASCII are rejected with a message, and `compiler/rejected/` has a description of each (`str_substring_const`,
-`bytes_to_s_high`, `bytes_to_s_encoding`, `bytes_ternary_const`).
+slice and a constant is generated (see "Conditional expressions between values that lie elsewhere"); `substring`,
+`to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in ASCII are rejected with a
+message, and `compiler/rejected/` has a description of each (`str_substring_const`, `bytes_to_s_high`,
+`bytes_to_s_encoding`).
 
 Of the formats of the Kaitai Struct suite that have such instances next to others that need made values,
-`expr_fstring_0` is generated now; `combine_bytes` and `combine_str` stay rejected for the choice between a slice and a
-constant, and `expr_ops_parens` and `expr_str_ops` for `substring`. `examples/const_values` shows the constants, and
+`expr_fstring_0`, `combine_bytes` and `combine_str` (a choice between a slice and a constant) are generated now;
+`expr_ops_parens` and `expr_str_ops` stay rejected for `substring`. `examples/const_values` shows the constants, and
 `compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy` (with `if`) and `x_const_alias.ksy` compare them with the Python
 target.
 

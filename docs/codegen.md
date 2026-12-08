@@ -2341,6 +2341,10 @@ Where the rules above are silent, the compiler does the following.
   expression is never defined, so an instance has `Has_X` that is `False`. A text that the targets read differently
   (white space, an underscore between figures, a prefix `0x`, characters beyond ASCII) and a value beyond 64 bits are
   rejected.
+- `to_i` of a string that is read from the input is defined only for an optional sign and digits of the base, with
+  nothing before or after them. The targets do not agree on the rest: Python accepts white space around the number and
+  an underscore between figures (`"12 ".to_i` is 12 there, and has no value here, so `Has_X` is `False`), Java accepts
+  neither, JavaScript and Ruby stop at the first character that is not a digit.
 - `valid` on a field whose type is chosen by `switch-on` is checked after the cases, on the value that was read, like
   `valid` on a field of the integer type of the cases: `if S64 (This.B) /= 17217 then Fail (S, Validation_Not_Equal);`. It
   is supported where all cases are integers (the value is held in the component of the widest type) and there is a `_`

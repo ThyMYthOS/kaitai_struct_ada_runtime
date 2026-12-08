@@ -31,7 +31,11 @@ project Kaitai_Struct_Tests_Target is
    end Compiler;
 
    package Linker is
-      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments");
+      --  The stack of the environment task is 4 KiB by default, and the deepest tests need about 4.4 KiB (Tree_Tests,
+      --  measured with a pattern in the stack area).  Below the stack lie the interrupt stack of the embedded
+      --  run-time library, which an interrupt writes to, and the variables of the light one, so that a stack that is
+      --  too small corrupts memory without a report.  8 KiB leave room for what a test adds.
+      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments", "-Wl,--defsym=__stack_size=0x2000");
    end Linker;
 
    package Format renames Kaitai_Style.Format;

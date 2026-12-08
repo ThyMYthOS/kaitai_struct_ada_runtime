@@ -744,8 +744,8 @@ and so does this one wherever the value already has the type.
   contract (the private part of the other type is not visible), and the caller asks it. A value instance that is a
   parse instance that `Parse` does not hold (`header_casted: header.as<foo>`) is a procedure of the shape of the instance
   itself and parses at every call, as the instance does.
-- A cast of a list that is made of values (`[one, two].as<bytes>`) is rejected: bytes here are a slice of the buffer, and an
-  expression cannot make one.
+- A cast of a list that is made of values (`[one, two].as<bytes>`) makes bytes when it is asked for ("Made from
+  fields"); the bytes of the instance are not a slice of the buffer then.
 
 ### Floating-point numbers
 
@@ -1288,9 +1288,9 @@ of `zlib`.
 Most bytes and strings of a description are slices of the input. Some are made: `x.to_s` of an integer, `a + b` of
 strings, an f-string, `s.reverse`, `[a, b, 0x4b].as<bytes>`. They have no place in the input, and a parser has no
 memory of its own, so the library has what a value is made in. It is in two packages that need no heap, no secondary
-stack and no exception, and that all of the proofs of the repository cover. The compiler uses `Kaitai.Texts` for
-the constants described below; the rest (values made from fields) it does not generate yet, and this section is the
-contract that generated code is to follow for them.
+stack and no exception, and that all of the proofs of the repository cover. The compiler uses them for the constants
+and for the values made from fields that are described below, and this section is the contract that generated code
+follows.
 
 The interface for a made value, which the owner of the repository decided on after measuring three designs:
 
@@ -1383,10 +1383,95 @@ stack, also on a light run-time library; one that returns an unconstrained `Text
 | `Compare (Left, Right)` | the order of `Kaitai.Byte_Arrays.Compare` |
 
 A comparison of a made value with another value needs no copy where the pieces are slices of the input or literals:
-`a + b == c` is `Size (A) + Size (B) = Size (C)` and `Equal (Buffer, A, C (First .. First + Size (A) - 1))` and the
-same for `B` over the rest of `C`, with the slices `Byte_Arrays.Equal` takes. The library has no operation for it, since
-that is a conjunction of the operations that exist; a value that is made from `to_s` or `reverse` is compared after it
-is made.
+`a + b == c` is `Size (A) + Size (B) = Size (C)` and `Byte_Arrays.Equal_At` of each piece at its offset in `C`, which
+is what the compiler generates for `==` and `!=` of such a value with a slice (see "Made from fields" below for the
+numbers); a value that is made from `to_s` or `reverse` is compared after it is made.
+
+`Compare (Item, Bytes)`, `Compare (Item, Buffer, Slice)`, `First_Byte`, `Last_Byte`, `Min_Byte`, `Max_Byte`,
+`To_Integer_OK (Item, Base)` and `To_Integer (Item, Base)` give the comparisons, `first`, `last`, `min`, `max` and
+`to_i` of a made value. `Kaitai.Composing.Append_Byte` appends one byte, `Reverse_Bytes` reverses a string of one byte
+for each character in place, `Decimal_Size` is a visible expression function that states how many digits a range of
+values has (`Value in 0 .. 999` is at most 3), and `Kaitai.Byte_Arrays.Equal_At` compares a piece of a slice.
+
+### Made from fields
+
+A value instance of bytes or a string that the description makes from fields is generated, from these constructs and
+their combinations: `x.to_s` of an integer (a field, an instance, an expression), `a + b` of strings of which at least
+one is not a constant, an f-string with holes of integers and strings, `s.reverse` of a field or of a made value,
+`[a, b, 0x4b].as<bytes>` and `[a, b]` of integers that are not literals, `.to_s("ASCII")`, `"UTF-8"` and
+`"ISO-8859-1"` of bytes that are made, and a conditional expression whose branches are made values or constants.
+
+An accessor is the procedure of the interface above, `(This, [Buffer,] Storage : in out Bytes; Last : out Length;
+Outcome : out Status_Kind)`, with `Buffer` exactly where the value or its condition reads a slice of the input, and
+where the description bounds the size of the value to at most 1024 bytes also the function `X (This[, Buffer]) return
+X_Text`, `subtype X_Text is Kaitai.Texts.Text (N)`. Nothing is kept in `T`; `Parse`, `T` and `Belongs_To` are as they
+are for a description that makes nothing, and `Valid` states, for each field that a made value takes the size of, that
+the size is at most what the description bounds it by (`Size (This.Name) <= 3`), which the helper functions need as a
+precondition. The postcondition of the procedure says that `Last` is a cursor of `Storage`, that `Last` is
+`Storage'First - 1` if `Outcome` is not `Success`, and that `Storage'Length >= N` gives `Success`. If `Outcome` is not
+`Success`, what `Storage` holds from `Storage'First` is not defined (the parts that fitted are written). A value without
+a bound, such as `"id-" + name` where `name` is a string that ends at a zero byte, has the procedure only, and so has
+one that the description bounds above 1024 bytes (`examples/made_limits`).
+
+An expression that uses a made value does not allocate: the generated package has one private function `Make_N` for each
+shape of made value (a literal, a slice, an integer, a byte, a reversed part, a condition, in this order), which takes
+the leaves as parameters and returns a constrained `Kaitai.Texts.Text`, with a precondition that the slices lie within
+the buffer and have at most the size that `Valid` states and that the integers are in their range, and a postcondition
+that says the size. `x.to_s.length`, `.length` and `.size` of a made value are computed from the sizes of the leaves
+(`Decimal_Size`, `Size`, the number of characters) and need no `Make_N`. `==` and `!=` of a value of literals and
+slices with a slice is evaluated piece by piece. Everything else (ordering, `.first`, `.last`, `.min`, `.max`, `[i]`,
+`to_i`, a comparison with another made value, a made value that is an operand of another) is the function of `Make_N`
+and an operation of `Kaitai.Texts` on its result. A made value that `Parse` needs (`size`, `if`, `valid`,
+`repeat-expr`, `switch-on`, a parameter of a type, a comparison) is evaluated in the same way, in the expression that
+needs it, not in an array of `Parse`; where its size has no bound the compiler rejects the description with a message
+(`made_length_unbounded`, `made_compare_unbounded` in `compiler/rejected/`).
+
+A made integer that does not lie in `0 .. 255` where a byte is made (`[p + q].as<bytes>`) is not defined: `Has_X` is
+false for the value, the guard being part of the precondition of everything that uses it, and the Python target raises
+an error for it. The same goes for the integer of `to_s("ASCII")` of a byte above 127. A division or a modulo in a
+branch that is not taken does not matter: the leaves of a branch are given a value that is safe where the condition
+does not hold.
+
+Encodings: a made string has the bytes of its parts, and no part is converted. Strings in one encoding, and ASCII
+literals and digits mixed with a string in an encoding that includes ASCII (UTF-8, ISO-8859-1, the encodings of one
+byte per character that have the ASCII characters at their places), make a string in that encoding; ASCII only is
+valid in every encoding that includes ASCII, and the tests of the compiler read it as UTF-8. A literal with a character
+beyond ASCII and a string that is not in UTF-8, a string in UTF-16 or UTF-32 and anything else, and two different
+encodings are rejected with a message that says that one would have to be converted (`made_transcode_latin1`,
+`made_transcode_utf16`); the compiler does not convert. The Python target converts: it gives a Unicode string, so
+that the comparison with it re-encodes the made string in its encoding. `.reverse` is by characters for ASCII and
+UTF-8 (`Reverse_Characters`, also for a string that is not well formed), by bytes for the encodings of one byte per
+character (`Reverse_Bytes`), and rejected for UTF-16, UTF-32 and the other encodings of more than one byte
+(`made_reverse_utf16`). A choice between a slice of the input and a made value or a constant is not generated
+(`made_ternary_slice`).
+
+What the measurements decided. All numbers are instructions per call (Valgrind, `-O2 -gnatn -gnatp`, x86-64) and
+bytes of Cortex-M4 text (`light-stm32f4`, `-O2 -gnatn -gnatp`), proof checks of GNATprove with `--level=1`.
+
+- Evaluating `"@" + two == other` (two slices of a buffer) by making a `Text` and comparing it takes 254 instructions,
+  164 bytes of text (`Make` 124, the comparison 40) and 10 checks (8 of them of `Make`); by making it in a local array
+  of the evaluation 247, 132 and 5; piece by piece with `Equal_At` 61, 84 and 6. The compiler therefore compares `==`
+  and `!=` of literals and slices piece by piece, and makes the value in a `Text` where ordering needs the bytes.
+- `x >> n` of a value that is not negative, by a literal `n`, is generated as `Divide (X, 2**n)`, so that the range of
+  the result is known (`(b & 0xF0) >> 4` is in `0 .. 15`, which the bound of `to_s` needs). `Bit_Shift_Right` and
+  `Divide` by 16 take the same number of instructions in a loop over bytes (10.32 per iteration, with and without
+  `-gnatn`) and the text of `swf` (9063), `android_img` (5524) and `js_signed_right_shift` (40) does not change. The
+  generated code of those formats and of `x_mask_shift` changes in this line only.
+- `Append_Byte` instead of `Append_Bytes` of an aggregate of one element for a byte: the four bytes of
+  `[0x02, id & 0xff, id >> 8, 0x03]` take 198 instead of 426 instructions and the example 2410 instead of 2570 bytes.
+- `examples/made_values` (the type has 40 bytes on the host with 64-bit `Length`; instructions per call on the host):
+  `Parse` 227; the accessors `Label` 311 (procedure) and 304 (function), `Temperature_Text` 112 and 103, `Backwards`
+  214, `Line` 280, `Frame` 198 and 189, `Label_Length` 95, `Frame_Last` 200, `Is_Marked` 149; text of the package 2410
+  bytes. The largest static stack frame on the Cortex-M4 is 96 bytes (`Make_N`; `-fstack-usage`).
+
+What a caller must reckon with: a `Text (N)` is a value of about N + 8 bytes on the stack of the caller, and the
+function that returns it calls a `Make_N` that holds another one, so that the function of a value of the largest size
+(1024 bytes) needs about 2.1 kB of stack (1040 bytes in the accessor and 1104 in `Make_N` on the Cortex-M4) and
+`Parse` only 16 to 32 bytes; a program with a small stack calls the procedure with an array of its own instead, which
+needs no `Text`. The values are made at every call, so that a loop that asks for one repeatedly pays for it
+repeatedly; keep the result if it is needed more than once. The arrays hold copies of the input; as for the other
+made values, erase them when they are personal data (a name, a date or a vendor string often is, in the sense of
+the GDPR).
 
 ### Constants of bytes and strings
 
@@ -1421,15 +1506,14 @@ that follows from a constant is a number of the generated code, so that `greetin
 `magic.min` and `magic.max` have no code. The compiler also folds, when all of the operands are constants:
 `"ab" + "cd"`, `.reverse` of a string, `.to_s` of an integer, `.to_s("UTF-8")`, `.to_s("ASCII")` and
 `.to_s("ISO-8859-1")` of constant bytes (ASCII if every byte is below 128) and `f"x{1 + 1}"`. A string that is made
-from a field is not a constant, and nor is `substring`, a conditional expression between a slice and a constant,
-`to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in ASCII; the compiler
-rejects those with a message and `compiler/rejected/` has a description of each (`str_concat_field`,
-`str_fstring_field`, `str_int_to_s_field`, `str_reverse_field`, `str_substring_const`, `bytes_to_s_high`,
-`bytes_to_s_encoding`, `bytes_ternary_const`).
+from a field is made when it is asked for (see "Made from fields"). `substring`, a conditional expression between a
+slice and a constant, `to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in
+ASCII are rejected with a message, and `compiler/rejected/` has a description of each (`str_substring_const`,
+`bytes_to_s_high`, `bytes_to_s_encoding`, `bytes_ternary_const`).
 
-Five formats of the Kaitai Struct suite have such instances next to others that need made values (`combine_bytes`,
-`combine_str`, `expr_ops_parens`, `expr_fstring_0`, `expr_str_ops`); they stay rejected as a whole, and the message
-of an instance that is made from fields says so. `examples/const_values` shows the constants, and
+Of the formats of the Kaitai Struct suite that have such instances next to others that need made values,
+`expr_fstring_0` is generated now; `combine_bytes` and `combine_str` stay rejected for the choice between a slice and a
+constant, and `expr_ops_parens` and `expr_str_ops` for `substring`. `examples/const_values` shows the constants, and
 `compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy` (with `if`) and `x_const_alias.ksy` compare them with the Python
 target.
 

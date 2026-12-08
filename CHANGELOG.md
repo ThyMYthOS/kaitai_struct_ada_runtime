@@ -30,9 +30,34 @@
   out Status_Kind)` and, up to 1024 bytes, a function that returns `Kaitai.Texts.Text (N)`. Uses in expressions read the
   constant; what is constant is folded when the code is generated (`+`, `.reverse`, `.to_s`, f-strings, `length`,
   `first`, `last`, `min`, `max`). Escapes and characters that are not ASCII are bytes of the array. Instances that are
-  made from fields are still rejected, with a message that says so; `compiler/rejected/` has eleven more descriptions.
+  made from fields are generated too (next entry).
   A constant with `if` takes the `Buffer` where its condition reads a field; what is made of it is defined only where the
   condition holds. `examples/const_values`, `compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy`, `x_const_alias.ksy`.
+
+- The compiler generates value instances of bytes and strings that the description makes from fields: `x.to_s` of an
+  integer, `a + b` of strings, f-strings, `s.reverse` (by characters for ASCII and UTF-8, by bytes for the encodings of
+  one byte per character), `[a, b, 0x4b].as<bytes>`, `.to_s("ASCII")` of made bytes, a conditional expression between
+  made values and constants, and their uses in comparisons, `.length`, `.size`, `.to_i`, `[i]`, `first`, `last`,
+  `min`, `max`, `size`, `if`, `valid`, `repeat-expr`, `switch-on` and the parameters of a type. The accessor is a
+  procedure `(This, [Buffer,] Storage, Last, Outcome)`, `Capacity_Exceeded` for an array that is too small, and where
+  the description bounds the size to 1024 bytes also a function that returns `Kaitai.Texts.Text (N)`; nothing is kept in
+  the parsed value, and `Parse`, `T`, `Valid` and `Belongs_To` do not change for descriptions that make nothing. A
+  made string has the bytes of its parts; a mixture that needs a conversion of encoding is rejected. Newly generated and
+  proven, tested and compared with the Python target: `bcd_user_type_be`, `bcd_user_type_le`, `enum_to_i`,
+  `enum_to_i_invalid`, `expr_3`, `expr_bytes_non_literal`, `expr_fstring_0` of the Kaitai suite, and
+  `android_bootldr_asus`, `lzh`, `dos_datetime`, `vfat` of the format gallery. `examples/made_values` and
+  `examples/made_limits`, `compiler/diff-formats/x_made_*.ksy`; `compiler/rejected/` has five descriptions fewer
+  (`str_concat_field`, `str_fstring_field`, `str_int_to_s_field`, `str_reverse_field`, `cast_bytes_list` are generated)
+  and six more (`made_*`). `docs/codegen.md` "Made from fields" has the numbers that decided the design (a comparison of
+  a concatenation with a slice piece by piece takes 61 instructions instead of 254) and what a caller must reckon with
+  on the stack.
+- `x >> n` of a value that is not negative by a literal is generated as `Divide (X, 2**N)`: the same instructions, the
+  same text size, and the range of the result is known. The generated code of `js_signed_right_shift`, `android_img`,
+  `swf` and `x_mask_shift` changes in this line.
+- Library: `Kaitai.Composing.Append_Byte` and `Reverse_Bytes`, `Decimal_Size` as a visible function with bounds of the
+  number of digits, `Kaitai.Byte_Arrays.Equal_At`, `Kaitai.Texts.Compare` with bytes and slices, `First_Byte`,
+  `Last_Byte`, `Min_Byte`, `Max_Byte`, `To_Integer_OK`, `To_Integer`; `Bit_Or` and `Bit_Xor` of two bytes or two
+  16-bit values are bounded by 255 and 65535. All proven.
 
 ## 0.5.0 (2026-12-06)
 

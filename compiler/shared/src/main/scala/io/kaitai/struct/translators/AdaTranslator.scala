@@ -50,6 +50,12 @@ case class MByte(code: String, lo: BigInt, hi: BigInt) extends MP
 case class MRev(parts: List[MP], bytewise: Boolean) extends MP
 /** The parts of `a` if the condition holds, those of `b` if not */
 case class MCond(cond: String, a: List[MP], b: List[MP]) extends MP
+/**
+  * The bytes of a field with `process`, as the processing gives them, which is as many as the field has. `op` is `xor1`
+  * (a key that is an integer in `key`, a leaf), `xor1c` (the integer in `lit.head`), `xorn` (the bytes of `lit` are
+  * the key), `rol` and `ror` (the amount in `key`, a leaf) or `rotc` (the amount, to the left, in `lit.head`).
+  */
+case class MProc(code: String, bound: Option[Int], op: String, key: String, lit: List[Int]) extends MP
 
 /** A leaf of a made value, in the order in which the parts are made */
 case class MLeaf(kind: Char, code: String, lo: BigInt, hi: BigInt, bound: Int, path: List[String])
@@ -76,6 +82,7 @@ object Made {
     case _: MByte => 1
     case MRev(ps, _) => minSize(ps)
     case MCond(_, a, b) => math.min(minSize(a), minSize(b))
+    case _: MProc => 0
   }.sum
 
   def boundOf(p: MP): Option[Int] = p match {
@@ -85,10 +92,12 @@ object Made {
     case MByte(_, _, _) => Some(1)
     case MRev(ps, _) => bound(ps)
     case MCond(_, a, b) => for (x <- bound(a); y <- bound(b)) yield math.max(x, y)
+    case MProc(_, b, _, _, _) => b
   }
 
   def hasSlices(parts: List[MP]): Boolean = parts.exists {
     case _: MSlice => true
+    case _: MProc => true
     case MRev(ps, _) => hasSlices(ps)
     case MCond(_, a, b) => hasSlices(a) || hasSlices(b)
     case _ => false
@@ -101,6 +110,13 @@ object Made {
     case MByte(c, lo, hi) => List(MLeaf('B', c, lo, hi, 0, path))
     case MRev(ps, _) => leaves(ps, path)
     case MCond(c, a, b) => List(MLeaf('C', c, 0, 0, 0, path)) ++ leaves(a, path :+ c) ++ leaves(b, path :+ s"not ($c)")
+    case MProc(c, b, op, key, _) =>
+      MLeaf('S', c, 0, 0, b.getOrElse(Int.MaxValue), path) ::
+        (op match {
+          case "xor1" => List(MLeaf('B', key, 0, 255, 0, path))
+          case "rol" | "ror" => List(MLeaf('A', key, 0, 0, 0, path))
+          case _ => Nil
+        })
     case _: MLit => Nil
   }
 
@@ -126,8 +142,18 @@ object Made {
     case MByte(_, lo, hi) => s"B$lo..$hi"
     case MRev(ps, bw) => s"R${if (bw) "b" else "c"}(${shape(ps)})"
     case MCond(_, a, b) => s"C(${shape(a)}|${shape(b)})"
+    case MProc(_, b, op, _, lit) => s"P$op/${b.getOrElse(-1)}/${lit.mkString(",")}"
   }.mkString(";")
 }
+
+/** The bytes of a field with `process` as a branch of a conditional expression, which makes them where the choice is made */
+case class VProc(part: MProc) extends VT
+
+/** A field of a user type with `process`, as a branch of a conditional expression: its accessor undoes the processing */
+case class VProcUser(cs: ClassSpec, name: String) extends VT
+
+/** A choice, by the condition `cond`, between two values of the user type `cs`, of which one comes from a processed field */
+case class VCondUser(cs: ClassSpec, cond: String, a: ATr, b: ATr) extends VT
 
 /** A made value; the code of the translation is the call of the function that makes it, or empty if it has no static bound */
 case class VMade(m: Made) extends VT
@@ -160,7 +186,9 @@ case class ATr(
   /** bytes or a string that is known when the code is generated and is a constant of the package: its name */
   constName: Option[String] = None,
   /** a slice that is a field of the current type: the field (`hi` is the most bytes that it can have) */
-  member: Option[AttrSpec] = None
+  member: Option[AttrSpec] = None,
+  /** the fields that the slices of a conditional expression between slices are, whose size a made value of it needs bounded */
+  members: List[AttrSpec] = Nil
 ) {
   def atom: String = if (prec == 0) code else s"($code)"
 }
@@ -221,6 +249,8 @@ trait AdaTranslatorEnv {
     * buffer first, if `m` has slices); `m` has a static bound.
     */
   def madeCall(m: Made, buffer: String): String
+  /** Why the accessor of the field `a` of `cs`, which has `process` and a user type, cannot be called from the accessor of a value instance, if so */
+  def processedUserNotSupported(cs: ClassSpec, a: AttrSpec): Option[String]
   /** Says that `Valid` of the type `cs` is to state the most bytes that the field `a` can have, which a made value needs */
   def requireSizeBound(cs: ClassSpec, a: AttrSpec): Unit
 }
@@ -556,7 +586,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     case Ast.expr.BinOp(l, op, r) => translateBin(op, translate(l), translate(r))
     case Ast.expr.Compare(l, op, r) => translateCompare(op, operand(l), operand(r))
     case Ast.expr.BoolOp(op, values) => translateBoolOp(op, values.map(translate))
-    case Ast.expr.IfExp(c, a, b) => translateIf(translate(c), translate(a), translate(b))
+    case Ast.expr.IfExp(c, a, b) => translateIfExp(translate(c), a, b)
     case Ast.expr.Attribute(value, attr) => translateAttribute(value, attr.name)
     case Ast.expr.Call(func, args) => translateCall(func, args)
     case Ast.expr.Subscript(a, b) => translateSubscript(a, b)
@@ -614,34 +644,45 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         val v = translate(a)
         val i = translate(b)
         requireInt(i)
-        v.vt match {
-          case VBytesLit(bytes) if i.isLiteral && i.lo >= 0 && i.lo < bytes.size =>
-            val n = BigInt(bytes(i.lo.toInt))
-            guarded(ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true), v, i)
-          case VBytesLit(bytes) if v.constName.isDefined =>
-            // a constant of the package, read at the place that the index gives
-            val c = v.constName.get
-            ops += "Length"
-            ops += "S64"
-            val guards = i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
-              (if (i.hi < bytes.size) Nil else List(s"${i.atom} < ${bytes.size}"))
-            int(s"Kaitai.Types.S64 ($c ($c'First + Kaitai.Types.Length (${i.code})))", 0, v.guards ++ guards, BigInt(if (bytes.isEmpty) 0 else bytes.min), BigInt(if (bytes.isEmpty) 0 else bytes.max))
-          case VBytesLit(_) => unsupported("subscript of an array literal that is not a literal inside it")
-          case VMade(m) if !m.isStr =>
-            val mc = madeCode(v, "subscript of")
-            ops += "Length"
-            val len = sizeCode(m.parts, false, m.leaves.map(_.code).iterator)
-            val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++ (if (i.hi < Made.minSize(m.parts)) Nil else List(s"${i.atom} < ($len)"))
-            int(s"Kaitai.Types.S64 ($mc.Data (Kaitai.Types.Length (${i.code}) + 1))", 0, guards, 0, 255, ub = v.usesBuffer || i.usesBuffer)
-          case VBytes =>
-            val bf = useBuffer()
-            ops += "Length"
-            ops += "S64"
-            val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
-              List(s"${i.atom} < Kaitai.Types.S64 (Kaitai.Types.Size (${v.code}))")
-            int(s"Kaitai.Types.S64 ($bf (${v.atom}.First + Kaitai.Types.Length (${i.code})))", 0, guards, 0, 255, ub = true)
-          case _ => unsupported("subscript of something that is not bytes or a repetition of integers")
-        }
+        subscriptOf(v, i)
+    }
+  }
+
+  /** `v[i]` of bytes */
+  private def subscriptOf(v: ATr, i: ATr): ATr = {
+    v.vt match {
+      case VMade(m) if !m.isStr => onBranches(v, m)(b => subscriptOf(b, i)).foreach { r =>
+        return r.copy(guards = dedupe(i.guards ++ r.guards), usesBuffer = r.usesBuffer || i.usesBuffer)
+      }
+      case _ =>
+    }
+    v.vt match {
+      case VBytesLit(bytes) if i.isLiteral && i.lo >= 0 && i.lo < bytes.size =>
+        val n = BigInt(bytes(i.lo.toInt))
+        guarded(ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true), v, i)
+      case VBytesLit(bytes) if v.constName.isDefined =>
+        // a constant of the package, read at the place that the index gives
+        val c = v.constName.get
+        ops += "Length"
+        ops += "S64"
+        val guards = i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
+          (if (i.hi < bytes.size) Nil else List(s"${i.atom} < ${bytes.size}"))
+        int(s"Kaitai.Types.S64 ($c ($c'First + Kaitai.Types.Length (${i.code})))", 0, v.guards ++ guards, BigInt(if (bytes.isEmpty) 0 else bytes.min), BigInt(if (bytes.isEmpty) 0 else bytes.max))
+      case VBytesLit(_) => unsupported("subscript of an array literal that is not a literal inside it")
+      case VMade(m) if !m.isStr =>
+        val mc = madeCode(v, "subscript of")
+        ops += "Length"
+        val len = sizeCode(m.parts, false, m.leaves.map(_.code).iterator)
+        val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++ (if (i.hi < Made.minSize(m.parts)) Nil else List(s"${i.atom} < ($len)"))
+        int(s"Kaitai.Types.S64 ($mc.Data (Kaitai.Types.Length (${i.code}) + 1))", 0, guards, 0, 255, ub = v.usesBuffer || i.usesBuffer)
+      case VBytes =>
+        val bf = useBuffer()
+        ops += "Length"
+        ops += "S64"
+        val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
+          List(s"${i.atom} < Kaitai.Types.S64 (Kaitai.Types.Size (${v.code}))")
+        int(s"Kaitai.Types.S64 ($bf (${v.atom}.First + Kaitai.Types.Length (${i.code})))", 0, guards, 0, 255, ub = true)
+      case _ => unsupported("subscript of something that is not bytes or a repetition of integers")
     }
   }
 
@@ -1083,7 +1124,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   /** The most bytes that a field can have, if the description says it with a `size` that is at most TextLimit */
   def sliceBound(a: AttrSpec): Option[Int] = {
     val size = a.dataType match {
-      case BytesLimitType(sz, None, false, None, None) => Some(sz)
+      case BytesLimitType(sz, None, false, None, _) => Some(sz)
       case StrFromBytesType(BytesLimitType(sz, None, false, None, None), _, _) => Some(sz)
       case _ => None
     }
@@ -1097,7 +1138,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
 
   private def slicePart(t: ATr, enc: String): MSlice = {
     val bound = if (t.hi >= 0 && t.hi <= TextLimit) Some(t.hi.toInt) else None
-    if (bound.isDefined) t.member.foreach(a => env.requireSizeBound(provider.nowClass, a))
+    if (bound.isDefined) (t.member.toList ++ t.members).foreach(a => env.requireSizeBound(provider.nowClass, a))
     MSlice(t.code, enc, bound)
   }
 
@@ -1135,10 +1176,14 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       case MLit(b, c) => (if (isStr) c else b.size).toString
       case MSlice(_, enc, _) =>
         val c = names.next()
-        val e = env.encodingName(enc, Nil)
+        lazy val e = env.encodingName(enc, Nil)
         if (!isStr || e == "Kaitai.Strings.Single_Byte" || e == "Kaitai.Strings.US_ASCII") s"Kaitai.Types.S64 (Kaitai.Types.Size ($c))"
         else if (AdaTranslator.MultiByte.contains(enc)) unsupported(s"`.length` of a string in $enc, whose characters the library cannot count")
         else s"Kaitai.Types.S64 (Kaitai.Strings.Character_Count (${useBuffer()}, $c, $e))"
+      case MProc(_, _, op, _, _) =>
+        val c = names.next()
+        if (op == "xor1" || op == "rol" || op == "ror") names.next()
+        s"Kaitai.Types.S64 (Kaitai.Types.Size ($c))"
       case MInt(_, _, _) => s"Kaitai.Types.S64 (Kaitai.Composing.Decimal_Size (${names.next()}))"
       case MByte(_, _, _) => names.next(); "1"
       case MRev(ps, _) => s"(${sum(ps)})"
@@ -1153,11 +1198,42 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     r
   }
 
+  /** One branch of a conditional value as a value of its own: a slice, a literal, or made from its parts (which has no code) */
+  private def condBranch(ps: List[MP], m: Made): ATr = ps match {
+    case List(MSlice(code, enc, bound)) =>
+      val hi = bound.map(BigInt(_)).getOrElse(S64Max)
+      ATr(code, 0, Nil, if (m.isStr) VStr(enc) else VBytes, hi = hi, native = Some((code, "Slice")), usesBuffer = true)
+    case List(MLit(b, _)) =>
+      if (m.isStr) {
+        val text = new String(b.map(_.toByte).toArray, java.nio.charset.StandardCharsets.UTF_8)
+        ATr(text, 0, Nil, VStrLit(text), isLiteral = true)
+      } else ATr(aggregate(b), 0, Nil, VBytesLit(b), isLiteral = true)
+    case _ => mkMade(ps, m.isStr, m.enc, Nil)
+  }
+
+  /**
+    * What `f` makes of each branch of a conditional value (`(c ? a : b).first`, `[i]`, a comparison), chosen by the
+    * condition: the branches are used where they are, a slice of the input or a literal, so that nothing is copied
+    * and the value needs no bound. None if the value is not a single condition or a branch cannot be used so.
+    */
+  private def onBranches(v: ATr, m: Made)(f: ATr => ATr): Option[ATr] = m.parts match {
+    case List(MCond(cc, pa, pb)) if (pa.size == 1 && pa.head.isInstanceOf[MSlice] || pb.size == 1 && pb.head.isInstanceOf[MSlice]) =>
+      try {
+        val x = f(condBranch(pa, m))
+        val y = f(condBranch(pb, m))
+        val r = translateIf(ATr(cc, 4, Nil, VBool), x, y)
+        Some(r.copy(guards = dedupe(v.guards ++ r.guards), usesBuffer = r.usesBuffer || v.usesBuffer))
+      } catch { case _: AdaUnsupported => None }
+    case _ => None
+  }
+
   /** `.length`, `[i]`, `.first`, ... of a made value */
   private def madeAttribute(v: ATr, m: Made, attr: String): ATr = {
     def size: String = sizeCode(m.parts, m.isStr, m.leaves.map(_.code).iterator)
     def bytes: String = sizeCode(m.parts, false, m.leaves.map(_.code).iterator)
     val ub = v.usesBuffer
+    if (Set("first", "last", "min", "max", "to_i").contains(attr))
+      onBranches(v, m)(b => attrOfValue(b, attr)).foreach(r => return r)
     attr match {
       case "length" | "size" if !m.isStr || attr == "length" =>
         madeCode(v, s"`.$attr` of")
@@ -1202,8 +1278,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     }
     val (mt, other, o2) = if (l.vt.isInstanceOf[VMade]) (l, r, op) else (r, l, flip(op))
     val VMade(mm) = mt.vt
+    // a choice between two values is compared branch by branch: each is compared where it is, and nothing is made
+    onBranches(mt, mm) { b => if (l.vt.isInstanceOf[VMade]) translateCompare(op, b, r) else translateCompare(op, l, b) }
+      .foreach { x => return x.copy(guards = dedupe(l.guards ++ r.guards ++ x.guards), usesBuffer = true) }
     val isEq = o2 == Ast.cmpop.Eq || o2 == Ast.cmpop.NotEq
-    val mc = madeCode(mt, "comparison of")
+    lazy val mc = madeCode(mt, "comparison of")
     val g = l.guards ++ r.guards
     val madeUb = mt.usesBuffer
     var ub = l.usesBuffer || r.usesBuffer || madeUb
@@ -1351,6 +1430,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         unsupported(s"repeated field `${id.name}` (only `.size` is supported)")
       case _ => translate(value)
     }
+    attrOfValue(v, attr)
+  }
+
+  /** `.attr` of the value `v` */
+  private def attrOfValue(v: ATr, attr: String): ATr = {
     v.vt match {
       case VStream =>
         val s = v.code
@@ -1445,6 +1529,8 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           case "to_i" => int(s"(if ${v.code} then 1 else 0)", 0, v.guards, 0, 1)
           case _ => unsupported(s"`.$attr` of a boolean")
         }
+      case _: VProcUser => unsupported(s"`.$attr` of a field with `process`: its value exists only when it is asked for")
+      case _: VCondUser => unsupported(s"`.$attr` of a choice between a field and a field with `process`: the value of the second exists only when it is asked for")
       case other => unsupported(s"`.$attr` of $other")
     }
   }
@@ -1771,7 +1857,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   private def translateUnary(op: Ast.unaryop, v: ATr): ATr = op match {
     case Ast.unaryop.Not =>
       if (v.vt != VBool) unsupported("`not` of a value that is not a boolean")
-      ATr(s"not ${v.atom}", 2, v.guards, VBool)
+      // `not true` is known when the code is generated, so that a conditional expression on it chooses its branch
+      if (v.isLiteral && v.guards.isEmpty && (v.code == "True" || v.code == "False"))
+        ATr(if (v.code == "True") "False" else "True", 0, Nil, VBool, isLiteral = true)
+      else ATr(s"not ${v.atom}", 2, v.guards, VBool)
     case Ast.unaryop.Minus if v.vt == VFloat =>
       flt(s"-${v.atom}", 1, v.guards, v.mag, v.usesBuffer, v.flit.map(-_))
     case Ast.unaryop.Minus =>
@@ -2226,12 +2315,138 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     ATr(code, 3, dedupe(guards), VBool, usesBuffer = values.exists(_.usesBuffer))
   }
 
+  /** Bytes (of the input, a literal or made) */
+  private def isBytesish(t: ATr): Boolean = t.vt match {
+    case VBytes | VBytesLit(_) | VProc(_) => true
+    case VMade(m) => !m.isStr
+    case _ => false
+  }
+
+  /** The parts of bytes */
+  private def bytesParts(t: ATr): List[MP] = t.vt match {
+    case VBytesLit(b) => List(MLit(b.toList, b.size))
+    case VBytes => List(slicePart(t, ""))
+    case VMade(m) if !m.isStr => m.parts
+    case VProc(p) => List(p)
+    case _ => unsupported("something that is not bytes where bytes are made")
+  }
+
+  /**
+    * `c ? a : b` where the branches are not integers, booleans or floats. A condition that is known when the code is
+    * generated chooses the branch, and the other branch is not translated where it cannot be (Python does not evaluate
+    * it either); the others are the choice between two slices, a made value, or two values of a type.
+    */
+  private def translateIfExp(c: ATr, ae: Ast.expr, be: Ast.expr): ATr = {
+    val known = c.vt == VBool && c.isLiteral && c.guards.isEmpty && (c.code == "True" || c.code == "False")
+    if (!known) return translateIf(c, translateBranch(ae), translateBranch(be))
+    val pick = c.code == "True"
+    def attempt(e: Ast.expr, chosen: Boolean): Either[AdaUnsupported, ATr] =
+      try Right(translateBranch(e)) catch { case u: AdaUnsupported if !chosen => Left(u) }
+    val ta = attempt(ae, pick)
+    val tb = attempt(be, !pick)
+    (ta, tb) match {
+      case (Right(a), Right(b)) =>
+        // the processed field that is not chosen is of another type (an opaque type, which has a class of its own for each field)
+        val (chosen, other) = if (pick) (a, b) else (b, a)
+        if (other.vt.isInstanceOf[VProcUser] && chosen.vt.isInstanceOf[VUser] && !userClass(chosen.vt).exists(x => userClass(other.vt).exists(_ eq x))) chosen
+        else translateIf(c, a, b)
+      case (Right(a), Left(u)) => if (pick && !isNumberOrBool(a)) a else throw u
+      case (Left(u), Right(b)) => if (!pick && !isNumberOrBool(b)) b else throw u
+      case (Left(u), Left(_)) => throw u
+    }
+  }
+
+  /** A branch of a conditional expression; the bytes of a field with `process` are one only here, as a part of a made value */
+  private def translateBranch(e: Ast.expr): ATr = e match {
+    case Ast.expr.Name(id) if processedBytes(provider.nowClass, id.name).isDefined =>
+      processedPart(provider.nowClass, processedBytes(provider.nowClass, id.name).get)
+    case Ast.expr.Name(id) if processedUser(provider.nowClass, id.name).isDefined =>
+      val cs = provider.nowClass
+      val a = processedUser(cs, id.name).get
+      env.processedUserNotSupported(cs, a).foreach(why => unsupported(why))
+      val has = if (a.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, a.id)}") else Nil
+      ATr(env.memberName(cs, a.id), 0, has, VProcUser(a.dataType.asInstanceOf[UserTypeFromBytes].classSpec.get, env.memberName(cs, a.id)), usesBuffer = true)
+    case _ => translate(e)
+  }
+
+  /** A field of a user type with `process` that is neither repeated nor of a type that depends on a value */
+  private def processedUser(cs: ClassSpec, name: String): Option[AttrSpec] =
+    try provider.resolveMember(cs, name) match {
+      case a: AttrSpec if a.cond.repeat == NoRepeat =>
+        a.dataType match {
+          case ut: UserTypeFromBytes if ut.process.isDefined && ut.classSpec.isDefined => Some(a)
+          case _ => None
+        }
+      case _ => None
+    } catch { case _: Throwable => None }
+
+  /**
+    * The bytes of the field `a` with `process`, which a conditional expression chooses: the raw bytes with the processing
+    * of the field done where the value is made. Only the processing that keeps the size and needs no array of its own
+    * is generated: `xor` with an integer or with bytes that the description gives, `rol` and `ror`.
+    */
+  private def processedPart(cs: ClassSpec, a: AttrSpec): ATr = {
+    val bt = a.dataType.asInstanceOf[BytesType]
+    if (!env.isStored(a)) unsupported(s"field `${a.id.humanReadable}` holds `contents`, which is checked but not stored")
+    val has = if (a.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(cs, a.id)}") else Nil
+    val raw = s"$thisName.${env.memberName(cs, a.id)}"
+    val bound = bt match {
+      case BytesLimitType(sz, None, false, None, _) =>
+        try {
+          val t = translate(sz)
+          if ((t.vt == VInt || t.vt.isInstanceOf[VEnum]) && t.hi >= 0 && t.hi <= TextLimit) Some(t.hi.toInt) else None
+        } catch { case _: AdaUnsupported => None }
+      case _ => None
+    }
+    if (bound.isDefined) env.requireSizeBound(cs, a)
+    val name = a.id.humanReadable
+    val (op, key, lit, guards) = bt.process.get match {
+      case ProcessXor(k) =>
+        val t = translate(k)
+        t.vt match {
+          case VInt | VEnum(_) if t.isLiteral && t.lo >= 0 && t.lo <= 255 => ("xor1c", "", List(t.lo.toInt), t.guards)
+          case VInt | VEnum(_) if t.isLiteral => unsupported(s"`process: xor` of the field `$name` with the key ${t.lo}, which is not usable as a key (0 .. 255)")
+          case VInt | VEnum(_) =>
+            ("xor1", t.code, Nil, t.guards ++ (if (t.lo >= 0 && t.hi <= 255) Nil else List(s"${t.atom} in 0 .. 255")))
+          case VBytesLit(bs) if bs.nonEmpty => ("xorn", "", bs.toList, t.guards)
+          case _ => unsupported(s"`process: xor` of the field `$name` with a key that is a field of bytes or an empty array, in a conditional expression")
+        }
+      case ProcessRotate(left, amount) =>
+        val t = translate(amount)
+        t.vt match {
+          case VInt | VEnum(_) if t.isLiteral =>
+            val n = (((t.lo % 8) + 8) % 8).toInt
+            ("rotc", "", List(if (left) n else (8 - n) % 8), t.guards)
+          case VInt | VEnum(_) => (if (left) "rol" else "ror", t.code, Nil, t.guards)
+          case _ => unsupported(s"`rol`/`ror` of the field `$name` with an amount that is not an integer")
+        }
+      case ProcessZlib => unsupported(s"`process: zlib` of the field `$name` in a conditional expression: the size of the processed bytes is not that of the field")
+      case _ => unsupported(s"a custom `process` of the field `$name` in a conditional expression: the size of the processed bytes is not that of the field")
+    }
+    ops += "Length"
+    useBuffer()
+    ATr(raw, 0, dedupe(has ++ guards), VProc(MProc(raw, bound, op, key, lit)), usesBuffer = true)
+  }
+
+  private def isNumberOrBool(t: ATr): Boolean = t.vt match {
+    case VInt | VEnum(_) | VBool | VFloat | VU64Lit(_) => true
+    case _ => false
+  }
+
+  /** The class of a value of a user type, or of the field with `process` that is one */
+  private def userClass(t: VT): Option[ClassSpec] = t match {
+    case VUser(x) => Some(x)
+    case VProcUser(x, _) => Some(x)
+    case _ => None
+  }
+
   private def translateIf(c: ATr, a: ATr, b: ATr): ATr = {
     if (c.vt != VBool) unsupported("conditional on something that is not a boolean")
     // a condition that is a literal chooses the branch
     val simple = (a.vt, b.vt) match {
       case ((VInt | VEnum(_) | VBool), (VInt | VEnum(_) | VBool)) => true
-      case _ => isMadeOrLit(a) && isMadeOrLit(b)
+      case (VUser(x), VUser(y)) => x eq y
+      case _ => (isMadeOrLit(a) && isMadeOrLit(b)) || (isBytesish(a) && isBytesish(b)) || (isStrish(a) && isStrish(b))
     }
     if (c.isLiteral && simple)
       return (if (c.code == "True") a else b)
@@ -2261,18 +2476,34 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         ATr(s"(if $cond then ${a.code} else ${b.code})", 0, guards, VBool, usesBuffer = ub)
       case (VFloat, VFloat) =>
         flt(s"(if $cond then ${a.code} else ${b.code})", 0, guards, math.max(a.mag, b.mag), ub)
-      case _ if isMadeOrLit(a) && isMadeOrLit(b) =>
+      case (VBytes, VBytes) =>
+        // both are slices of the buffer: the slice of the one that the condition chooses, which is not copied
+        useBuffer()
+        ATr(s"Kaitai.Types.Slice'(if $cond then ${a.code} else ${b.code})", 0, guards, VBytes, lo = S64Min, hi = a.hi.max(b.hi), usesBuffer = true,
+          member = None, members = a.member.toList ++ a.members ++ b.member.toList ++ b.members)
+      case (VStr(ea), VStr(eb)) if normEnc(ea) == normEnc(eb) =>
+        useBuffer()
+        ATr(s"Kaitai.Types.Slice'(if $cond then ${a.code} else ${b.code})", 0, guards, VStr(ea), lo = S64Min, hi = a.hi.max(b.hi), usesBuffer = true,
+          member = None, members = a.member.toList ++ a.members ++ b.member.toList ++ b.members)
+      case (VUser(x), VUser(y)) if x eq y =>
+        ATr(s"(if $cond then ${a.code} else ${b.code})", 0, guards, VUser(x), usesBuffer = ub)
+      case _ if userClass(a.vt).exists(x => userClass(b.vt).exists(_ eq x)) && (a.vt.isInstanceOf[VProcUser] || b.vt.isInstanceOf[VProcUser]) =>
+        // a value that its accessor makes from the processed bytes, in an array of the caller: only an accessor can have it
+        ATr("", 0, guards, VCondUser(userClass(a.vt).get, cond, a, b), usesBuffer = true)
+      case (VUser(x), VUser(y)) =>
+        unsupported(s"conditional expression between values of the types ${x.nameAsStr} and ${y.nameAsStr}")
+      case _ if isMadeOrLit(a) && isMadeOrLit(b) || (isStrish(a) && isStrish(b)) =>
         // a string of the parts of one or of the other, chosen when it is made
         val (pa, ea) = strParts(a)
         val (pb, eb) = strParts(b)
         mkMade(List(MCond(c.code, pa, pb)), true, joinEnc(List(ea, eb), "a conditional expression between"), guards)
+      case _ if isBytesish(a) && isBytesish(b) =>
+        mkMade(List(MCond(c.code, bytesParts(a), bytesParts(b))), false, "", guards)
       case _ =>
         val bytesish = (x: ATr) => x.vt match { case VBytes | VStr(_) | VBytesLit(_) | VStrLit(_) | VMade(_) => true; case _ => false }
         if (bytesish(a) && bytesish(b))
-          unsupported("conditional expression that is not an integer or a boolean: a choice between a slice of the input and another bytes or string " +
-            "value (a constant or a made value) would need a value that is a slice at one time and made at another, which is not generated")
+          unsupported("conditional expression between a string and bytes, or between strings in different encodings")
         unsupported("conditional expression that is not an integer or a boolean")
     }
   }
 }
-

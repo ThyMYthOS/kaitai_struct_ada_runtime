@@ -262,6 +262,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           }
         if (a.cond.ifExpr.isDefined) List(s"if $has ($obj) then") ++ ind(body) ++ List("else") ++ ind(absent) ++ List("end if;")
         else body
+      case v: ValueInstanceSpec if cc.valueInstanceIsCondUser(cs, v) =>
+        skip(s"`${v.id.humanReadable}` is a choice between a field and a processed field: what it refers to is in the buffer or in an array of the caller, according to the branch")
       case v: ValueInstanceSpec if cc.valueInstanceIsProcedure(cs, v) =>
         // the value is a parse instance that Parse does not keep: a procedure that parses it
         val l = nm("L")

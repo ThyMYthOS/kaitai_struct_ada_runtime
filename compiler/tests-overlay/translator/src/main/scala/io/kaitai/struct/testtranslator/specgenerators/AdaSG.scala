@@ -232,6 +232,25 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         }
       case p: ParamDefSpec =>
         scalar(pkg, nm, bs, p.dataType, obj, buf)
+      case v: ValueInstanceSpec if cc.valueInstanceIsCondUser(cs, v) =>
+        // a choice between a field of a user type and the same with `process`: the procedure parses the chosen one, from
+        // the field or from the processed bytes that it undoes into an array of the caller
+        val r = presence(cc.valueInstanceHasGuard(cs, v), s"$obj, $buf")
+        if (r != null) return r
+        val work = ctx.name("Work")
+        val l = ctx.name("L")
+        val o = ctx.name("Outcome")
+        useType(KT + "Status_Kind")
+        ctx.step(
+          List(s"$work : Buffer_Access := new ${KT}Bytes (1 .. $buf'Length + 1);", s"$l : ${storedAda(v.dataType)};", s"$o : ${KT}Status_Kind;"),
+          List(s"$pkg.$nm ($obj, $buf, $work.all, $l, $o);"),
+          List(s"Free ($work);")
+        )
+        ctx.need(s"$o = ${KT}Success")
+        val c = v.dataType.asInstanceOf[UserType].classSpec.get
+        ctx.need(s"${pkgOf(c)}.Valid ($l)")
+        // what the value refers to is in the buffer or in the array, according to the branch: only what is copied is read
+        AUser(c, l, s"$work.all")
       case v: ValueInstanceSpec if cc.valueInstanceIsProcedure(cs, v) =>
         // the value is a parse instance that Parse does not keep: a procedure that parses it
         val l = ctx.name("L")

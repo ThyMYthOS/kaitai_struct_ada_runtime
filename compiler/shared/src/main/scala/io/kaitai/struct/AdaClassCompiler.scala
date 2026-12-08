@@ -305,7 +305,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val default = l.kind match {
       case 'S' => "(First => 1, Last => 0)"
       case 'I' => if (l.lo <= 0 && l.hi >= 0) "0" else if (l.lo > 0) l.lo.toString else s"(${l.hi})"
-      case 'B' => "0"
+      case 'B' | 'A' => "0"
       case _ => "False"
     }
     if (l.path.isEmpty) l.code else s"(if ${l.path.map(c => s"($c)").mkString(" and then ")} then ${l.code} else $default)"
@@ -327,6 +327,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         else if (b.size == 1) List(s"${KC}Append_Byte ($work, $last, ${b.head}, $ok);")
         else List(s"${KC}Append_Bytes ($work, $last, ${KT}Bytes'${AdaTranslator.aggregate(b)}, $ok);")
       case MSlice(_, _, _) => List(s"${KC}Append_Slice ($work, $last, Buffer, ${names.next()}, $ok);")
+      case MProc(_, _, op, _, lit) =>
+        val src = names.next()
+        val call = op match {
+          case "xor1" => s"${KC}Append_Xor_One ($work, $last, Buffer, $src, ${KT}Byte (${names.next()}), $ok);"
+          case "xor1c" => s"${KC}Append_Xor_One ($work, $last, Buffer, $src, ${lit.head}, $ok);"
+          case "xorn" => s"${KC}Append_Xor_Many ($work, $last, Buffer, $src, ${KT}Bytes'${AdaTranslator.aggregate(lit)}, $ok);"
+          case "rotc" => s"${KC}Append_Rotated ($work, $last, Buffer, $src, ${lit.head}, $ok);"
+          case "rol" => s"${KC}Append_Rotated ($work, $last, Buffer, $src, Integer (Kaitai.Arithmetic.Modulo (${names.next()}, 8)), $ok);"
+          case _ => s"${KC}Append_Rotated ($work, $last, Buffer, $src, Integer (8 - Kaitai.Arithmetic.Modulo (${names.next()}, 8)), $ok);"
+        }
+        List(call)
       case MInt(_, _, _) => List(s"${KC}Append_Integer ($work, $last, ${names.next()}, $ok);")
       case MByte(_, _, _) => List(s"${KC}Append_Byte ($work, $last, ${KT}Byte (${names.next()}), $ok);")
       case MRev(ps, bw) =>
@@ -386,6 +397,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** True if the value instance is a parse instance that `Parse` does not keep, so that it is a procedure */
   def valueInstanceIsProcedure(cs: ClassSpec, inst: ValueInstanceSpec): Boolean =
     withNow(cs)(aliasedParseInstance(cs, inst.value, 0)).isDefined
+
+  /** True if the value instance is the choice between a field of a user type and the same field with `process`: a procedure with a `Result` and an array of the caller */
+  def valueInstanceIsCondUser(cs: ClassSpec, inst: ValueInstanceSpec): Boolean =
+    withNow(cs) {
+      try {
+        val t2 = new AdaTranslator(provider, this)
+        t2.valueIo = true
+        t2.translate(inst.value).vt.isInstanceOf[VCondUser]
+      } catch { case _: Throwable => false }
+    }
 
   override def valueInstanceHasGuard(cs: ClassSpec, inst: ValueInstanceSpec): Boolean = valueInfo(cs, inst)._1
   override def valueInstanceUsesBuffer(cs: ClassSpec, inst: ValueInstanceSpec): Boolean = valueInfo(cs, inst)._2
@@ -3368,7 +3389,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers", "Texts", "Composing")
 
   private def usedLibs(text: String): Set[String] = {
-    val clean = text.split("\n").map(l => l.takeWhile(_ != '-')).mkString("\n")
+    // the text of a line before a comment (`--`); a single minus sign is no comment
+    val clean = text.split("\n").map(l => l.indexOf("--") match { case -1 => l; case i => l.take(i) }).mkString("\n")
     LibPackages.filter(p => clean.contains(s"Kaitai.$p.")).toSet
   }
 
@@ -6400,6 +6422,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             val notBelongs = if (hasBelongs(c) && !held) List("What the value refers to is not part of the contract: ask Belongs_To of the result") else Nil
             accessor(o, nm, s"$pkg.T", pre, Some(s"$pkg.Valid ($nm'Result)$belongs"), t.code, params,
               describe(List(s"Instance $kq, a value of the type ${q(c.nameAsStr)}"), v.doc, computed ++ notBelongs))
+          case VCondUser(c, cond, a, b) if c eq ut.classSpec.get =>
+            genCondProcessedInstance(v, nm, c, cond, a, b, pre, o)
           case _ => throw new AdaUnsupported("value instance of a user type whose expression is not a value of that type")
         }
       case other => throw new AdaUnsupported(s"value instance of type $other")
@@ -6460,6 +6484,40 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.privFuncs += s"is (${t.code});"
       o.privFuncs += ""
     }
+  }
+
+  override def processedUserNotSupported(cs: ClassSpec, a: AttrSpec): Option[String] =
+    if (isLate(cs, a)) Some(s"field `${idRaw(a.id)}` with `process`, of a type in a cycle, in a conditional expression")
+    else None
+
+  /**
+    * A value instance of a user type that is a choice between a field and a field with `process`: a procedure that gives
+    * the one field as it is or undoes the processing of the other into the array of the caller and parses the value from
+    * there (the accessor of the processed field), so that the value refers to the buffer or to `Storage`.
+    */
+  private def genCondProcessedInstance(v: ValueInstanceSpec, nm: String, c: ClassSpec, cond: String, a: ATr, b: ATr, pre: String, o: Out): Unit = {
+    val kq = q(idRaw(v.id))
+    val pkg = packageOf(c)
+    opTypes += "Status_Kind"
+    val params = s"This : T; Buffer : ${KT}Bytes; Storage : in out ${KT}Bytes; Result : out $pkg.T; Outcome : out ${KT}Status_Kind"
+    o.pub ++= ind(describe(List(s"Instance $kq, a value of the type ${q(c.nameAsStr)}: one of two fields as it is, or the other with the processing (`process`) undone into Storage and the value parsed from there"),
+      v.doc, List("Computed from the fields at every call: Parse does not do this and This does not keep the result")) ++
+      tag("param", "This", "The value that has the instance") ++
+      tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      tag("param", "Storage", "Where the processed bytes go, from Storage'First, which must be at least 1. It must have room for as many bytes as the processed field has. It is not touched if the other field is chosen") ++
+      tag("param", "Result", "The value. Valid if and only if Outcome is Success. It refers to Buffer or to Storage, so both must stay unchanged while Result is used") ++
+      tag("param", "Outcome", "Success, Capacity_Exceeded if Storage is too small, Arithmetic_Error if the key of the process is not defined, or else why the value was not accepted"))
+    o.pub += s"   procedure $nm ($params)"
+    o.pub += "   with"
+    o.pub += s"     Pre  => $pre and then Storage'First >= 1,"
+    o.pub += s"     Post => $pkg.Valid (Result) = (Outcome = ${KT}Success);"
+    o.pub += ""
+    def branch(t: ATr): List[String] = t.vt match {
+      case _: VProcUser => List(s"${t.code} (This, Buffer, Storage, Result, Outcome);")
+      case _ => List(s"Result := ${t.code};", s"Outcome := ${KT}Success;")
+    }
+    o.bodyAfter ++= List(s"procedure $nm ($params) is", "begin", s"   if $cond then") ++ ind(branch(a), 2) ++ List("   else") ++ ind(branch(b), 2) ++
+      List("   end if;", s"end $nm;", "")
   }
 
   /** The aggregate of the bytes of a constant, in lines of at most 16 */

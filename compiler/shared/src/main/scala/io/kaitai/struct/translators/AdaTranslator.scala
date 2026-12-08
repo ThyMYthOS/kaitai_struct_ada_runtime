@@ -2083,6 +2083,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       case ((VInt | VEnum(_)), (VInt | VEnum(_))) =>
         ops += "S64"
         ATr(s"${wrapOp(l, 1)} $opStr ${wrapOp(r, 1)}", 2, dedupe(g), VBool, usesBuffer = ub)
+      case (VBool, VBool) if l.isLiteral && r.isLiteral && g.isEmpty && isEq &&
+          Set("True", "False")(l.code) && Set("True", "False")(r.code) =>
+        // two literals: decided here, as for integers (the compiler of Ada warns of a condition that is always False)
+        ATr(if ((l.code == r.code) == (op == Ast.cmpop.Eq)) "True" else "False", 0, Nil, VBool, isLiteral = true)
       case (VBool, VBool) =>
         ATr(s"${wrapOp(l, 1)} $opStr ${wrapOp(r, 1)}", 2, dedupe(g), VBool, usesBuffer = ub)
       case (VMade(_), _) | (_, VMade(_)) => madeCompare(op, l, r)

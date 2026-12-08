@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `==` and `!=` of two boolean literals are decided when the code is generated, as for integers: `false == true` gave
+  the condition `False = True`, which the Ada compiler warns about. No format that was generated before changes.
 - The compiler generates `c ? a : b` where `a` and `b` are bytes or strings that do not lie in the same place: two
   slices of the input stay a slice (`Kaitai.Types.Slice'(if C then A else B)`, no copy, usable in `Parse`), a slice and
   a literal, a made value or the processed bytes of a field make a value that the accessor copies into `Storage`, and

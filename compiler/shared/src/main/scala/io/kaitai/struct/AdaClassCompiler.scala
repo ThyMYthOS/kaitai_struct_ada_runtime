@@ -210,13 +210,58 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           ub = ub || ct.usesBuffer
         }
         val isSlice = v.dataType match {
-          case _: BytesType | _: StrType => true
+          case _: BytesType | _: StrType => t.vt match { case VBytesLit(_) | VStrLit(_) => false; case _ => true }
           case ut: UserType => ut.classSpec.exists(hasBelongs)
           case _ => false
         }
         (v.ifExpr.isDefined || guards.nonEmpty, ub || isSlice)
       } finally provider.nowClass = saved
     })
+
+  /** The bytes of a value instance that are known when the code is generated, and the constant of the package that holds them */
+  private case class ConstInfo(name: String, bytes: List[Int], own: Boolean)
+
+  private val constMemo = mutable.Map[(String, String), Option[ConstInfo]]()
+
+  /**
+    * The constant that a value instance of bytes or a string is: the bytes (a string in UTF-8) that its expression
+    * stands for, which are known when the code is generated, and the name of the constant of the package that holds
+    * them. An instance that is another constant under another name has the constant of that one (`own` is false).
+    */
+  private def constantOf(cs: ClassSpec, v: ValueInstanceSpec): Option[ConstInfo] = {
+    val key = (cs.nameAsStr, v.id.name)
+    constMemo.get(key) match {
+      case Some(r) => r
+      case None =>
+        val r: Option[ConstInfo] = v.dataType match {
+          case _: BytesType | _: StrType =>
+            withNow(cs) {
+              val t2 = new AdaTranslator(provider, this)
+              t2.valueIo = true
+              val t = try Some(t2.translate(v.value)) catch { case _: AdaUnsupported => None }
+              t.flatMap { t =>
+                val bytes: Option[List[Int]] = t.vt match {
+                  case VBytesLit(b) => Some(b.toList)
+                  case VStrLit(s) => Some(tr.encodeLiteral(s, "UTF-8"))
+                  case _ => None
+                }
+                bytes.map(b => t.constName match {
+                  case Some(n) => ConstInfo(n, b, own = false)
+                  case None => ConstInfo(s"${base(idRaw(v.id))}_Constant", b, own = true)
+                })
+              }
+            }
+          case _ => None
+        }
+        constMemo(key) = r
+        r
+    }
+  }
+
+  override def constantName(cs: ClassSpec, inst: ValueInstanceSpec): Option[String] = constantOf(cs, inst).map(_.name)
+
+  /** The number of bytes of a value instance of bytes or a string that is a constant (its accessors write it to an array of the caller), if it is one */
+  def valueInstanceConstantSize(cs: ClassSpec, inst: ValueInstanceSpec): Option[Int] = constantOf(cs, inst).map(_.bytes.size)
 
   private def withNow[A](cs: ClassSpec)(f: => A): A = {
     val saved = provider.nowClass
@@ -2277,6 +2322,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private class Out {
     val pub = ListBuffer[String]()
     val privTypes = ListBuffer[String]()
+    /** The constants of the package: the bytes of value instances that are known when the code is generated */
+    val privConsts = ListBuffer[String]()
     val comps = ListBuffer[String]()
     val privFuncs = ListBuffer[String]()
     val valid = ListBuffer[String]()
@@ -3192,7 +3239,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (ws.isEmpty && kids.isEmpty) Nil else ws ++ kids
   }
 
-  private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers")
+  private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers", "Texts")
 
   private def usedLibs(text: String): Set[String] = {
     val clean = text.split("\n").map(l => l.takeWhile(_ != '-')).mkString("\n")
@@ -3209,7 +3256,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** Repeated fields (their paths) whose element procedure takes the number of the element, `_index` */
   private val indexUsers = mutable.Set[String]()
 
-  private val UseTypes = List("U8", "U16", "U32", "U64", "S8", "S16", "S32", "S64", "Length", "Slice", "Status_Kind", "Byte_Order")
+  private val UseTypes = List("U8", "U16", "U32", "U64", "S8", "S16", "S32", "S64", "Length", "Slice", "Status_Kind", "Byte_Order", "Bytes")
 
   /** Generates specification and body of a class, as lines of a library unit or a nested package. */
   private def genClass(cs: ClassSpec): (List[String], List[String]) = {
@@ -3368,6 +3415,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB += "private"
     specB += ""
     specB ++= ind(o.privTypes.toList)
+    specB ++= ind(o.privConsts.toList)
     // record
     val ioComp = if (hasIo(cs)) List(s"Io : ${KS}Stream;") else Nil
     val orderComp = if (storesOrder(cs)) List(s"Order : ${KT}Byte_Order := ${KT}Little_Endian;") else Nil
@@ -6192,7 +6240,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case VBytes | VStr(_) =>
             accessor(o, nm, KT + "Slice", pre, Some(s"${KT}Within ($nm'Result, Buffer)"), t.code, params,
               describe(List(s"Instance $kq, ${whatIs(v.dataType)}, as a slice of the buffer"), v.doc, computed))
-          case _ => throw new AdaUnsupported("value instance of bytes or string that is not a field")
+          case VBytesLit(_) | VStrLit(_) =>
+            genConstantInstance(v, nm, bs, constantOf(cs, v).get, pre, usesBuf, if (hasGuard) List(s"Requires ${hasNm(bs)}") else Nil, o)
+          case _ => throw new AdaUnsupported("value instance of bytes or string that is not a field and not known when the code is generated (it would be made from fields)")
         }
       case ut: UserType =>
         t.vt match {
@@ -6210,6 +6260,85 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case other => throw new AdaUnsupported(s"value instance of type $other")
     }
     tr.buffer = saveBuf
+  }
+
+  /** The most bytes of a constant for which an accessor also returns it as a `Kaitai.Texts.Text`, which is a value of that size on the stack */
+  private val TextLimit = 1024
+
+  /** The aggregate of the bytes of a constant, in lines of at most 16 */
+  private def constantAggregate(bytes: List[Int]): List[String] =
+    if (bytes.size <= 16) List(AdaTranslator.aggregate(bytes))
+    else {
+      val lines = bytes.grouped(16).map(g => g.map(b => f"16#$b%02X#").mkString(", ")).toList
+      lines.zipWithIndex.map { case (l, i) => (if (i == 0) "(" else " ") + l + (if (i == lines.size - 1) ")" else ",") }
+    }
+
+  /**
+    * A value instance of bytes or a string whose value is known when the code is generated: a constant of the package
+    * (not in `T`) and the accessors of a made value (see "Made bytes and strings" of docs/codegen.md): a procedure that
+    * writes it to the array of the caller and, where the size is small, a function that returns it as a `Text`.
+    */
+  private def genConstantInstance(v: ValueInstanceSpec, nm: String, bs: String, info: ConstInfo, pre: String, usesBuf: Boolean, requires: List[String], o: Out): Unit = {
+    val kq = q(idRaw(v.id))
+    val n = info.bytes.size
+    val isStr = v.dataType.isInstanceOf[StrType]
+    val c = info.name
+    if (info.own) {
+      val agg = constantAggregate(info.bytes)
+      o.privConsts += s"$c : constant ${KT}Bytes (1 .. $n) :="
+      o.privConsts ++= agg.map("   " + _)
+      o.privConsts(o.privConsts.size - 1) = o.privConsts.last + ";"
+      o.privConsts += ""
+    }
+    opTypes += "Status_Kind"; opTypes += "Length"
+    if (n <= 16 && n > 0) opTypes += "Bytes"
+    val shown = if (n <= 16 && n > 0) Some(s"${KT}Bytes'${AdaTranslator.aggregate(info.bytes)}") else None
+    val bytesText = s"$n byte${if (n == 1) "" else "s"}"
+    val what = s"Instance $kq, ${if (isStr) "a string" else "bytes"} that the description gives as a constant: $bytesText${if (isStr) ", the string in UTF-8" else ""}"
+    val after = List("The same at every call: it does not depend on the data") ++ requires
+    val last = if (n == 0) "Storage'First - 1" else s"Storage'First + ${n - 1}"
+    val content = shown.map(a => s" and then Storage (Storage'First .. Last) = $a").getOrElse("")
+    // the condition (`if`) reads the fields, which are slices of the buffer: then the precondition needs it
+    val bufParam = if (usesBuf) s"; Buffer : ${KT}Bytes" else ""
+    val params = s"This : T$bufParam; Storage : in out ${KT}Bytes; Last : out ${KT}Length; Outcome : out ${KT}Status_Kind"
+    val bufTag = if (usesBuf) tag("param", "Buffer", "The buffer that This was parsed from") else Nil
+    o.pub ++= ind(describe(List(what, "It is written to Storage, from Storage'First"), v.doc, after) ++
+      tag("param", "This", "The value that has the instance") ++ bufTag ++
+      tag("param", "Storage", s"Where the value goes, from Storage'First, which must be at least 1. It must have room for $bytesText") ++
+      tag("param", "Last", "The index in Storage of the last byte of the value: Storage'First - 1 if the value is empty or Outcome is not Success") ++
+      tag("param", "Outcome", "Success, or Capacity_Exceeded if Storage is too small"))
+    o.pub += s"   procedure $nm ($params)"
+    o.pub += "   with"
+    o.pub += s"     Pre  => $pre and then Storage'First >= 1,"
+    o.pub += s"     Post =>"
+    o.pub += s"       (Outcome = ${KT}Success) = (Storage'Length >= $n)"
+    o.pub += s"       and then (if Outcome = ${KT}Success then Last = $last$content else Last = Storage'First - 1);"
+    o.pub += ""
+    // a copy of a constant array is a plain assignment: the size is known, so the compiler writes the copy in line
+    // (Kaitai.Composing.Append_Bytes takes 90 more instructions for 3 bytes, see "Made bytes and strings" of docs/codegen.md)
+    val body =
+      if (n == 0) List("   Last := Storage'First - 1;", s"   Outcome := ${KT}Success;")
+      else List(s"   if Storage'Length < $n then", "      Last := Storage'First - 1;", s"      Outcome := ${KT}Capacity_Exceeded;", "   else",
+        s"      Last := Storage'First + ${n - 1};", s"      Storage (Storage'First .. Last) := $c;", s"      Outcome := ${KT}Success;", "   end if;")
+    o.bodyAfter ++= List(s"procedure $nm ($params) is", "   pragma Warnings (Off, This);") ++
+      (if (usesBuf) List("   pragma Warnings (Off, Buffer);") else Nil) ++
+      (if (n == 0) List("   pragma Unmodified (Storage);") else Nil) ++ List("begin") ++ body ++ List(s"end $nm;", "")
+    if (n <= TextLimit) {
+      val ty = s"${bs}_Text"
+      val post = s"$nm'Result.Size = $n" + shown.map(a => s" and then $nm'Result.Data = $a").getOrElse("")
+      o.pub ++= ind(describe(List(s"The value of $kq as a value of its own, of the size that the description gives"), DocSpec.EMPTY,
+        List("It needs no array of the caller and no Outcome")))
+      o.pub += s"   subtype $ty is Kaitai.Texts.Text ($n);"
+      o.pub += ""
+      o.pub ++= ind(describe(List(s"Instance $kq, ${if (isStr) "a string" else "bytes"} that the description gives as a constant, as a $ty"), DocSpec.EMPTY, after) ++
+        tag("param", "This", "The value that has the instance") ++ bufTag)
+      o.pub += s"   function $nm (This : T$bufParam) return $ty"
+      o.pub += s"   with Pre => $pre, Post => $post;"
+      o.pub += ""
+      o.privFuncs += s"function $nm (This : T$bufParam) return $ty"
+      o.privFuncs += s"is (Capacity => $n, Size => $n, Data => $c);"
+      o.privFuncs += ""
+    }
   }
 
   /**

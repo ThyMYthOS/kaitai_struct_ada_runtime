@@ -1288,8 +1288,9 @@ of `zlib`.
 Most bytes and strings of a description are slices of the input. Some are made: `x.to_s` of an integer, `a + b` of
 strings, an f-string, `s.reverse`, `[a, b, 0x4b].as<bytes>`. They have no place in the input, and a parser has no
 memory of its own, so the library has what a value is made in. It is in two packages that need no heap, no secondary
-stack and no exception, and that all of the proofs of the repository cover. The compiler does not call them yet; this
-section is the contract that generated code is to follow.
+stack and no exception, and that all of the proofs of the repository cover. The compiler uses `Kaitai.Texts` for
+the constants described below; the rest (values made from fields) it does not generate yet, and this section is the
+contract that generated code is to follow for them.
 
 The interface for a made value, which the owner of the repository decided on after measuring three designs:
 
@@ -1386,6 +1387,60 @@ A comparison of a made value with another value needs no copy where the pieces a
 same for `B` over the rest of `C`, with the slices `Byte_Arrays.Equal` takes. The library has no operation for it, since
 that is a conjunction of the operations that exist; a value that is made from `to_s` or `reverse` is compared after it
 is made.
+
+### Constants of bytes and strings
+
+A value instance whose value the compiler knows when it generates the code is a constant, and the generated package
+holds it once, in the private part of the specification, as an array of bytes with the first index 1
+(`Greeting_Constant : constant Kaitai.Types.Bytes (1 .. 7)`). A string is always stored in UTF-8, whatever `encoding`
+the description has, since a string that the description gives has no encoding of its own: an escape, a character
+that is not ASCII and a character above U+FFFF are bytes of the array, made by the compiler with the code that it has
+for the literals that are compared with a field. (A comparison with a field of another encoding still encodes the
+literal in the encoding of the field, as before.) The instance is
+the procedure of the interface above and, where the constant has at most 1024 bytes, also the function that returns
+`Kaitai.Texts.Text (N)` for `N` its size (`subtype Greeting_Text is Kaitai.Texts.Text (7)`); a larger one has the
+procedure only, since a `Text` of that size is a value that a stack of a microcontroller hardly holds. The procedure
+copies the constant with one assignment, after the test of the capacity, and its postcondition says that `Outcome` is
+`Success` exactly if `Storage'Length` is at least the size and, for a constant of at most 16 bytes, what the bytes are.
+`Storage'First` must be at least 1 (`Last` is `Storage'First - 1` for an empty value or for `Capacity_Exceeded`). An
+empty constant has the procedure and the function of capacity 0.
+
+A constant with `if` is defined where its condition holds: `Has_X` tells, and the procedure and the function have it
+in their precondition. If the condition reads a field of a string or bytes, the procedure and the function take
+`Buffer` after `This`, as `Has_X` does, and the precondition says `Belongs_To (This, Buffer)`; a condition that reads
+an integer or is constant needs no buffer. What is made of such a constant (`.size`, `.length`, a comparison, `+`,
+a subscript, an f-string, an alias) is defined only where the condition holds, although the compiler computes it when
+it generates the code, and it takes the buffer where the condition needs it. An alias without an `if` of its own is
+absent where the constant is; Python gives `None` for it, and for what is made of it a `TypeError`. A constant of a
+nested type is used in its own type; from another type (`sub.magic.size`, `_root.magic`) it is rejected with a message
+(`const_nested_use`, `const_root_bytes`, `const_root_str_cond` in `compiler/rejected/`).
+
+An expression that uses the constant reads it where it is, without a call and without a copy: `x == magic`,
+`magic[1]` and `a != [1, 2]` compare against `Magic_Constant` (a field, with `Byte_Arrays.Equal`), and an integer
+that follows from a constant is a number of the generated code, so that `greeting.length`, `magic.last`,
+`magic.min` and `magic.max` have no code. The compiler also folds, when all of the operands are constants:
+`"ab" + "cd"`, `.reverse` of a string, `.to_s` of an integer, `.to_s("UTF-8")`, `.to_s("ASCII")` and
+`.to_s("ISO-8859-1")` of constant bytes (ASCII if every byte is below 128) and `f"x{1 + 1}"`. A string that is made
+from a field is not a constant, and nor is `substring`, a conditional expression between a slice and a constant,
+`to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in ASCII; the compiler
+rejects those with a message and `compiler/rejected/` has a description of each (`str_concat_field`,
+`str_fstring_field`, `str_int_to_s_field`, `str_reverse_field`, `str_substring_const`, `bytes_to_s_high`,
+`bytes_to_s_encoding`, `bytes_ternary_const`).
+
+Five formats of the Kaitai Struct suite have such instances next to others that need made values (`combine_bytes`,
+`combine_str`, `expr_ops_parens`, `expr_fstring_0`, `expr_str_ops`); they stay rejected as a whole, and the message
+of an instance that is made from fields says so. `examples/const_values` shows the constants, and
+`compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy` (with `if`) and `x_const_alias.ksy` compare them with the Python
+target.
+
+Where the capacity is known, the alternative to the procedure is a function that returns the constant array itself
+(`function Magic (This : T) return Magic_Array`). The owner decided on the procedure and the `Text`; the numbers that
+were measured on one format, a constant of 3 and one of 69 bytes (Valgrind, `-O2 -gnatn -gnatp`, instructions per call
+of a caller that sums the bytes; Cortex-M4 with the light run-time library, bytes of code and constants, `.text` of the
+units): the `Text` function 18 and 174 instructions, the function that returns the array 22 and 178, the procedure 76
+and 251 (with the zeroing of the `Storage` of the caller, 79 and 255 where the caller passes it on in a procedure of
+its own); the unit that has the procedure and the `Text` function 548 bytes and the one with the function that
+returns the array 290, the three callers together 512; all 163 checks of the three units and the callers prove.
 
 ## Foreign code
 

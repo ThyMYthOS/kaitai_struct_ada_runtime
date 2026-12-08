@@ -248,6 +248,23 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
           case _ =>
         }
         r
+      case v: ValueInstanceSpec if cc.valueInstanceConstantSize(cs, v).isDefined =>
+        // bytes or a string that the description gives: the accessor writes it to an array of the caller
+        val cargs = if (cc.valueInstanceUsesBuffer(cs, v)) s"$obj, $buf" else obj
+        val r = presence(cc.valueInstanceHasGuard(cs, v), cargs)
+        if (r != null) return r
+        val st = ctx.name("Storage")
+        val last = ctx.name("Last")
+        val o = ctx.name("Outcome")
+        val sl = ctx.name("Item")
+        useType(KT + "Status_Kind")
+        ctx.step(List(s"$st : ${KT}Bytes (1 .. ${cc.valueInstanceConstantSize(cs, v).get});", s"$last : ${KT}Length;", s"$o : ${KT}Status_Kind;", s"$sl : ${KT}Slice;"),
+          List(s"$pkg.$nm (${if (cc.valueInstanceUsesBuffer(cs, v)) obj + ", " + buf else obj}, $st, $last, $o);", s"$sl := (First => 1, Last => $last);"))
+        ctx.need(s"$o = ${KT}Success")
+        v.dataType match {
+          case _: BytesType => ABytes(sl, st)
+          case _ => AStr(sl, "UTF-8", st)
+        }
       case v: ValueInstanceSpec =>
         val usesBuf = cc.valueInstanceUsesBuffer(cs, v)
         val args = if (usesBuf) s"$obj, $buf" else obj

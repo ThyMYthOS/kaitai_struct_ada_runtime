@@ -22,8 +22,17 @@
   `Content`, `=`, `Equal`, `Equal_Literal`, `Compare`). A function that returns it as a constrained subtype needs no
   secondary stack, also on a light run-time library.
 - Both are proven (no unproved check), tested on the host and on the target, including 310 reverse strings from Python
-  (`scripts/gen-reverse-vectors.py`) and every malformed string of up to five bytes from a set of six. The compiler
-  does not generate calls to them yet. `docs/codegen.md` has the section "Made bytes and strings".
+  (`scripts/gen-reverse-vectors.py`) and every malformed string of up to five bytes from a set of six.
+  `docs/codegen.md` has the section "Made bytes and strings".
+- The compiler generates value instances whose value is a constant array of bytes or a constant string (`expr_0`,
+  `expr_bytes_cmp`, `expr_bytes_ops`, `str_literals`, `str_literals2` of the Kaitai suite). The constant is in the
+  generated package once; the instance is a procedure `(This, Storage : in out Bytes; Last : out Length; Outcome :
+  out Status_Kind)` and, up to 1024 bytes, a function that returns `Kaitai.Texts.Text (N)`. Uses in expressions read the
+  constant; what is constant is folded when the code is generated (`+`, `.reverse`, `.to_s`, f-strings, `length`,
+  `first`, `last`, `min`, `max`). Escapes and characters that are not ASCII are bytes of the array. Instances that are
+  made from fields are still rejected, with a message that says so; `compiler/rejected/` has eleven more descriptions.
+  A constant with `if` takes the `Buffer` where its condition reads a field; what is made of it is defined only where the
+  condition holds. `examples/const_values`, `compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy`, `x_const_alias.ksy`.
 
 ## 0.5.0 (2026-12-06)
 

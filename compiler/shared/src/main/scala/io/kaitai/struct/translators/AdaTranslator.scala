@@ -57,7 +57,9 @@ case class ATr(
   /** a float: an upper bound of its magnitude (it is finite, so never above the largest F64) */
   mag: Double = Double.MaxValue,
   /** a float literal: its value */
-  flit: Option[Double] = None
+  flit: Option[Double] = None,
+  /** bytes or a string that is known when the code is generated and is a constant of the package: its name */
+  constName: Option[String] = None
 ) {
   def atom: String = if (prec == 0) code else s"($code)"
 }
@@ -108,6 +110,11 @@ trait AdaTranslatorEnv {
   def switchVariant(st: SwitchType, target: ClassSpec): Either[String, String]
   /** The class of a parameter that the type keeps as a whole value (a copy), if it does */
   def wholeParamClass(cs: ClassSpec, p: ParamDefSpec): Option[ClassSpec]
+  /**
+    * The name of the constant of the package of `cs` that holds the bytes (a string in UTF-8) of the value instance, if
+    * the value of the instance is bytes or a string that is known when the code is generated.
+    */
+  def constantName(cs: ClassSpec, inst: ValueInstanceSpec): Option[String]
 }
 
 object AdaTranslator {
@@ -371,8 +378,18 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     case Ast.expr.Str(s) =>
       ATr(s, 0, Nil, VStrLit(s), isLiteral = true)
     case Ast.expr.FloatNum(n) => floatLiteral(n)
-    case Ast.expr.InterpolatedStr(_) =>
-      unsupported("string interpolation")
+    case Ast.expr.InterpolatedStr(parts) =>
+      // an f-string of which every part is a string or an integer that is known when the code is generated is a
+      // string of that kind; the others are made from fields
+      val ts = parts.map(translate)
+      val text = ts.map { t =>
+        t.vt match {
+          case VStrLit(s) => s
+          case VInt if t.isLiteral && t.guards.isEmpty => t.lo.toString
+          case _ => unsupported("string interpolation of a value that is not known when the code is generated (the string would be made from fields)")
+        }
+      }.mkString
+      guarded(ATr(text, 0, Nil, VStrLit(text), isLiteral = true), ts: _*)
     case Ast.expr.List(elts) =>
       val bytes = elts.map {
         case Ast.expr.IntNum(n) if n >= 0 && n <= 255 => n.toInt
@@ -459,13 +476,22 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         val i = translate(b)
         requireInt(i)
         v.vt match {
-          case VBytesLit(bytes) =>
-            if (!i.isLiteral || i.lo < 0 || i.lo >= bytes.size) unsupported("subscript of an array literal that is not a literal inside it")
+          case VBytesLit(bytes) if i.isLiteral && i.lo >= 0 && i.lo < bytes.size =>
             val n = BigInt(bytes(i.lo.toInt))
-            ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true)
+            guarded(ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true), v, i)
+          case VBytesLit(bytes) if v.constName.isDefined =>
+            // a constant of the package, read at the place that the index gives
+            val c = v.constName.get
+            ops += "Length"
+            ops += "S64"
+            val guards = i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
+              (if (i.hi < bytes.size) Nil else List(s"${i.atom} < ${bytes.size}"))
+            int(s"Kaitai.Types.S64 ($c ($c'First + Kaitai.Types.Length (${i.code})))", 0, v.guards ++ guards, BigInt(if (bytes.isEmpty) 0 else bytes.min), BigInt(if (bytes.isEmpty) 0 else bytes.max))
+          case VBytesLit(_) => unsupported("subscript of an array literal that is not a literal inside it")
           case VBytes =>
             val bf = useBuffer()
             ops += "Length"
+            ops += "S64"
             val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++
               List(s"${i.atom} < Kaitai.Types.S64 (Kaitai.Types.Size (${v.code}))")
             int(s"Kaitai.Types.S64 ($bf (${v.atom}.First + Kaitai.Types.Length (${i.code})))", 0, guards, 0, 255, ub = true)
@@ -782,6 +808,16 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       }
   }
 
+  /**
+    * The result `r`, which was folded from the operands `srcs` where they are known when the code is generated, with the
+    * guards of the operands: an operand that is a constant with `if` is only defined where its condition holds, and the
+    * result is not a literal then.
+    */
+  private def guarded(r: ATr, srcs: ATr*): ATr = {
+    val gs = srcs.toList.flatMap(_.guards)
+    if (gs.isEmpty) r else r.copy(guards = dedupe(gs ++ r.guards), isLiteral = false, usesBuffer = r.usesBuffer || srcs.exists(_.usesBuffer))
+  }
+
   /** The expression of a value instance of the current type, inlined. */
   private def inlineInstance(cs: ClassSpec, v: ValueInstanceSpec): ATr = {
     val key = cs.nameAsStr + "::" + v.id.name
@@ -789,13 +825,20 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       unsupported(s"value instance `${v.id.name}` depends on itself")
     inlining = key :: inlining
     try {
-      val t = translate(v.value)
+      val t0 = translate(v.value)
+      // bytes and strings that are known when the code is generated are constants of the package
+      val t = t0.vt match {
+        case VBytesLit(_) => env.constantName(cs, v).map(n => t0.copy(code = n, constName = Some(n))).getOrElse(t0)
+        case VStrLit(_) => env.constantName(cs, v).map(n => t0.copy(constName = Some(n))).getOrElse(t0)
+        case _ => t0
+      }
       v.ifExpr match {
         case Some(c) =>
           // an instance with a condition is only defined where the condition holds
           val ct = translate(c)
           val cc = if (ct.prec >= 3) s"(${ct.code})" else ct.code
-          t.copy(guards = dedupe(ct.guards ++ List(cc) ++ t.guards))
+          // the condition is part of the guards: if it reads the buffer, so does whatever uses the instance
+          t.copy(guards = dedupe(ct.guards ++ List(cc) ++ t.guards), usesBuffer = t.usesBuffer || ct.usesBuffer)
         case None => t
       }
     } finally {
@@ -927,8 +970,15 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         val b = useBuffer()
         v.vt match {
           case VBytesLit(bytes) =>
+            def lit(n: Int): ATr = ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true)
+            // the first, the last, the least and the largest of no bytes are not defined, in any target
+            def ofBytes(n: Option[Int]): ATr = n.map(lit).getOrElse(ATr("0", 0, List("False"), VInt, 0, 0))
             attr match {
-              case "length" | "size" => ATr(bytes.size.toString, 0, Nil, VInt, bytes.size, bytes.size, isLiteral = true)
+              case "length" | "size" => guarded(lit(bytes.size), v)
+              case "first" => guarded(ofBytes(bytes.headOption), v)
+              case "last" => guarded(ofBytes(bytes.lastOption), v)
+              case "min" => guarded(ofBytes(if (bytes.isEmpty) None else Some(bytes.min)), v)
+              case "max" => guarded(ofBytes(if (bytes.isEmpty) None else Some(bytes.max)), v)
               case _ => unsupported(s"`.$attr` of an array literal")
             }
           case _ =>
@@ -961,15 +1011,22 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         }
       case VStrLit(s) =>
         attr match {
-          case "to_i" => literalToInt(s, 10)
+          case "to_i" => guarded(literalToInt(s, 10), v)
           case "length" =>
             val n = codePoints(s).size
-            ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true)
+            guarded(ATr(n.toString, 0, Nil, VInt, n, n, isLiteral = true), v)
+          case "reverse" =>
+            // by characters (code points), as the other targets do
+            val r = new String(codePoints(s).reverse.flatMap(c => Character.toChars(c)).toArray)
+            guarded(ATr(r, 0, Nil, VStrLit(r), isLiteral = true), v)
           case _ => unsupported(s"`.$attr` of a string literal")
         }
       case VInt | VEnum(_) =>
         attr match {
           case "to_i" => v
+          case "to_s" if v.vt == VInt && v.isLiteral && v.guards.isEmpty =>
+            val r = v.lo.toString
+            ATr(r, 0, Nil, VStrLit(r), isLiteral = true)
           case _ => unsupported(s"`.$attr` of an integer")
         }
       case VFloat =>
@@ -1074,9 +1131,32 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           val b = translate(args.head)
           if (!b.isLiteral || b.lo < 2 || b.lo > 36)
             unsupported("`to_i` of a string literal with a base that is not a literal between 2 and 36")
-          literalToInt(lit, b.lo.toInt)
+          guarded(literalToInt(lit, b.lo.toInt), v, b)
         case _ => unsupported("`to_i` with an argument on something but a string")
       }
+    case Ast.expr.Attribute(obj, Ast.identifier("to_s")) if args.size == 1 && translate(obj).vt.isInstanceOf[VBytesLit] =>
+      // the bytes are known, so the string is: decoded here
+      val ov = translate(obj)
+      val VBytesLit(bytes) = ov.vt
+      val enc = translate(args.head).vt match {
+        case VStrLit(e) => e
+        case _ => unsupported("`to_s` with an encoding that is not a literal")
+      }
+      val text: String = enc.toUpperCase match {
+        case "ASCII" | "US-ASCII" =>
+          if (bytes.exists(_ > 127)) unsupported(s"`to_s` of constant bytes with a byte above 127 in the encoding $enc, in which they are no string")
+          new String(bytes.map(_.toChar).toArray)
+        case "UTF-8" =>
+          val dec = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+          try dec.decode(java.nio.ByteBuffer.wrap(bytes.map(_.toByte).toArray)).toString
+          catch { case _: java.nio.charset.CharacterCodingException => unsupported("`to_s` of constant bytes that are not valid UTF-8") }
+        case "ISO-8859-1" | "ISO8859-1" | "LATIN1" | "ISO_8859-1" =>
+          new String(bytes.map(_.toChar).toArray)
+        case _ => unsupported(s"`to_s` of constant bytes in the encoding $enc (only ASCII, UTF-8 and ISO-8859-1 are decoded here)")
+      }
+      guarded(ATr(text, 0, Nil, VStrLit(text), isLiteral = true), ov)
     case Ast.expr.Attribute(_, Ast.identifier(m)) => unsupported(s"method `$m`")
     case _ => unsupported("call")
   }
@@ -1270,8 +1350,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
 
   private def translateBin(op: Ast.operator, l: ATr, r: ATr): ATr = {
     (l.vt, r.vt) match {
+      case (VStrLit(a), VStrLit(b)) if op == Ast.operator.Add =>
+        return guarded(ATr(a + b, 0, Nil, VStrLit(a + b), isLiteral = true), l, r)
       case (VStr(_) | VStrLit(_), _) | (_, VStr(_) | VStrLit(_)) =>
-        unsupported("string concatenation")
+        unsupported("string concatenation of a string that is not known when the code is generated (the string would be made from fields)")
       case _ =>
     }
     if (l.vt == VFloat || r.vt == VFloat) return floatBin(op, l, r)
@@ -1471,12 +1553,24 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         val b = useBuffer()
         ATr(negate(s"Kaitai.Byte_Arrays.Equal ($b, ${l.code}, ${bytesCode(r)})"), 2, dedupe(g), VBool, usesBuffer = true)
       case (VStrLit(a), VStrLit(b)) if isEq =>
-        ATr(if ((a == b) == (op == Ast.cmpop.Eq)) "True" else "False", 0, Nil, VBool, isLiteral = true)
+        guarded(ATr(if ((a == b) == (op == Ast.cmpop.Eq)) "True" else "False", 0, Nil, VBool, isLiteral = true), l, r)
+      case (VBytesLit(a), VBytesLit(b)) =>
+        // both are known: the bytes compare one by one as unsigned numbers, and a shorter array that is the start of
+        // the other is the less
+        val c = a.zipAll(b, -1, -1).map { case (x, y) => x.compare(y) }.find(_ != 0).getOrElse(0)
+        val res = op match {
+          case Ast.cmpop.Eq => c == 0
+          case Ast.cmpop.NotEq => c != 0
+          case Ast.cmpop.Lt => c < 0
+          case Ast.cmpop.LtE => c <= 0
+          case Ast.cmpop.Gt => c > 0
+          case _ => c >= 0
+        }
+        guarded(ATr(if (res) "True" else "False", 0, Nil, VBool, isLiteral = true), l, r)
       case ((VBytes | VBytesLit(_)), (VBytes | VBytesLit(_))) =>
         val b = useBuffer()
         if (isEq) {
           (l.vt, r.vt) match {
-            case (VBytesLit(_), VBytesLit(_)) => unsupported("comparison of two array literals")
             case (VBytesLit(_), _) =>
               ATr(negate(s"Kaitai.Byte_Arrays.Equal ($b, ${r.code}, ${l.code})"), 2, dedupe(g), VBool, usesBuffer = true)
             case _ =>
@@ -1515,7 +1609,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           case Ast.cmpop.Gt => c > 0
           case _ => c >= 0
         }
-        ATr(if (res) "True" else "False", 0, Nil, VBool, isLiteral = true)
+        guarded(ATr(if (res) "True" else "False", 0, Nil, VBool, isLiteral = true), l, r)
       case (a, bb) => unsupported(s"comparison of $a with $bb")
     }
   }

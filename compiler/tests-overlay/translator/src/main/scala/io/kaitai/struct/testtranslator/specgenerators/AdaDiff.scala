@@ -270,6 +270,24 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
           s"if $o /= ${KT}Success then",
           s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
           "else") ++ ind(adaLeaf(v.dataType, l, buf, path)) ++ List("end if;"))
+      case v: ValueInstanceSpec if cc.valueInstanceConstantSize(cs, v).isDefined =>
+        // bytes or a string that the description gives: the accessor writes it to an array of the caller
+        val cargs = if (cc.valueInstanceUsesBuffer(cs, v)) s"$obj, $buf" else obj
+        val st = nm("Storage")
+        val l = nm("Last")
+        val o = nm("Outcome")
+        val sl = nm("Item")
+        val leaf = blk(List(s"$st : ${KT}Bytes (1 .. ${cc.valueInstanceConstantSize(cs, v).get});", s"$l : ${KT}Length;", s"$o : ${KT}Status_Kind;", s"$sl : ${KT}Slice;"), List(
+          s"$pkg.$mname ($cargs, $st, $l, $o);",
+          s"if $o /= ${KT}Success then",
+          s"   Fail (\"outcome \" & ${KT}Status_Kind'Image ($o) & \" \" & $path);",
+          "else",
+          s"   $sl := (First => 1, Last => $l);") ++ ind(adaLeaf(v.dataType, sl, st, path)) ++ List("end if;"))
+        if (cc.valueInstanceHasGuard(cs, v) && v.ifExpr.isDefined)
+          List(s"if $has ($cargs) then") ++ ind(leaf) ++ List("else") ++ ind(absent) ++ List("end if;")
+        else if (cc.valueInstanceHasGuard(cs, v))
+          List(s"if $has ($cargs) then") ++ ind(leaf) ++ List("else", s"   Fail (\"undefined \" & $path);", "end if;")
+        else leaf
       case v: ValueInstanceSpec =>
         val usesBuf = cc.valueInstanceUsesBuffer(cs, v)
         val args = if (usesBuf) s"$obj, $buf" else obj

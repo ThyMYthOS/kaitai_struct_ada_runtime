@@ -1,5 +1,6 @@
 with Casts_Tests;
 with Circular_Tests;
+with Const_Values_Tests;
 with Cut_Chain_Tests;
 with Float_Reading_Tests;
 with Float_Steps_Tests;
@@ -24,6 +25,7 @@ begin
    Casts_Tests.Run;
    String_Table_Tests.Run;
    Circular_Tests.Run;
+   Const_Values_Tests.Run;
    Cut_Chain_Tests.Run;
    Late_Instance_Tests.Run;
    Float_Reading_Tests.Run;

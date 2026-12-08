@@ -263,7 +263,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
         ctx.need(s"$o = ${KT}Success")
         v.dataType match {
           case _: BytesType => ABytes(sl, st)
-          case _ => AStr(sl, "UTF-8", st)
+          case _ => AStr(sl, cc.valueInstanceMadeEncoding(cs, v).getOrElse("UTF-8"), st)
         }
       case v: ValueInstanceSpec =>
         val usesBuf = cc.valueInstanceUsesBuffer(cs, v)

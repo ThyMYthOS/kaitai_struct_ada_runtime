@@ -153,6 +153,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     try {
       tr.translate(v.value).vt match {
         case io.kaitai.struct.translators.VStr(enc) => enc
+        case io.kaitai.struct.translators.VMade(m) if m.isStr && m.enc != "ASCII" => m.enc
         case _ => "UTF-8"
       }
     } catch { case _: Throwable => "UTF-8" }

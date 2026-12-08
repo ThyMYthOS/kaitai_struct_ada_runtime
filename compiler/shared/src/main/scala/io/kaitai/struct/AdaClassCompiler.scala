@@ -210,7 +210,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           ub = ub || ct.usesBuffer
         }
         val isSlice = v.dataType match {
-          case _: BytesType | _: StrType => t.vt match { case VBytesLit(_) | VStrLit(_) => false; case _ => true }
+          case _: BytesType | _: StrType => t.vt match { case VBytesLit(_) | VStrLit(_) | VMade(_) => false; case _ => true }
           case ut: UserType => ut.classSpec.exists(hasBelongs)
           case _ => false
         }
@@ -260,8 +260,122 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   override def constantName(cs: ClassSpec, inst: ValueInstanceSpec): Option[String] = constantOf(cs, inst).map(_.name)
 
+  // ------------------------------------------------------------ made values
+
+  /** The most bytes of a made value whose size the description does not bound, for which the tests of the compiler give an array */
+  private val MadeTestSize = 1024
+
+  private val madeMemo = mutable.Map[(String, String), Option[Made]]()
+
+  /** The made value that a value instance of bytes or a string is (see "Made bytes and strings" of docs/codegen.md), if it is one */
+  private def madeOf(cs: ClassSpec, v: ValueInstanceSpec): Option[Made] = {
+    val key = (cs.nameAsStr, v.id.name)
+    madeMemo.getOrElseUpdate(key, v.dataType match {
+      case _: BytesType | _: StrType =>
+        withNow(cs) {
+          val t2 = new AdaTranslator(provider, this)
+          t2.valueIo = true
+          val t = try Some(t2.translate(v.value)) catch { case _: AdaUnsupported => None }
+          t.flatMap(x => x.vt match { case VMade(m) => Some(m); case _ => None })
+        }
+      case _ => None
+    })
+  }
+
+  /** The most bytes of a made value (an array that holds it), as the tests of the compiler need it, if the instance is one */
+  def valueInstanceMadeSize(cs: ClassSpec, inst: ValueInstanceSpec): Option[Int] = madeOf(cs, inst).map(_.bound.getOrElse(MadeTestSize))
+
+  /** The encoding that a made string is in, as the tests of the compiler name it */
+  def valueInstanceMadeEncoding(cs: ClassSpec, inst: ValueInstanceSpec): Option[String] =
+    madeOf(cs, inst).filter(_.isStr).map(m => if (m.enc == "ASCII") "UTF-8" else m.enc)
+
+  /** A function that makes a value from its leaves, which the packages that need it declare */
+  private case class MadeFn(name: String, spec: List[String], body: List[String])
+
+  private val madeFns = mutable.LinkedHashMap[String, MadeFn]()
+
+  /** The fields of a type (by name) whose size `Valid` states, because a made value needs it */
+  private val sizeBounded = mutable.Map[String, mutable.LinkedHashSet[String]]()
+
+  override def requireSizeBound(cs: ClassSpec, a: AttrSpec): Unit =
+    sizeBounded.getOrElseUpdate(cs.nameAsStr, mutable.LinkedHashSet[String]()) += a.id.humanReadable
+
+  /** What a function that makes a value is given for a leaf: where it lies in a branch that is not taken, a value that the function accepts */
+  private def madeArg(l: MLeaf): String = {
+    val default = l.kind match {
+      case 'S' => "(First => 1, Last => 0)"
+      case 'I' => if (l.lo <= 0 && l.hi >= 0) "0" else if (l.lo > 0) l.lo.toString else s"(${l.hi})"
+      case 'B' => "0"
+      case _ => "False"
+    }
+    if (l.path.isEmpty) l.code else s"(if ${l.path.map(c => s"($c)").mkString(" and then ")} then ${l.code} else $default)"
+  }
+
+  override def madeCall(m: Made, buffer: String): String = {
+    val key = Made.shape(m.parts)
+    val fn = madeFns.getOrElseUpdate(key, buildMadeFn(m, madeFns.size + 1))
+    val args = (if (m.hasSlices) List(buffer) else Nil) ++ m.leaves.map(madeArg)
+    if (args.isEmpty) fn.name else s"${fn.name} (${args.mkString(", ")})"
+  }
+
+  /** Statements that make the parts, one call of `Kaitai.Composing` after the other (the first failure is kept in `ok`) */
+  private def appendLines(parts: List[MP], work: String, last: String, ok: String, names: Iterator[String], depth: Iterator[Int]): List[String] =
+    parts.flatMap {
+      case MLit(b, _) if b.isEmpty => Nil
+      case MLit(b, _) =>
+        if (b.forall(x => x >= 32 && x <= 126)) List(s"${KC}Append_Literal ($work, $last, \"${b.map(_.toChar).mkString.replace("\"", "\"\"")}\", $ok);")
+        else if (b.size == 1) List(s"${KC}Append_Byte ($work, $last, ${b.head}, $ok);")
+        else List(s"${KC}Append_Bytes ($work, $last, ${KT}Bytes'${AdaTranslator.aggregate(b)}, $ok);")
+      case MSlice(_, _, _) => List(s"${KC}Append_Slice ($work, $last, Buffer, ${names.next()}, $ok);")
+      case MInt(_, _, _) => List(s"${KC}Append_Integer ($work, $last, ${names.next()}, $ok);")
+      case MByte(_, _, _) => List(s"${KC}Append_Byte ($work, $last, ${KT}Byte (${names.next()}), $ok);")
+      case MRev(ps, bw) =>
+        opTypes += "Length"
+        val st = s"Start_${depth.next()}"
+        val inner = appendLines(ps, work, last, ok, names, depth)
+        List("declare", s"   $st : constant ${KT}Length := $last;", "begin") ++ ind(inner) ++
+          ind(List(s"if $ok then", s"   ${KC}${if (bw) "Reverse_Bytes" else "Reverse_Characters"} ($work, (First => $st + 1, Last => $last));", "end if;")) ++
+          List("end;")
+      case MCond(_, a, b) =>
+        val c = names.next()
+        val x = ind(appendLines(a, work, last, ok, names, depth))
+        val y = ind(appendLines(b, work, last, ok, names, depth))
+        List(s"if $c then") ++ (if (x.isEmpty) List("   null;") else x) ++ (if (y.isEmpty) Nil else "else" :: y) ++ List("end if;")
+    }
+
+  /** The function that makes a value: a `Kaitai.Texts.Text` of the capacity that the description bounds, from the leaves as parameters */
+  private def buildMadeFn(m: Made, n: Int): MadeFn = {
+    val name = s"Make_$n"
+    val ty = s"${name}_Text"
+    val cap = m.bound.get
+    val leaves = m.leaves
+    val names = leaves.indices.map(i => s"P${i + 1}").toList
+    val params = (if (m.hasSlices) List(s"Buffer : ${KT}Bytes") else Nil) ++ leaves.zip(names).map { case (l, pn) =>
+      s"$pn : " + (l.kind match { case 'S' => s"${KT}Slice"; case 'C' => "Boolean"; case _ => s"${KT}S64" })
+    }
+    val pre = leaves.zip(names).flatMap { case (l, pn) =>
+      l.kind match {
+        case 'S' => List(s"${KT}Within ($pn, Buffer) and then ${KT}Size ($pn) <= ${l.bound}")
+        case 'I' => if (l.lo <= BigInt(Long.MinValue) && l.hi >= BigInt(Long.MaxValue)) Nil else List(s"$pn in ${l.lo} .. ${l.hi}")
+        case 'B' => List(s"$pn in 0 .. 255")
+        case _ => Nil
+      }
+    }
+    opTypes += "Length"
+    val size = tr.sizeCode(m.parts, false, names.iterator)
+    val post = s"$name'Result.Size = ${KT}Length ($size)"
+    val head = s"function $name (${params.mkString("; ")}) return $ty"
+    val spec = List(s"subtype $ty is ${KX}Text ($cap);", "", head) ++
+      (if (pre.isEmpty) List(s"with Post => $post;") else List("with", s"  Pre  => ${pre.mkString("\n and then ")},", s"  Post => $post;")) ++ List("")
+    val lines = appendLines(m.parts, "Result.Data", "Last", "OK", names.iterator, Iterator.from(1))
+    val body = List(s"$head is", s"   Result : $ty;", s"   Last   : ${KT}Length := 0;", "   OK     : Boolean := True;", "begin") ++ ind(lines) ++
+      List("   pragma Assert (OK);", "   Result.Size := Last;", "   return Result;", s"end $name;", "")
+    MadeFn(name, spec, body)
+  }
+
   /** The number of bytes of a value instance of bytes or a string that is a constant (its accessors write it to an array of the caller), if it is one */
-  def valueInstanceConstantSize(cs: ClassSpec, inst: ValueInstanceSpec): Option[Int] = constantOf(cs, inst).map(_.bytes.size)
+  def valueInstanceConstantSize(cs: ClassSpec, inst: ValueInstanceSpec): Option[Int] =
+    constantOf(cs, inst).map(_.bytes.size).orElse(valueInstanceMadeSize(cs, inst))
 
   private def withNow[A](cs: ClassSpec)(f: => A): A = {
     val saved = provider.nowClass
@@ -1487,6 +1601,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * values and are integers, booleans or enumerations, where such a subexpression has a string, a user type or the
     * like in it; otherwise the integer, boolean or enumeration that a chain `_parent.x`, `hdr.width` ends in.
     */
+  private val ValueMethods = Set("to_s", "to_i", "reverse", "length", "size", "first", "last", "min", "max")
+
   private def scanRefs(cs: ClassSpec, expr: Ast.expr): List[(Ast.expr, DataType)] = {
     val out = ListBuffer[(Ast.expr, DataType)]()
     def isRootIoChain(e: Ast.expr): Boolean = chainOf(e) match {
@@ -1514,6 +1630,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     def walk(e: Ast.expr): Unit = {
       if (isChain(e)) checkRoot(chainNames(e))
       val typed = if (isRootIoChain(e)) None else outTypeOf(cs, e)
+      typed match {
+        // `_parent.x.to_s`: a method of the value of the chain, which is not a member of it
+        case None => e match {
+          case Ast.expr.Attribute(v, Ast.identifier(m)) if isChain(v) && !isRootIoChain(v) && outTypeOf(cs, v).isDefined && ValueMethods.contains(m) => walk(v)
+          case _ => walkOther(e, typed)
+        }
+        case _ => walkOther(e, typed)
+      }
+    }
+    def walkOther(e: Ast.expr, typed: Option[(OV, Boolean)]): Unit = {
       typed match {
         // the whole value of a parameter that is kept as a whole is not passed on its own
         case _ if isWholeUse(cs, e) => ()
@@ -3239,7 +3365,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (ws.isEmpty && kids.isEmpty) Nil else ws ++ kids
   }
 
-  private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers", "Texts")
+  private val LibPackages = List("Streams", "Types", "Arithmetic", "Decoding", "Strings", "Byte_Arrays", "Floats", "Float_Arithmetic", "Processing", "Zlib", "Writers", "Texts", "Composing")
 
   private def usedLibs(text: String): Set[String] = {
     val clean = text.split("\n").map(l => l.takeWhile(_ != '-')).mkString("\n")
@@ -3434,6 +3560,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB += ""
     val validTerms = (List("This.Is_Valid") ++ o.valid.toList)
     specB += "   function Valid (This : T) return Boolean"
+    val validAt = specB.size
     specB += s"   is (${validTerms.mkString("\n and then ")});"
     specB += ""
     if (belongsOk) {
@@ -3444,9 +3571,24 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       specB += ""
     }
     keptParams(cs).foreach(p => specB ++= genParamAccessor(p, cs))
+    val madeAt = specB.size
     specB ++= ind(o.privFuncs.toList)
     // ---- Parse body
     val bodyParse = genParseBody(cs, o, sc, parseParams)
+    // the functions that make values, which this type uses, and what `Valid` says of the sizes of the fields that they take
+    val madeText = (o.privFuncs ++ o.steps ++ o.bodyBefore ++ bodyParse ++ o.bodyAfter ++ o.write ++ writeSegments.flatten ++ o.windows.flatMap(_._2)).mkString("\n")
+    val madeUsed = madeFns.values.filter(f => ("\\b" + f.name + "\\b").r.findFirstIn(madeText).isDefined).toList
+    if (madeUsed.nonEmpty) specB.insertAll(madeAt, ind(madeUsed.flatMap(_.spec)))
+    val boundedTerms = sizeBounded.getOrElse(cs.nameAsStr, mutable.LinkedHashSet[String]()).toList.flatMap { n =>
+      cs.seq.find(_.id.humanReadable == n).toList.flatMap { a =>
+        val b = withNow(cs)(tr.sliceBound(a))
+        b.map(x => validWrap(a, s"${KT}Size (This.${plain(idRaw(a.id))}) <= $x"))
+      }
+    }
+    if (boundedTerms.nonEmpty) {
+      opTypes += "Length"
+      specB(validAt) = s"   is (${(validTerms ++ boundedTerms).mkString("\n and then ")});"
+    }
 
     val specOut = ListBuffer[String]()
     if (isTop) {
@@ -3484,6 +3626,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       bodyB += "end Deferred;"
       bodyB += ""
     }
+    bodyB ++= madeUsed.flatMap(_.body)
     bodyB ++= o.steps
     bodyB ++= o.bodyBefore
     bodyB ++= bodyParse
@@ -6242,7 +6385,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
               describe(List(s"Instance $kq, ${whatIs(v.dataType)}, as a slice of the buffer"), v.doc, computed))
           case VBytesLit(_) | VStrLit(_) =>
             genConstantInstance(v, nm, bs, constantOf(cs, v).get, pre, usesBuf, if (hasGuard) List(s"Requires ${hasNm(bs)}") else Nil, o)
-          case _ => throw new AdaUnsupported("value instance of bytes or string that is not a field and not known when the code is generated (it would be made from fields)")
+          case VMade(m) =>
+            genMadeInstance(v, nm, bs, m, t, pre, usesBuf, if (hasGuard) List(s"Requires ${hasNm(bs)}") else Nil, o)
+          case _ => throw new AdaUnsupported("value instance of bytes or string that is not a field and not known when the code is generated")
         }
       case ut: UserType =>
         t.vt match {
@@ -6264,6 +6409,58 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   /** The most bytes of a constant for which an accessor also returns it as a `Kaitai.Texts.Text`, which is a value of that size on the stack */
   private val TextLimit = 1024
+
+  /**
+    * A value instance of bytes or a string that is made from fields: the accessors of a made value (see "Made bytes and
+    * strings" of docs/codegen.md), a procedure that makes it in the array of the caller and, where the description
+    * bounds its size, a function that returns it as a `Text`. Nothing is kept in `T`.
+    */
+  private def genMadeInstance(v: ValueInstanceSpec, nm: String, bs: String, m: Made, t: ATr, pre: String, usesBuf: Boolean, requires: List[String], o: Out): Unit = {
+    val kq = q(idRaw(v.id))
+    val bound = m.bound
+    opTypes += "Status_Kind"; opTypes += "Length"
+    val encText = if (!m.isStr) "bytes" else if (m.enc == "ASCII") "a string of ASCII characters (every byte is below 128, so it is valid in UTF-8 and in every encoding that includes ASCII)" else s"a string in ${m.enc}"
+    val what = s"Instance $kq, $encText, which the description makes from fields"
+    val after = List("Made at every call: nothing of it is kept in This") ++ (if (usesBuf) List("Buffer is the buffer that This was parsed from") else Nil) ++ requires
+    val bufParam = if (usesBuf) s"; Buffer : ${KT}Bytes" else ""
+    val params = s"This : T$bufParam; Storage : in out ${KT}Bytes; Last : out ${KT}Length; Outcome : out ${KT}Status_Kind"
+    val bufTag = if (usesBuf) tag("param", "Buffer", "The buffer that This was parsed from") else Nil
+    val room = bound.map(n => s"It has room for $n bytes at most").getOrElse("The description does not bound the size of the value")
+    o.pub ++= ind(describe(List(what, "It is written to Storage, from Storage'First"), v.doc, after) ++
+      tag("param", "This", "The value that has the instance") ++ bufTag ++
+      tag("param", "Storage", s"Where the value goes, from Storage'First, which must be at least 1. $room. If Outcome is not Success, what Storage holds from Storage'First is not defined") ++
+      tag("param", "Last", "The index in Storage of the last byte of the value: Storage'First - 1 if the value is empty or Outcome is not Success") ++
+      tag("param", "Outcome", "Success, or Capacity_Exceeded if Storage is too small"))
+    o.pub += s"   procedure $nm ($params)"
+    o.pub += "   with"
+    o.pub += s"     Pre  => $pre and then Storage'First >= 1,"
+    o.pub += s"     Post =>"
+    o.pub += s"       ${KC}Is_Cursor (Storage, Last)"
+    o.pub += s"       and then (Outcome = ${KT}Success or else (Outcome = ${KT}Capacity_Exceeded and then Last = Storage'First - 1))" +
+      bound.map(n => s"\n       and then (if Storage'Length >= $n then Outcome = ${KT}Success);").getOrElse(";")
+    o.pub += ""
+    val lines = appendLines(m.parts, "Storage", "Last", "OK", m.leaves.map(_.code).iterator, Iterator.from(1))
+    val text = lines.mkString("\n")
+    val warn = (if (!text.contains("This")) List("   pragma Warnings (Off, This);") else Nil) ++
+      (if (usesBuf && !text.contains("Buffer")) List("   pragma Warnings (Off, Buffer);") else Nil)
+    o.bodyAfter ++= List(s"procedure $nm ($params) is") ++ warn ++ List("   OK : Boolean := True;", "begin", "   Last := Storage'First - 1;") ++
+      ind(lines) ++ List("   if not OK then", "      Last := Storage'First - 1;", "   end if;", s"   Outcome := (if OK then ${KT}Success else ${KT}Capacity_Exceeded);", s"end $nm;", "")
+    if (t.code.nonEmpty) {
+      val ty = s"${bs}_Text"
+      o.pub ++= ind(describe(List(s"The value of $kq as a value of its own, of the size that the description bounds"), DocSpec.EMPTY,
+        List("It needs no array of the caller and no Outcome")))
+      o.pub += s"   subtype $ty is ${KX}Text (${bound.get});"
+      o.pub += ""
+      o.pub ++= ind(describe(List(s"Instance $kq, $encText, which the description makes from fields, as a $ty"), DocSpec.EMPTY, after) ++
+        tag("param", "This", "The value that has the instance") ++ bufTag)
+      o.pub += s"   function $nm (This : T$bufParam) return $ty"
+      o.pub += s"   with Pre => $pre;"
+      o.pub += ""
+      o.privFuncs += s"function $nm (This : T$bufParam) return $ty"
+      o.privFuncs += s"is (${t.code});"
+      o.privFuncs += ""
+    }
+  }
 
   /** The aggregate of the bytes of a constant, in lines of at most 16 */
   private def constantAggregate(bytes: List[Int]): List[String] =
@@ -6731,6 +6928,8 @@ object AdaClassCompiler extends LanguageCompilerStatic {
   override def getCompiler(tp: ClassTypeProvider, config: RuntimeConfig): LanguageCompiler = ???
 
   val KT = "Kaitai.Types."
+  val KC = "Kaitai.Composing."
+  val KX = "Kaitai.Texts."
   val KS = "Kaitai.Streams."
   val KB = "Kaitai.Byte_Arrays."
   val KStr = "Kaitai.Strings."

@@ -34,6 +34,105 @@ case object VStream extends VT
 case object VRootStream extends VT
 
 /**
+  * A piece of a value that is made (see "Made bytes and strings" of docs/codegen.md). The codes are Ada expressions
+  * of the place where the value is used.
+  */
+sealed trait MP
+/** Bytes that are known when the code is generated; `chars` is the number of characters if they are a string */
+case class MLit(bytes: List[Int], chars: Int) extends MP
+/** A slice of the buffer: its code, the encoding (normalised) if it is a string, and the most bytes it can have */
+case class MSlice(code: String, enc: String, bound: Option[Int]) extends MP
+/** `.to_s` of an integer, whose value is in `lo .. hi`: the decimal digits, a minus sign in front if it is negative */
+case class MInt(code: String, lo: BigInt, hi: BigInt) extends MP
+/** One byte, the value of an integer in `lo .. hi` that lies in 0 .. 255 where the value is defined */
+case class MByte(code: String, lo: BigInt, hi: BigInt) extends MP
+/** The characters (or the bytes, if `bytewise`) of the parts in the opposite order */
+case class MRev(parts: List[MP], bytewise: Boolean) extends MP
+/** The parts of `a` if the condition holds, those of `b` if not */
+case class MCond(cond: String, a: List[MP], b: List[MP]) extends MP
+
+/** A leaf of a made value, in the order in which the parts are made */
+case class MLeaf(kind: Char, code: String, lo: BigInt, hi: BigInt, bound: Int, path: List[String])
+
+/**
+  * Bytes or a string that the input does not hold: put together from parts. `enc` is the encoding of a string
+  * ("ASCII" where it has no character beyond ASCII, whatever the encoding of the parts).
+  */
+case class Made(parts: List[MP], isStr: Boolean, enc: String) {
+  def bound: Option[Int] = Made.bound(parts)
+  def hasSlices: Boolean = Made.hasSlices(parts)
+  def leaves: List[MLeaf] = Made.leaves(parts, Nil)
+}
+
+object Made {
+  def bound(parts: List[MP]): Option[Int] =
+    parts.foldLeft(Option(0)) { (acc, p) => for (a <- acc; b <- boundOf(p)) yield a + b }
+
+  /** The fewest bytes that the parts make */
+  def minSize(parts: List[MP]): Int = parts.map {
+    case MLit(b, _) => b.size
+    case _: MSlice => 0
+    case _: MInt => 1
+    case _: MByte => 1
+    case MRev(ps, _) => minSize(ps)
+    case MCond(_, a, b) => math.min(minSize(a), minSize(b))
+  }.sum
+
+  def boundOf(p: MP): Option[Int] = p match {
+    case MLit(b, _) => Some(b.size)
+    case MSlice(_, _, b) => b
+    case MInt(_, lo, hi) => Some(math.max(lo.toString.length, hi.toString.length))
+    case MByte(_, _, _) => Some(1)
+    case MRev(ps, _) => bound(ps)
+    case MCond(_, a, b) => for (x <- bound(a); y <- bound(b)) yield math.max(x, y)
+  }
+
+  def hasSlices(parts: List[MP]): Boolean = parts.exists {
+    case _: MSlice => true
+    case MRev(ps, _) => hasSlices(ps)
+    case MCond(_, a, b) => hasSlices(a) || hasSlices(b)
+    case _ => false
+  }
+
+  /** The leaves in the order in which the parts are made; `path` holds the conditions under which the parts are made */
+  def leaves(parts: List[MP], path: List[String]): List[MLeaf] = parts.flatMap {
+    case MSlice(c, _, b) => List(MLeaf('S', c, 0, 0, b.getOrElse(Int.MaxValue), path))
+    case MInt(c, lo, hi) => List(MLeaf('I', c, lo, hi, 0, path))
+    case MByte(c, lo, hi) => List(MLeaf('B', c, lo, hi, 0, path))
+    case MRev(ps, _) => leaves(ps, path)
+    case MCond(c, a, b) => List(MLeaf('C', c, 0, 0, 0, path)) ++ leaves(a, path :+ c) ++ leaves(b, path :+ s"not ($c)")
+    case _: MLit => Nil
+  }
+
+  /** The parts with neighbouring literals joined and empty ones left out */
+  def simplify(parts: List[MP]): List[MP] = {
+    val ps = parts.map {
+      case MRev(x, bw) => MRev(simplify(x), bw)
+      case MCond(c, a, b) => MCond(c, simplify(a), simplify(b))
+      case other => other
+    }
+    ps.foldLeft(List[MP]()) {
+      case (acc, MLit(b, _)) if b.isEmpty => acc
+      case (MLit(a, ca) :: rest, MLit(b, cb)) => MLit(a ++ b, ca + cb) :: rest
+      case (acc, p) => p :: acc
+    }.reverse
+  }
+
+  /** A description of the parts without the codes of the leaves: parts that look the same are made by the same function */
+  def shape(parts: List[MP]): String = parts.map {
+    case MLit(b, c) => s"L${b.mkString(",")}/$c"
+    case MSlice(_, e, b) => s"S$e/${b.getOrElse(-1)}"
+    case MInt(_, lo, hi) => s"I$lo..$hi"
+    case MByte(_, lo, hi) => s"B$lo..$hi"
+    case MRev(ps, bw) => s"R${if (bw) "b" else "c"}(${shape(ps)})"
+    case MCond(_, a, b) => s"C(${shape(a)}|${shape(b)})"
+  }.mkString(";")
+}
+
+/** A made value; the code of the translation is the call of the function that makes it, or empty if it has no static bound */
+case class VMade(m: Made) extends VT
+
+/**
   * Result of the translation of an expression: Ada code, the conditions
   * under which it is defined in evaluation order, and what is known about
   * its value.
@@ -59,7 +158,9 @@ case class ATr(
   /** a float literal: its value */
   flit: Option[Double] = None,
   /** bytes or a string that is known when the code is generated and is a constant of the package: its name */
-  constName: Option[String] = None
+  constName: Option[String] = None,
+  /** a slice that is a field of the current type: the field (`hi` is the most bytes that it can have) */
+  member: Option[AttrSpec] = None
 ) {
   def atom: String = if (prec == 0) code else s"($code)"
 }
@@ -115,6 +216,13 @@ trait AdaTranslatorEnv {
     * the value of the instance is bytes or a string that is known when the code is generated.
     */
   def constantName(cs: ClassSpec, inst: ValueInstanceSpec): Option[String]
+  /**
+    * The call of the function of the current type that makes `m`, given the codes of its leaves as arguments (the
+    * buffer first, if `m` has slices); `m` has a static bound.
+    */
+  def madeCall(m: Made, buffer: String): String
+  /** Says that `Valid` of the type `cs` is to state the most bytes that the field `a` can have, which a made value needs */
+  def requireSizeBound(cs: ClassSpec, a: AttrSpec): Unit
 }
 
 object AdaTranslator {
@@ -123,6 +231,17 @@ object AdaTranslator {
 
   /** Encodings in which equal strings are equal bytes also across the two */
   val AsciiOrUtf8: Set[String] = Set("ASCII", "US-ASCII", "UTF-8")
+
+  /** The most bytes of a made value for which the code makes it as a `Kaitai.Texts.Text`, a value of that size on the stack */
+  val TextLimit = 1024
+
+  /** The encodings of one byte per character that have ASCII as a subset, so that ASCII text can be joined to them as bytes */
+  def asciiCompatible(enc: String): Boolean = {
+    val e = enc.toUpperCase
+    e == "ASCII" || e == "UTF-8" || singleByteAscii(e)
+  }
+  def singleByteAscii(enc: String): Boolean =
+    enc.toUpperCase.matches("ISO-?8859-\\d+|LATIN-?\\d|ISO_8859-\\d+|WINDOWS-?125\\d|CP125\\d|IBM437|CP437|IBM850|CP850|IBM852|IBM866|KOI8-[RU]")
 
   val S64Min: BigInt = -(BigInt(1) << 63)
   val S64Max: BigInt = (BigInt(1) << 63) - 1
@@ -382,14 +501,34 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       // an f-string of which every part is a string or an integer that is known when the code is generated is a
       // string of that kind; the others are made from fields
       val ts = parts.map(translate)
-      val text = ts.map { t =>
+      val known = ts.forall { t =>
         t.vt match {
-          case VStrLit(s) => s
-          case VInt if t.isLiteral && t.guards.isEmpty => t.lo.toString
-          case _ => unsupported("string interpolation of a value that is not known when the code is generated (the string would be made from fields)")
+          case VStrLit(_) => true
+          case VInt => t.isLiteral && t.guards.isEmpty
+          case _ => false
         }
-      }.mkString
-      guarded(ATr(text, 0, Nil, VStrLit(text), isLiteral = true), ts: _*)
+      }
+      if (known) {
+        val text = ts.map { t =>
+          t.vt match {
+            case VStrLit(s) => s
+            case _ => t.lo.toString
+          }
+        }.mkString
+        guarded(ATr(text, 0, Nil, VStrLit(text), isLiteral = true), ts: _*)
+      } else {
+        val pe = ts.map { t =>
+          t.vt match {
+            case VInt if t.isLiteral && t.guards.isEmpty => (List(MLit(t.lo.toString.map(_.toInt).toList, t.lo.toString.length)), "ASCII")
+            case VInt => (List(MInt(t.code, t.lo, t.hi)), "ASCII")
+            case VStr(_) | VStrLit(_) => strParts(t)
+            case VMade(m) if m.isStr => strParts(t)
+            case other => unsupported(s"string interpolation of a value that is not a string or an integer ($other)")
+          }
+        }
+        val enc = joinEnc(pe.map(_._2), "an f-string that joins")
+        mkMade(pe.flatMap(_._1), true, enc, ts.flatMap(_.guards))
+      }
     case Ast.expr.List(elts) =>
       val bytes = elts.map {
         case Ast.expr.IntNum(n) if n >= 0 && n <= 255 => n.toInt
@@ -488,6 +627,12 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
               (if (i.hi < bytes.size) Nil else List(s"${i.atom} < ${bytes.size}"))
             int(s"Kaitai.Types.S64 ($c ($c'First + Kaitai.Types.Length (${i.code})))", 0, v.guards ++ guards, BigInt(if (bytes.isEmpty) 0 else bytes.min), BigInt(if (bytes.isEmpty) 0 else bytes.max))
           case VBytesLit(_) => unsupported("subscript of an array literal that is not a literal inside it")
+          case VMade(m) if !m.isStr =>
+            val mc = madeCode(v, "subscript of")
+            ops += "Length"
+            val len = sizeCode(m.parts, false, m.leaves.map(_.code).iterator)
+            val guards = v.guards ++ i.guards ++ (if (i.lo >= 0) Nil else List(s"${i.atom} >= 0")) ++ (if (i.hi < Made.minSize(m.parts)) Nil else List(s"${i.atom} < ($len)"))
+            int(s"Kaitai.Types.S64 ($mc.Data (Kaitai.Types.Length (${i.code}) + 1))", 0, guards, 0, 255, ub = v.usesBuffer || i.usesBuffer)
           case VBytes =>
             val bf = useBuffer()
             ops += "Length"
@@ -795,7 +940,12 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
             unsupported(s"field `$name` has `process`; its value exists only when it is asked for")
           val has = if (a.cond.ifExpr.isDefined) List(s"$thisName.${env.presenceName(provider.nowClass, a.id)}") else Nil
           a.cond.repeat match {
-            case NoRepeat => fromValue(a.dataType, s"$thisName.${env.memberName(cs, a.id)}", has)
+            case NoRepeat =>
+              val r = fromValue(a.dataType, s"$thisName.${env.memberName(cs, a.id)}", has)
+              r.vt match {
+                case VBytes | VStr(_) => r.copy(hi = sliceBound(a).map(BigInt(_)).getOrElse(r.hi), member = Some(a))
+                case _ => r
+              }
             case _ => unsupported(s"repeated field `$name` (only `.size` is supported)")
           }
         case v: ValueInstanceSpec =>
@@ -893,6 +1043,253 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     case _: SwitchType => unsupported("field whose type depends on a value, used in an expression")
     case _: ArrayType => unsupported("array in an expression (only `.size` is supported)")
     case other => unsupported(s"value of type $other")
+  }
+
+  // ------------------------------------------------------------ made values
+
+  private def normEnc(e: String): String = e.toUpperCase match {
+    case "US-ASCII" => "ASCII"
+    case x => x
+  }
+
+  /** A string: a field, a literal or a made string */
+  private def isStrish(t: ATr): Boolean = t.vt match {
+    case VStr(_) | VStrLit(_) => true
+    case VMade(m) => m.isStr
+    case _ => false
+  }
+
+  /** A string that is not a slice of the input */
+  private def isMadeOrLit(t: ATr): Boolean = t.vt match {
+    case VStrLit(_) => true
+    case VMade(m) => m.isStr
+    case _ => false
+  }
+
+  /**
+    * The encoding that parts of the given encodings have together. The parts are joined as bytes, so that is only
+    * possible where one encoding has the others as ASCII text; a mixture that needs transcoding is an error.
+    */
+  private def joinEnc(encs: Seq[String], what: String): String = {
+    val others = encs.filter(_ != "ASCII").distinct
+    if (others.size > 1)
+      unsupported(s"$what a string in ${others(0)} (or a literal with characters beyond ASCII) and a string in ${others(1)}: one would have to be converted to the encoding of the other, which the Ada backend does not do")
+    val e = others.headOption.getOrElse("ASCII")
+    if (!asciiCompatible(e) && encs.contains("ASCII"))
+      unsupported(s"$what a string in $e and text that is ASCII (a literal, the digits of a number, a string in ASCII): $e does not have ASCII as a subset, so the text would have to be converted to it, which the Ada backend does not do")
+    e
+  }
+
+  /** The most bytes that a field can have, if the description says it with a `size` that is at most TextLimit */
+  def sliceBound(a: AttrSpec): Option[Int] = {
+    val size = a.dataType match {
+      case BytesLimitType(sz, None, false, None, None) => Some(sz)
+      case StrFromBytesType(BytesLimitType(sz, None, false, None, None), _, _) => Some(sz)
+      case _ => None
+    }
+    size.flatMap { sz =>
+      try {
+        val t = new AdaTranslator(provider, env).translate(sz)
+        if ((t.vt == VInt || t.vt.isInstanceOf[VEnum]) && t.hi >= 0 && t.hi <= TextLimit) Some(t.hi.toInt) else None
+      } catch { case _: AdaUnsupported => None }
+    }
+  }
+
+  private def slicePart(t: ATr, enc: String): MSlice = {
+    val bound = if (t.hi >= 0 && t.hi <= TextLimit) Some(t.hi.toInt) else None
+    if (bound.isDefined) t.member.foreach(a => env.requireSizeBound(provider.nowClass, a))
+    MSlice(t.code, enc, bound)
+  }
+
+  /** The parts of a string and its encoding */
+  private def strParts(t: ATr): (List[MP], String) = t.vt match {
+    case VStrLit(s) => (List(MLit(encodeLiteral(s, "UTF-8"), codePoints(s).size)), if (s.forall(_ < 128)) "ASCII" else "UTF-8")
+    case VStr(enc) => val e = normEnc(enc); (List(slicePart(t, e)), e)
+    case VMade(m) if m.isStr => (m.parts, m.enc)
+    case _ => unsupported("something that is not a string where a string is made")
+  }
+
+  /** The made value of the parts, with its call if the description bounds its size */
+  private def mkMade(parts: Seq[MP], isStr: Boolean, enc: String, guards: Seq[String]): ATr = {
+    val m = Made(Made.simplify(parts.toList), isStr, enc)
+    // a condition or an integer of the parts may read the buffer as well
+    val needs = m.hasSlices || m.leaves.exists(l => l.code.contains("Buffer"))
+    val buf = if (needs) useBuffer() else ""
+    val code = if (m.bound.exists(_ <= TextLimit)) env.madeCall(m, buf) else ""
+    ATr(code, 0, dedupe(guards.toList), VMade(m), usesBuffer = needs)
+  }
+
+  /** The call that makes `v`, which an expression needs as a value of its own */
+  private def madeCode(v: ATr, what: String): String = {
+    if (v.code.isEmpty)
+      unsupported(s"$what a value that is made from fields (`+`, `.to_s`, `.reverse`, an f-string, computed bytes) and whose size the description does not bound (at most $TextLimit bytes): an expression can use it only as a value of a known size; its accessor, which writes it to an array of the caller, is generated where it is a value instance")
+    v.code
+  }
+
+  /**
+    * The number of characters of a string (the number of bytes of bytes) that the parts make, as an S64 expression, with
+    * the codes of the leaves taken from `names`
+    */
+  def sizeCode(parts: List[MP], isStr: Boolean, names: Iterator[String]): String = {    def sum(ps: List[MP]): String = if (ps.isEmpty) "0" else ps.map(part).mkString(" + ")
+    def part(p: MP): String = p match {
+      case MLit(b, c) => (if (isStr) c else b.size).toString
+      case MSlice(_, enc, _) =>
+        val c = names.next()
+        val e = env.encodingName(enc, Nil)
+        if (!isStr || e == "Kaitai.Strings.Single_Byte" || e == "Kaitai.Strings.US_ASCII") s"Kaitai.Types.S64 (Kaitai.Types.Size ($c))"
+        else if (AdaTranslator.MultiByte.contains(enc)) unsupported(s"`.length` of a string in $enc, whose characters the library cannot count")
+        else s"Kaitai.Types.S64 (Kaitai.Strings.Character_Count (${useBuffer()}, $c, $e))"
+      case MInt(_, _, _) => s"Kaitai.Types.S64 (Kaitai.Composing.Decimal_Size (${names.next()}))"
+      case MByte(_, _, _) => names.next(); "1"
+      case MRev(ps, _) => s"(${sum(ps)})"
+      case MCond(_, a, b) =>
+        val c = names.next()
+        val x = sum(a)
+        val y = sum(b)
+        s"(if $c then $x else $y)"
+    }
+    val r = sum(parts)
+    if (r.contains("S64")) ops += "S64"
+    r
+  }
+
+  /** `.length`, `[i]`, `.first`, ... of a made value */
+  private def madeAttribute(v: ATr, m: Made, attr: String): ATr = {
+    def size: String = sizeCode(m.parts, m.isStr, m.leaves.map(_.code).iterator)
+    def bytes: String = sizeCode(m.parts, false, m.leaves.map(_.code).iterator)
+    val ub = v.usesBuffer
+    attr match {
+      case "length" | "size" if !m.isStr || attr == "length" =>
+        madeCode(v, s"`.$attr` of")
+        int(s"($size)", 0, v.guards, 0, m.bound.get, ub = ub)
+      case "first" | "last" | "min" | "max" if !m.isStr =>
+        val mc = madeCode(v, s"`.$attr` of")
+        val fn = attr match { case "first" => "First_Byte"; case "last" => "Last_Byte"; case "min" => "Min_Byte"; case _ => "Max_Byte" }
+        int(s"Kaitai.Types.S64 (Kaitai.Texts.$fn ($mc))", 0, v.guards ++ (if (Made.minSize(m.parts) > 0) Nil else List(s"($bytes) > 0")), 0, 255, ub = ub)
+      case "reverse" if m.isStr =>
+        mkMade(List(MRev(m.parts, reverseBytewise(m.enc))), true, m.enc, v.guards)
+      case "to_i" if m.isStr =>
+        val mc = madeCode(v, "`.to_i` of")
+        byteWise(m.enc, "`.to_i`")
+        int(s"Kaitai.Texts.To_Integer ($mc, 10)", 0, v.guards ++ List(s"Kaitai.Texts.To_Integer_OK ($mc, 10)"), S64Min, S64Max, ub = ub)
+      case _ => unsupported(s"`.$attr` of ${if (m.isStr) "a string" else "bytes"} that is made from fields")
+    }
+  }
+
+  /** `.reverse` by characters for ASCII and UTF-8, by bytes for an encoding of one byte per character, else not */
+  private def reverseBytewise(enc: String): Boolean = {
+    val e = normEnc(enc)
+    if (e == "ASCII" || e == "UTF-8") false
+    else if (singleByteAscii(e)) true
+    else unsupported(s"`.reverse` of a string in $enc: only strings in ASCII, UTF-8 and the encodings of one byte per character that include ASCII are reversed (by characters in UTF-8, by bytes in the others)")
+  }
+
+  /** The strings of the same encoding or of encodings that include each other as ASCII are compared as bytes */
+  private def compatEnc(a: String, b: String): Unit = {
+    val ok = a == b || (a == "ASCII" && asciiCompatible(b)) || (b == "ASCII" && asciiCompatible(a)) ||
+      (AdaTranslator.AsciiOrUtf8.contains(a) && AdaTranslator.AsciiOrUtf8.contains(b))
+    if (!ok) unsupported(s"comparison of a string in $a with a string in $b")
+  }
+
+  /** A comparison where one operand, or both, is a value that is made from fields */
+  private def madeCompare(op: Ast.cmpop, l: ATr, r: ATr): ATr = {
+    def flip(o: Ast.cmpop): Ast.cmpop = o match {
+      case Ast.cmpop.Lt => Ast.cmpop.Gt
+      case Ast.cmpop.LtE => Ast.cmpop.GtE
+      case Ast.cmpop.Gt => Ast.cmpop.Lt
+      case Ast.cmpop.GtE => Ast.cmpop.LtE
+      case x => x
+    }
+    val (mt, other, o2) = if (l.vt.isInstanceOf[VMade]) (l, r, op) else (r, l, flip(op))
+    val VMade(mm) = mt.vt
+    val isEq = o2 == Ast.cmpop.Eq || o2 == Ast.cmpop.NotEq
+    val mc = madeCode(mt, "comparison of")
+    val g = l.guards ++ r.guards
+    val madeUb = mt.usesBuffer
+    var ub = l.usesBuffer || r.usesBuffer || madeUb
+    def qual(a: String): String = if (a.startsWith("(")) s"Kaitai.Types.Bytes'$a" else a
+    def order: String = {
+      ops += "Byte_Arrays.Order"
+      o2 match {
+        case Ast.cmpop.Lt => "= Kaitai.Byte_Arrays.Less"
+        case Ast.cmpop.LtE => "/= Kaitai.Byte_Arrays.Greater"
+        case Ast.cmpop.Gt => "= Kaitai.Byte_Arrays.Greater"
+        case _ => "/= Kaitai.Byte_Arrays.Less"
+      }
+    }
+    def result(eq: String, cmp: String): ATr =
+      if (isEq) ATr(if (o2 == Ast.cmpop.NotEq) s"not $eq" else eq, 2, dedupe(g), VBool, usesBuffer = ub)
+      else ATr(s"$cmp $order", 2, dedupe(g), VBool, usesBuffer = ub)
+    def ordered(e: String): Unit = if (!isEq) orderable(e)
+    // `a + b == c` of literals and slices is compared piece by piece, where the made value is not made: a quarter of the instructions
+    // and half the code of making it in a Text and comparing that (docs/codegen.md, Made bytes and strings)
+    def pieces: Option[ATr] = {
+      val plain = mm.parts.forall { case _: MLit => true; case _: MSlice => true; case _ => false }
+      if (!isEq || !plain || !(other.vt == VBytes || other.vt.isInstanceOf[VStr])) None
+      else {
+        other.vt match { case VStr(e2) => compatEnc(mm.enc, normEnc(e2)); case _ => }
+        val b = useBuffer()
+        ub = true
+        ops += "Length"
+        ops += "S64"
+        val names = mm.leaves.map(_.code).iterator
+        val total = sizeCode(mm.parts, false, mm.leaves.map(_.code).iterator)
+        var cum = List[String]()
+        val checks = mm.parts.flatMap { p =>
+          val (piece, size) = p match {
+            case MLit(bs, _) => (if (bs.isEmpty) None else Some(s"Kaitai.Types.Bytes'${aggregate(bs)}"), bs.size.toString)
+            case MSlice(_, _, _) =>
+              val c = names.next()
+              (Some(s"$b ($c.First .. $c.Last)"), s"Kaitai.Types.S64 (Kaitai.Types.Size ($c))")
+            case _ => (None, "0")
+          }
+          val off = if (cum.isEmpty) "0" else s"Kaitai.Types.Length (${cum.mkString(" + ")})"
+          cum = cum ++ List(size)
+          piece.map(x => s"Kaitai.Byte_Arrays.Equal_At ($b, ${other.atom}, $off, $x)")
+        }
+        val all = (s"Kaitai.Types.S64 (Kaitai.Types.Size (${other.atom})) = ($total)" :: checks).mkString(" and then ")
+        Some(ATr(if (o2 == Ast.cmpop.NotEq) s"not ($all)" else s"($all)", 2, dedupe(g), VBool, usesBuffer = true))
+      }
+    }
+    pieces.foreach(r => return r)
+    if (mm.isStr) {
+      other.vt match {
+        case VStr(e2) =>
+          val e = normEnc(e2)
+          compatEnc(mm.enc, e)
+          ordered(mm.enc); ordered(e)
+          val b = useBuffer()
+          ub = true
+          result(s"Kaitai.Texts.Equal ($mc, $b, ${other.code})", s"Kaitai.Texts.Compare ($mc, $b, ${other.code})")
+        case VStrLit(lit) =>
+          ordered(mm.enc)
+          val bytes = encodeLiteral(lit, if (mm.enc == "ASCII") "UTF-8" else mm.enc)
+          val wide = mm.enc.startsWith("UTF-16") || mm.enc.startsWith("UTF-32")
+          val eq =
+            if (!wide && lit.forall(c => c >= 32 && c <= 126)) s"Kaitai.Texts.Equal_Literal ($mc, \"${lit.replace("\"", "\"\"")}\")"
+            else s"Kaitai.Texts.Equal ($mc, ${qual(aggregate(bytes))})"
+          result(eq, s"Kaitai.Texts.Compare ($mc, ${qual(aggregate(bytes))})")
+        case VMade(m2) if m2.isStr =>
+          compatEnc(mm.enc, m2.enc)
+          ordered(mm.enc); ordered(m2.enc)
+          val oc = madeCode(other, "comparison of")
+          result(s"Kaitai.Texts.\"=\" ($mc, $oc)", s"Kaitai.Texts.Compare ($mc, $oc)")
+        case _ => unsupported(s"comparison of a string with ${other.vt}")
+      }
+    } else {
+      other.vt match {
+        case VBytes =>
+          val b = useBuffer()
+          ub = true
+          result(s"Kaitai.Texts.Equal ($mc, $b, ${other.code})", s"Kaitai.Texts.Compare ($mc, $b, ${other.code})")
+        case VBytesLit(_) =>
+          result(s"Kaitai.Texts.Equal ($mc, ${qual(other.code)})", s"Kaitai.Texts.Compare ($mc, ${qual(other.code)})")
+        case VMade(m2) if !m2.isStr =>
+          val oc = madeCode(other, "comparison of")
+          result(s"Kaitai.Texts.\"=\" ($mc, $oc)", s"Kaitai.Texts.Compare ($mc, $oc)")
+        case _ => unsupported(s"comparison of bytes with ${other.vt}")
+      }
+    }
   }
 
   // ------------------------------------------------------------ attributes
@@ -993,9 +1390,14 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
               case _ => unsupported(s"`.$attr` of bytes")
             }
         }
+      case VMade(m) => madeAttribute(v, m, attr)
       case VStr(enc) =>
         val b = useBuffer()
         attr match {
+          case "reverse" =>
+            val e = normEnc(enc)
+            val (ps, _) = strParts(v)
+            mkMade(List(MRev(ps, reverseBytewise(e))), true, e, v.guards)
           case "length" =>
             if (AdaTranslator.MultiByte.contains(enc.toUpperCase))
               unsupported(s"`.length` of a string in $enc, whose characters the library cannot count")
@@ -1023,10 +1425,14 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         }
       case VInt | VEnum(_) =>
         attr match {
-          case "to_i" => v
+          // the number of an enumeration value is an integer: `x.to_i.to_s`
+          case "to_i" => if (v.vt == VInt) v else v.copy(vt = VInt)
           case "to_s" if v.vt == VInt && v.isLiteral && v.guards.isEmpty =>
             val r = v.lo.toString
             ATr(r, 0, Nil, VStrLit(r), isLiteral = true)
+          case "to_s" if v.vt == VInt =>
+            mkMade(List(MInt(v.code, v.lo, v.hi)), true, "ASCII", v.guards)
+          case "to_s" => unsupported("`.to_s` of a value of an enumeration, which is the name of its label; the number is `.to_i.to_s`")
           case _ => unsupported(s"`.$attr` of an integer")
         }
       case VFloat =>
@@ -1127,6 +1533,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         case VStr(enc) =>
           byteWise(enc, "`.to_i`")
           toInteger(v, translate(args.head))
+        case VMade(m) if m.isStr =>
+          byteWise(m.enc, "`.to_i`")
+          val b = translate(args.head)
+          val mc = madeCode(v, "`.to_i` of")
+          int(s"Kaitai.Texts.To_Integer ($mc, ${b.code})", 0, v.guards ++ b.guards ++ List(s"Kaitai.Texts.To_Integer_OK ($mc, ${b.code})"), S64Min, S64Max, ub = v.usesBuffer)
         case VStrLit(lit) =>
           val b = translate(args.head)
           if (!b.isLiteral || b.lo < 2 || b.lo > 36)
@@ -1157,6 +1568,27 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         case _ => unsupported(s"`to_s` of constant bytes in the encoding $enc (only ASCII, UTF-8 and ISO-8859-1 are decoded here)")
       }
       guarded(ATr(text, 0, Nil, VStrLit(text), isLiteral = true), ov)
+    case Ast.expr.Attribute(obj, Ast.identifier("to_s")) if args.size == 1 && (translate(obj).vt match { case VMade(m) => !m.isStr; case _ => false }) =>
+      // bytes that are made from integers, as a string: every byte must be a character of the encoding
+      val ov = translate(obj)
+      val VMade(m) = ov.vt
+      val enc = translate(args.head).vt match {
+        case VStrLit(e) => e
+        case _ => unsupported("`to_s` with an encoding that is not a literal")
+      }
+      val e = normEnc(enc)
+      val latin1 = Set("ISO-8859-1", "ISO8859-1", "LATIN1", "ISO_8859-1")
+      if (e != "ASCII" && e != "UTF-8" && !latin1.contains(e))
+        unsupported(s"`to_s` of bytes that are made from integers in the encoding $enc (only ASCII, UTF-8 and ISO-8859-1 are decoded here)")
+      var guards = List[String]()
+      m.parts.foreach {
+        case MLit(b, _) => if (e != "ISO-8859-1" && b.exists(_ > 127)) unsupported(s"`to_s` of bytes with a byte above 127 in the encoding $enc, in which they are no string")
+        case MByte(c, _, hi) => if (e != "ISO-8859-1" && hi > 127) guards = guards ++ List(s"$c <= 127")
+        case _ => unsupported("`to_s` of bytes that are made from something but integers")
+      }
+      val res = mkMade(m.parts, true, if (e == "ISO-8859-1" || latin1.contains(e)) "ISO-8859-1" else "ASCII", ov.guards ++ guards)
+      // a byte of ISO-8859-1 above 127 is not ASCII: the encoding of the result tells it
+      res
     case Ast.expr.Attribute(_, Ast.identifier(m)) => unsupported(s"method `$m`")
     case _ => unsupported("call")
   }
@@ -1195,8 +1627,19 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       case _: BytesType =>
         v match {
           case Ast.expr.List(elts) if elts.exists { case Ast.expr.IntNum(n) => n < 0 || n > 255; case _ => true } =>
-            unsupported(s"cast to `$shown` of a list whose elements are not literal bytes: the bytes would be made by the expression, " +
-              "and bytes here are always a slice of the buffer, which the expression cannot make")
+            // bytes that the expression makes from integers
+            val ts = elts.map(translate)
+            val parts = ts.map { t =>
+              t.vt match {
+                case VInt | VEnum(_) =>
+                  if (t.isLiteral && t.guards.isEmpty && t.lo >= 0 && t.lo <= 255) MLit(List(t.lo.toInt), 1)
+                  else MByte(t.code, t.lo, t.hi)
+                case _ => unsupported(s"cast to `$shown` of a list with an element that is not an integer")
+              }
+            }
+            val range = ts.flatMap(t => if (t.isLiteral && t.lo >= 0 && t.lo <= 255 && t.guards.isEmpty) Nil
+              else if (t.lo >= 0 && t.hi <= 255) Nil else List(s"${t.atom} in 0 .. 255"))
+            return mkMade(parts, false, "", ts.flatMap(_.guards) ++ range)
           case _ =>
         }
         val t = translate(v)
@@ -1352,8 +1795,12 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     (l.vt, r.vt) match {
       case (VStrLit(a), VStrLit(b)) if op == Ast.operator.Add =>
         return guarded(ATr(a + b, 0, Nil, VStrLit(a + b), isLiteral = true), l, r)
-      case (VStr(_) | VStrLit(_), _) | (_, VStr(_) | VStrLit(_)) =>
-        unsupported("string concatenation of a string that is not known when the code is generated (the string would be made from fields)")
+      case _ if op == Ast.operator.Add && isStrish(l) && isStrish(r) =>
+        val (pl, el) = strParts(l)
+        val (pr, er) = strParts(r)
+        return mkMade(pl ++ pr, true, joinEnc(List(el, er), "`+` of"), l.guards ++ r.guards)
+      case (VStr(_) | VStrLit(_) | VMade(_), _) | (_, VStr(_) | VStrLit(_) | VMade(_)) =>
+        unsupported("string concatenation with something that is not a string, or an operator on a string that is not `+`")
       case _ =>
     }
     if (l.vt == VFloat || r.vt == VFloat) return floatBin(op, l, r)
@@ -1416,9 +1863,16 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
           if (l.lo >= 0 && r.lo >= 0 && r.hi <= 63 && l.hi << r.hi.toInt <= S64Max) (BigInt(0), l.hi << r.hi.toInt)
           else (S64Min, S64Max)
         int(s"Kaitai.Arithmetic.Bit_Shift_Left (${l.code}, ${r.code})", 0, g ++ guard, lo, hi, ub)
+      case Ast.operator.RShift if l.lo >= 0 && r.lo == r.hi && r.lo >= 0 && r.lo <= 62 =>
+        // The quotient by a power of two, which the provers know and which gives the range of the result
+        val factor = BigInt(1) << r.lo.toInt
+        int(s"Kaitai.Arithmetic.Divide (${l.code}, $factor)", 0, g, l.lo >> r.lo.toInt, l.hi >> r.lo.toInt, ub)
       case Ast.operator.RShift =>
         val guard = if (r.lo >= 0 && r.hi <= 63) Nil else List(s"Kaitai.Arithmetic.Shift_OK (${r.code})")
-        val (lo, hi) = if (l.lo >= 0) (BigInt(0), l.hi) else (S64Min, S64Max)
+        val (lo, hi) =
+          if (l.lo >= 0 && r.lo >= 0 && r.hi <= 63) (l.lo >> r.hi.toInt, l.hi >> r.lo.toInt)
+          else if (l.lo >= 0) (BigInt(0), l.hi)
+          else (S64Min, S64Max)
         int(s"Kaitai.Arithmetic.Bit_Shift_Right (${l.code}, ${r.code})", 0, g ++ guard, lo, hi, ub)
       case Ast.operator.BitAnd =>
         val (lo, hi) =
@@ -1542,6 +1996,7 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         ATr(s"${wrapOp(l, 1)} $opStr ${wrapOp(r, 1)}", 2, dedupe(g), VBool, usesBuffer = ub)
       case (VBool, VBool) =>
         ATr(s"${wrapOp(l, 1)} $opStr ${wrapOp(r, 1)}", 2, dedupe(g), VBool, usesBuffer = ub)
+      case (VMade(_), _) | (_, VMade(_)) => madeCompare(op, l, r)
       case (VStr(enc), VStrLit(s)) if isEq =>
         ATr(negate(strLiteral(l, s, enc)), 2, dedupe(g), VBool, usesBuffer = true)
       case (VStrLit(s), VStr(enc)) if isEq =>
@@ -1774,7 +2229,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   private def translateIf(c: ATr, a: ATr, b: ATr): ATr = {
     if (c.vt != VBool) unsupported("conditional on something that is not a boolean")
     // a condition that is a literal chooses the branch
-    val simple = (a.vt, b.vt) match { case ((VInt | VEnum(_) | VBool), (VInt | VEnum(_) | VBool)) => true; case _ => false }
+    val simple = (a.vt, b.vt) match {
+      case ((VInt | VEnum(_) | VBool), (VInt | VEnum(_) | VBool)) => true
+      case _ => isMadeOrLit(a) && isMadeOrLit(b)
+    }
     if (c.isLiteral && simple)
       return (if (c.code == "True") a else b)
     if ((a.vt == VFloat) != (b.vt == VFloat) && isNumber(a.vt) && isNumber(b.vt)) {
@@ -1803,7 +2261,17 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
         ATr(s"(if $cond then ${a.code} else ${b.code})", 0, guards, VBool, usesBuffer = ub)
       case (VFloat, VFloat) =>
         flt(s"(if $cond then ${a.code} else ${b.code})", 0, guards, math.max(a.mag, b.mag), ub)
-      case _ => unsupported("conditional expression that is not an integer or a boolean")
+      case _ if isMadeOrLit(a) && isMadeOrLit(b) =>
+        // a string of the parts of one or of the other, chosen when it is made
+        val (pa, ea) = strParts(a)
+        val (pb, eb) = strParts(b)
+        mkMade(List(MCond(c.code, pa, pb)), true, joinEnc(List(ea, eb), "a conditional expression between"), guards)
+      case _ =>
+        val bytesish = (x: ATr) => x.vt match { case VBytes | VStr(_) | VBytesLit(_) | VStrLit(_) | VMade(_) => true; case _ => false }
+        if (bytesish(a) && bytesish(b))
+          unsupported("conditional expression that is not an integer or a boolean: a choice between a slice of the input and another bytes or string " +
+            "value (a constant or a made value) would need a value that is a slice at one time and made at another, which is not generated")
+        unsupported("conditional expression that is not an integer or a boolean")
     }
   }
 }

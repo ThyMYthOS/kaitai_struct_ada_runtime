@@ -8,7 +8,8 @@
 # the program that parses nothing is subtracted, which leaves the cost of
 # parsing.  The counts are exact and repeatable.
 #
-# Needs Alire and Renode; see ../../scripts/renode-run.sh.
+# Needs Alire and Renode; see ../../scripts/renode-run.sh, which also measures the use of the stack of every program;
+# at the end the script prints the deepest use and fails if a program left less than the reserve.
 set -eu
 
 RECORDS=1000   # Target_Data.Records
@@ -39,7 +40,10 @@ ADS
 }
 
 param_dir=$(mktemp -d)
-trap 'rm -rf "$param_dir"' EXIT
+STACK_LOG=$(mktemp)
+export STACK_LOG
+trap 'rm -rf "$param_dir" "$STACK_LOG"' EXIT
+status=0
 
 echo "== stream designs on STM32F4: instructions per 15-byte record, checksum"
 for rts in "${@:-light-stm32f4}"; do
@@ -112,5 +116,9 @@ for rts in "${@:-light-stm32f4}"; do
          awk -v name=$variant -v total="$1" -v base="$base" -v n=$RECORDS -v sum="$2" \
             'BEGIN { printf "%-26s%10.1f   %s\n", name, (total - base) / n, sum }'
       done
+      # what renode-run.sh measured for the programs of this run-time library and mode
+      ../../scripts/stack-report.sh "$STACK_LOG" "$rts, $mode, " || status=1
+      : >"$STACK_LOG"
    done
 done
+exit $status

@@ -7,14 +7,17 @@
 # A program is built for every variant, because the program has neither arguments nor a console to read them from:
 # the variant is a package of constants (cfg/instance_config.ads), which this script writes and restores.  The
 # program that only generates the input of the layout is subtracted.
-# Needs Alire and Renode; see ../../scripts/renode-run.sh.
+# Needs Alire and Renode; see ../../scripts/renode-run.sh, which also measures the use of the stack of every program;
+# at the end the script prints the deepest use and fails if a program left less than the reserve.
 set -eu
 
 rts=${1:-light-stm32f4}
 RECORDS=100   # Instance_Config.Records
 cd "$(dirname "$0")"
 cp cfg/instance_config.ads cfg/instance_config.ads.orig
-trap 'mv cfg/instance_config.ads.orig cfg/instance_config.ads' EXIT
+STACK_LOG=$(mktemp)
+export STACK_LOG
+trap 'mv cfg/instance_config.ads.orig cfg/instance_config.ads; rm -f "$STACK_LOG"' EXIT
 
 # write_config <variant> <run>
 write_config() {
@@ -56,3 +59,4 @@ done
 echo "== size of the value in bits"
 build target_instance_sizes.adb
 ../../scripts/renode-run.sh "bin/$rts/proven/target_instance_sizes" | grep '^SIZE'
+../../scripts/stack-report.sh "$STACK_LOG" "$rts, "

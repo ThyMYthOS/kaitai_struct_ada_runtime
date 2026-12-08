@@ -151,8 +151,15 @@ project Kaitai_Bench_Target is
       for Default_Switches ("Ada") use Switches;
    end Compiler;
 
+   --  Size of the stack of the environment task in bytes.  The default of both run-time libraries is 4 KiB, which is
+   --  too little for two programs: target_instance holds its input of 100 records of 68 bytes on the stack, and
+   --  target_repeat one of 24 bytes per element and up to 1000 elements.  With 4 KiB they wrote below the stack
+   --  without a report.  scripts/renode-run.sh measures the use of every program and fails if less than 2 KiB are
+   --  left; the deepest program (target_repeat with 1000 elements) needs about 24.7 KiB.
+   Stack_Size := external ("STACK_SIZE", "0x8000");
+
    package Linker is
-      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments");
+      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments", "-Wl,--defsym=__stack_size=" & Stack_Size);
    end Linker;
 
    package Format renames Kaitai_Style.Format;

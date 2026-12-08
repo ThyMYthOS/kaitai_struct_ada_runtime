@@ -8,13 +8,16 @@
 # A program is built for every combination of variant and number of elements, because the program has neither
 # arguments nor a console to read them from: the combination is a package of constants (cfg/repeat_config.ads),
 # which this script writes and restores.  The program that only generates the input of the layout is subtracted.
-# Needs Alire and Renode; see ../../scripts/renode-run.sh.
+# Needs Alire and Renode; see ../../scripts/renode-run.sh, which also measures the use of the stack of every program;
+# at the end the script prints the deepest use and fails if a program left less than the reserve.
 set -eu
 
 rts=${1:-light-stm32f4}
 cd "$(dirname "$0")"
 cp cfg/repeat_config.ads cfg/repeat_config.ads.orig
-trap 'mv cfg/repeat_config.ads.orig cfg/repeat_config.ads' EXIT
+STACK_LOG=$(mktemp)
+export STACK_LOG
+trap 'mv cfg/repeat_config.ads.orig cfg/repeat_config.ads; rm -f "$STACK_LOG"' EXIT
 
 # write_config <variant> <elements> <run>
 write_config() {
@@ -76,3 +79,4 @@ fi
 for n in 500 1000; do
    measure Index_Worst "$n" 4
 done
+../../scripts/stack-report.sh "$STACK_LOG" "$rts, "

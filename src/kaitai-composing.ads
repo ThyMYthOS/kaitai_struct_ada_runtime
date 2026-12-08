@@ -1,7 +1,8 @@
 --  What generated code needs to make a byte array or a string that the input does not hold: the decimal form of an
 --  integer (`.to_s`), the concatenation of strings and byte arrays (`+`, f-strings, computed arrays) and the
---  reverse of a string (`.reverse`).  A made value is written piece by piece to an array of the caller, Work.  The
---  part of Work that has been written is Work (Work'First .. Last), and every operation appends after Last.
+--  reverse of a string (`.reverse`) and a part of one (`.substring`).  A made value is written piece by piece to an
+--  array of the caller, Work.  The part of Work that has been written is Work (Work'First .. Last), and every
+--  operation appends after Last.
 --
 --  The cursor Last and the flag OK are the state of the sequence of appends of one value.  OK is sticky: an
 --  operation that finds it False does nothing, so that generated code is a flat list of appends followed by one test
@@ -16,6 +17,7 @@
 --  The operations write in place.  Formatting an integer with Kaitai.Strings.Put_Integer and appending the result
 --  costs about 40 percent more instructions than Append_Integer.
 
+with Kaitai.Strings;
 with Kaitai.Types; use Kaitai.Types;
 
 package Kaitai.Composing
@@ -275,5 +277,28 @@ is
        (for all I in Work'Range => (if I not in Item.First .. Item.Last then Work (I) = Work'Old (I)))
        and then (if (for all I in Item.First .. Item.Last => Work'Old (I) < 128)
                  then (for all I in Item.First .. Item.Last => Work (I) = Work'Old (Item.First + (Item.Last - I))));
+
+   --  Keep the characters of Work (Start + 1 .. Last) that `substring (From, To)` of the expression language selects
+   --  (Kaitai.Strings.Substring, in Enc) and nothing else of them: they move to Start + 1, and Last becomes the end of
+   --  what is kept.  This is the substring of a value that is made, after its parts have been appended.  The bytes up
+   --  to Start do not change, and what Work holds behind the new Last is of no use.
+   procedure Keep_Substring
+     (Work : in out Bytes; Last : in out Length; Start : Length; From, To : S64; Enc : Kaitai.Strings.Encoding)
+   with
+     Pre  =>
+       Is_Cursor (Work, Last)
+       and then Start in Work'First - 1 .. Last
+       and then Enc in Kaitai.Strings.US_ASCII | Kaitai.Strings.Single_Byte | Kaitai.Strings.UTF_8,
+     Post =>
+       Is_Cursor (Work, Last)
+       and then Last in Start .. Last'Old
+       and then (for all I in Work'First .. Start => Work (I) = Work'Old (I))
+       and then Last - Start
+                = Size (Kaitai.Strings.Substring (Work'Old, (First => Start + 1, Last => Last'Old), From, To, Enc))
+       and then (for all I in 1 .. Last - Start =>
+                   Work (Start + I)
+                   = Work'Old
+                       (Kaitai.Strings.Substring (Work'Old, (First => Start + 1, Last => Last'Old), From, To, Enc).First
+                        + (I - 1)));
 
 end Kaitai.Composing;

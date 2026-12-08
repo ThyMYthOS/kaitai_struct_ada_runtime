@@ -448,6 +448,48 @@ package body Composing_Tests is
          Check (Tested = 1 + 6 + 36 + 216 + 1296 + 7776, "all strings are tested");
          Check (Failed = 0, "malformed UTF-8 is reversed in units and no byte is lost");
       end;
+      Group ("Composing.Keep_Substring");
+      declare
+         --  "[" followed by "a", e acute, euro sign, a character of 4 bytes and "z": characters of 1, 2, 3 and 4 bytes
+         Whole : constant Bytes :=
+           (16#5B#, 16#61#, 16#C3#, 16#A9#, 16#E2#, 16#82#, 16#AC#, 16#F0#, 16#9F#, 16#98#, 16#80#, 16#7A#);
+         Work  : Bytes (1 .. 14);
+         Last  : Count;
+
+         procedure Keep (From, To : S64; Enc : Kaitai.Strings.Encoding; Expected : Bytes; What : String) is
+         begin
+            Work := (others => 16#EE#);
+            Work (1 .. Whole'Length) := Whole;
+            Last := Whole'Length;
+            Keep_Substring (Work, Last, 1, From, To, Enc);
+            Check
+              (Last = 1 + Expected'Length
+               and then Work (1) = 16#5B#
+               and then Work (2 .. Last) = Expected
+               and then Work (Whole'Length + 1 .. 14) = (Whole'Length + 1 .. 14 => 16#EE#),
+               What);
+         end Keep;
+
+      begin
+         Keep (0, 5, Kaitai.Strings.UTF_8, Whole (2 .. 12), "all of it");
+         Keep (1, 3, Kaitai.Strings.UTF_8, (16#C3#, 16#A9#, 16#E2#, 16#82#, 16#AC#), "two characters in the middle");
+         Keep (3, 4, Kaitai.Strings.UTF_8, (16#F0#, 16#9F#, 16#98#, 16#80#), "the four-byte character");
+         Keep (-2, 100, Kaitai.Strings.UTF_8, (16#F0#, 16#9F#, 16#98#, 16#80#, 16#7A#), "from the end");
+         Keep (4, 2, Kaitai.Strings.UTF_8, (1 .. 0 => 0), "to before from");
+         Keep (2, 2, Kaitai.Strings.UTF_8, (1 .. 0 => 0), "from equal to");
+         Keep (9, 12, Kaitai.Strings.UTF_8, (1 .. 0 => 0), "beyond the end");
+         Keep (1, 3, Kaitai.Strings.Single_Byte, (16#C3#, 16#A9#), "one byte per character");
+         Keep (-3, 20, Kaitai.Strings.US_ASCII, Whole (10 .. 12), "ASCII from the end");
+         Keep (0, 0, Kaitai.Strings.UTF_8, (1 .. 0 => 0), "nothing");
+         Last := 0;
+         Work := (others => 16#EE#);
+         Keep_Substring (Work, Last, 0, 0, 3, Kaitai.Strings.UTF_8);
+         Check (Last = 0, "nothing made yet");
+         Last := 3;
+         Work (1 .. 3) := (16#61#, 16#62#, 16#63#);
+         Keep_Substring (Work, Last, 3, 1, 2, Kaitai.Strings.UTF_8);
+         Check (Last = 3 and then Work (1 .. 3) = (16#61#, 16#62#, 16#63#), "start at the end: nothing to keep");
+      end;
    end Run;
 
 end Composing_Tests;

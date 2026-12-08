@@ -241,4 +241,22 @@ is
       end;
    end Reverse_Characters;
 
+   procedure Keep_Substring
+     (Work : in out Bytes; Last : in out Length; Start : Length; From, To : S64; Enc : Kaitai.Strings.Encoding)
+   is
+      Old   : constant Bytes (Work'Range) := Work
+      with Ghost;
+      Item  : constant Slice := (First => Start + 1, Last => Last);
+      Part  : constant Slice := Kaitai.Strings.Substring (Work, Item, From, To, Enc);
+      Count : constant Length := Size (Part);
+   begin
+      for J in 1 .. Count loop
+         pragma Loop_Invariant (for all I in Work'First .. Start => Work (I) = Old (I));
+         pragma Loop_Invariant (for all I in 1 .. J - 1 => Work (Start + I) = Old (Part.First + (I - 1)));
+         pragma Loop_Invariant (for all I in Start + J .. Work'Last => Work (I) = Old (I));
+         Work (Start + J) := Work (Part.First + (J - 1));
+      end loop;
+      Last := Start + Count;
+   end Keep_Substring;
+
 end Kaitai.Composing;

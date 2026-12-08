@@ -1141,6 +1141,128 @@ package body Strings_Tests is
       Check (Max_UTF_8_Size ((First => 1, Last => Count'Last - 1), UTF_16LE) = Count'Last, "saturates, UTF-16");
    end Test_To_UTF_8;
 
+   --  Substring of Data, which is the string Item = (First => Data'First + 3, ...) between three bytes in front and
+   --  behind it that are not part of it, for every pair of bounds that matters.  Starts holds the distance from the
+   --  start of the string to each character and, last, the size of the string.  The expected part is what Python's
+   --  s[From:To] gives, worked out here from the characters: a negative bound counts from the end and is cut at 0,
+   --  a bound beyond the end is the end, and the part is empty if To is not after From.
+   type Starts_Array is array (Positive range <>) of Count;
+
+   procedure Check_Substring (Enc : Encoding; Content : Bytes; Starts : Starts_Array; What : String) is
+      N      : constant S64 := S64 (Starts'Length - 1);
+      Data   : Bytes (1 .. Content'Length + 6) := (others => 16#41#);
+      Item   : constant Slice := (First => 4, Last => 3 + Content'Length);
+      Failed : Natural := 0;
+
+      function Norm (Offset : S64) return Count
+      is (Count (if Offset < 0 then S64'Max (Offset + N, 0) else S64'Min (Offset, N)));
+   begin
+      Data (4 .. 3 + Content'Length) := Content;
+      for From in -N - 3 .. N + 3 loop
+         for To in -N - 3 .. N + 3 loop
+            declare
+               A      : constant Count := Norm (From);
+               B      : constant Count := Norm (To);
+               Result : constant Slice := Substring (Data, Item, From, To, Enc);
+               Size_E : constant Count := (if B > A then Starts (Positive (B + 1)) - Starts (Positive (A + 1)) else 0);
+            begin
+               if Size (Result) /= Size_E
+                 or else Result.First < Item.First
+                 or else Result.Last > Item.Last
+                 or else (Size_E > 0 and then Result.First /= Item.First + Starts (Positive (A + 1)))
+                 or else (Size_E > 0
+                          and then Data (Result.First .. Result.Last)
+                                   /= Data
+                                        (Item.First
+                                         + Starts (Positive (A + 1))
+                                         .. Item.First + Starts (Positive (B + 1)) - 1))
+               then
+                  Failed := Failed + 1;
+               end if;
+               if Size_E > 0 and then Enc = UTF_8 and then Character_Count (Data, Result, UTF_8) /= Count (B - A) then
+                  Failed := Failed + 1;
+               end if;
+            end;
+         end loop;
+      end loop;
+      Check (Failed = 0, What);
+   end Check_Substring;
+
+   procedure Test_Substring is
+   begin
+      Group ("Strings.Substring");
+      Check_Substring
+        (US_ASCII, (48, 49, 50, 51, 52, 53, 54, 55, 56, 57), (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "ASCII, every bound");
+      Check_Substring (US_ASCII, (1 .. 0 => 0), (1 => 0), "ASCII, empty");
+      Check_Substring (US_ASCII, (1 => 48), (0, 1), "ASCII, one character");
+      Check_Substring
+        (Single_Byte, (16#E9#, 16#FF#, 16#00#, 16#80#, 16#41#), (0, 1, 2, 3, 4, 5), "Single_Byte, every bound");
+      Check_Substring (UTF_8, (1 .. 0 => 0), (1 => 0), "UTF-8, empty");
+      Check_Substring (UTF_8, (1 => 16#41#), (0, 1), "UTF-8, one character");
+      Check_Substring
+        (UTF_8,
+         (16#41#, 16#C3#, 16#A9#, 16#E2#, 16#82#, 16#AC#, 16#F0#, 16#9F#, 16#98#, 16#80#, 16#5A#),
+         (0, 1, 3, 6, 10, 11),
+         "UTF-8 with characters of 1, 2, 3 and 4 bytes, every bound");
+      Check_Substring
+        (UTF_8,
+         (16#F0#, 16#9F#, 16#98#, 16#80#, 16#F0#, 16#9F#, 16#98#, 16#81#, 16#E2#, 16#82#, 16#AC#, 16#C3#, 16#A9#),
+         (0, 4, 8, 11, 13),
+         "UTF-8, the long characters first");
+      Check_Substring
+        (UTF_8, (16#C3#, 16#A9#, 16#C3#, 16#A9#, 16#C3#, 16#A9#, 16#41#), (0, 2, 4, 6, 7), "UTF-8, two bytes each");
+
+      Group ("Strings.Substring: bounds at the limits");
+      declare
+         Data : constant Bytes := (48, 49, 50, 51, 52, 53, 54, 55, 56, 57);
+         Item : constant Slice := (First => 1, Last => 10);
+         R    : Slice;
+      begin
+         for Enc in Encoding range US_ASCII .. UTF_8 loop
+            R := Substring (Data, Item, S64'First, S64'Last, Enc);
+            Check (R = Item, "the whole string from the least to the largest S64");
+            R := Substring (Data, Item, S64'Last, S64'First, Enc);
+            Check (Is_Empty (R), "from the largest to the least is empty");
+            R := Substring (Data, Item, S64'First, 0, Enc);
+            Check (Is_Empty (R), "up to 0 is empty");
+            R := Substring (Data, Item, S64'Last - 1, S64'Last, Enc);
+            Check (Is_Empty (R), "beyond the end is empty");
+            R := Substring (Data, Item, -2, S64'Last, Enc);
+            Check (R = (First => 9, Last => 10), "the last two");
+         end loop;
+      end;
+
+      Group ("Strings.Substring: slices and malformed UTF-8");
+      declare
+         Data : constant Bytes := (16#80#, 16#41#, 16#80#, 16#C3#, 16#FF#, 16#E2#, 16#82#);
+         R    : Slice;
+      begin
+         R := Substring (Data, (First => 1, Last => 7), 0, 2, UTF_8);
+         Check (R.First >= 1 and then R.Last <= 7, "stays within the item");
+         R := Substring (Data, (First => 2, Last => 5), 1, 3, UTF_8);
+         Check (R.First >= 2 and then R.Last <= 5, "inner item, stays within it");
+         for From in -9 .. 9 loop
+            for To in -9 .. 9 loop
+               R := Substring (Data, (First => 3, Last => 6), S64 (From), S64 (To), UTF_8);
+               if R.First < 3 or else R.Last > 6 or else Size (R) > 4 then
+                  Check (False, "malformed UTF-8: the part lies within the item");
+               end if;
+            end loop;
+         end loop;
+         R := Substring (Data, (First => 4, Last => 3), 0, 5, UTF_8);
+         Check (Is_Empty (R), "empty item");
+         R := Substring (Data, (First => 4, Last => 3), -5, 5, Single_Byte);
+         Check (Is_Empty (R), "empty item, one byte per character");
+      end;
+
+      Group ("Strings.Clamp_Offset and Substring_Size");
+      Check (Clamp_Offset (0, 5) = 0 and then Clamp_Offset (5, 5) = 5 and then Clamp_Offset (6, 5) = 5, "positive");
+      Check (Clamp_Offset (-1, 5) = 4 and then Clamp_Offset (-5, 5) = 0 and then Clamp_Offset (-6, 5) = 0, "negative");
+      Check (Clamp_Offset (S64'First, S64'Last) = 0 and then Clamp_Offset (S64'Last, 0) = 0, "extreme");
+      Check (Substring_Size (10, 2, 7) = 5 and then Substring_Size (10, 7, 2) = 0, "size");
+      Check (Substring_Size (10, -3, 100) = 3 and then Substring_Size (0, -3, 100) = 0, "size, clamped");
+   end Test_Substring;
+
    procedure Run is
    begin
       Test_Table;
@@ -1152,6 +1274,7 @@ package body Strings_Tests is
       Test_Equal_Literal;
       Test_UTF_32;
       Test_To_UTF_8;
+      Test_Substring;
    end Run;
 
 end Strings_Tests;

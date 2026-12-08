@@ -165,4 +165,44 @@ is
           and then (for all I in Item.First .. Item.Last =>
                       Buffer (I) = Byte (Character'Pos (Literal (Literal'First + Integer (I - Item.First))))));
 
+   --  The character position that Offset stands for in a string of Count characters, as the Python target reads the
+   --  bounds of a slice `s[from:to]`: a negative Offset counts from the end, and a position beyond either end is
+   --  the end (so that -1 is Count - 1, -Count - 5 is 0 and Count + 5 is Count).  This is the position that
+   --  `substring (from, to)` of the expression language starts or stops at.
+   function Clamp_Offset (Offset, Count : S64) return S64
+   is (if Offset < 0 then S64'Max (Offset + Count, 0) else S64'Min (Offset, Count))
+   with Pre => Count >= 0, Post => Clamp_Offset'Result in 0 .. Count;
+
+   --  The number of characters of `substring (From, To)` of a string of Count characters: the characters from the
+   --  position that From stands for up to, not including, the one that To stands for, none if To is not after From.
+   --  This is what the Python target gives for `s[From:To]`.
+   function Substring_Size (Count, From, To : S64) return S64
+   is (S64'Max (Clamp_Offset (To, Count) - Clamp_Offset (From, Count), 0))
+   with Pre => Count >= 0, Post => Substring_Size'Result in 0 .. Count;
+
+   --  `substring (From, To)` of the expression language for the string Item in Enc: the characters of Item from
+   --  the one at the position that From stands for up to, not including, the one that To stands for (see
+   --  Clamp_Offset; Python's `s[From:To]`).  A bound beyond the string is the end, a negative one counts from the
+   --  end, and the result is empty if To is not after From.  The result is part of Item and nothing is copied.
+   --
+   --  Enc is US_ASCII, Single_Byte or UTF_8.  For the first two a character is a byte, so that the result is found
+   --  at once and is what Size and First say.  For UTF_8 the function walks over the characters, which begin at
+   --  every byte that is not a continuation byte (10xxxxxx); the first position is the start of Item in any case, and
+   --  the string that is not well formed is cut at the same units that Character_Count counts.  Where From and To are
+   --  not negative the walk goes as far as To only, otherwise it counts the characters first.  The function is
+   --  total.
+   function Substring (Buffer : Bytes; Item : Slice; From, To : S64; Enc : Encoding) return Slice
+   with
+     Pre  => Within (Item, Buffer) and then Enc in US_ASCII | Single_Byte | UTF_8,
+     Post =>
+       Within (Substring'Result, Buffer)
+       and then Substring'Result.First >= Item.First
+       and then Substring'Result.Last <= Item.Last
+       and then (if Enc in US_ASCII | Single_Byte
+                 then
+                   Size (Substring'Result) = Length (Substring_Size (S64 (Size (Item)), From, To))
+                   and then (if not Is_Empty (Substring'Result)
+                             then
+                               Substring'Result.First = Item.First + Length (Clamp_Offset (From, S64 (Size (Item))))));
+
 end Kaitai.Strings;

@@ -114,6 +114,29 @@ is
       return Count;
    end UTF_8_Length;
 
+   --  The distance from the start of Item to the character with the number K (0 is the first), where a character
+   --  begins at every byte that is not a continuation byte; Size (Item) if Item has no such character.  The first
+   --  character begins at the start of Item whatever its first byte is.
+   function UTF_8_Offset (Buffer : Bytes; Item : Slice; K : Len) return Len
+   with Pre => Within (Item, Buffer), Post => UTF_8_Offset'Result <= Size (Item)
+   is
+      Count : Len := 0;
+   begin
+      if K = 0 then
+         return 0;
+      end if;
+      for I in Item.First .. Item.Last loop
+         pragma Loop_Invariant (Count <= I - Item.First);
+         if Buffer (I) not in 16#80# .. 16#BF# then
+            if Count = K then
+               return I - Item.First;
+            end if;
+            Count := Count + 1;
+         end if;
+      end loop;
+      return Size (Item);
+   end UTF_8_Offset;
+
    --  UTF-16
 
    function Unit (Buffer : Bytes; Position : Len; Order : Byte_Order) return U16
@@ -565,5 +588,42 @@ is
       end loop;
       return True;
    end Equal_Literal;
+
+   function Substring (Buffer : Bytes; Item : Slice; From, To : S64; Enc : Encoding) return Slice is
+      Total : constant S64 := S64 (Size (Item));
+      Empty : constant Slice := (First => Item.First, Last => Item.First - 1);
+   begin
+      if Enc = UTF_8 then
+         declare
+            --  A position that is not negative needs no count: the walk stops at the end of Item as well
+            N : constant S64 := (if From < 0 or else To < 0 then S64 (UTF_8_Length (Buffer, Item)) else Total);
+            A : constant Len := Len (Clamp_Offset (From, N));
+            B : constant Len := Len (Clamp_Offset (To, N));
+         begin
+            if B <= A then
+               return Empty;
+            end if;
+            declare
+               Start : constant Len := UTF_8_Offset (Buffer, Item, A);
+               Stop  : constant Len := UTF_8_Offset (Buffer, Item, B);
+            begin
+               if Stop <= Start then
+                  return Empty;
+               end if;
+               return (First => Item.First + Start, Last => Item.First + Stop - 1);
+            end;
+         end;
+      else
+         declare
+            Start : constant S64 := Clamp_Offset (From, Total);
+            Count : constant S64 := Substring_Size (Total, From, To);
+         begin
+            if Count = 0 then
+               return Empty;
+            end if;
+            return (First => Item.First + Len (Start), Last => Item.First + Len (Start) + Len (Count) - 1);
+         end;
+      end if;
+   end Substring;
 
 end Kaitai.Strings;

@@ -1399,7 +1399,8 @@ A value instance of bytes or a string that the description makes from fields is 
 their combinations: `x.to_s` of an integer (a field, an instance, an expression), `a + b` of strings of which at least
 one is not a constant, an f-string with holes of integers and strings, `s.reverse` of a field or of a made value,
 `[a, b, 0x4b].as<bytes>` and `[a, b]` of integers that are not literals, `.to_s("ASCII")`, `"UTF-8"` and
-`"ISO-8859-1"` of bytes that are made, and a conditional expression whose branches are made values or constants.
+`"ISO-8859-1"` of bytes that are made, `substring` of a made value, and a conditional expression whose branches are
+made values or constants.
 
 An accessor is the procedure of the interface above, `(This, [Buffer,] Storage : in out Bytes; Last : out Length;
 Outcome : out Status_Kind)`, with `Buffer` exactly where the value or its condition reads a slice of the input, and
@@ -1425,6 +1426,10 @@ and an operation of `Kaitai.Texts` on its result. A made value that `Parse` need
 `repeat-expr`, `switch-on`, a parameter of a type, a comparison) is evaluated in the same way, in the expression that
 needs it, not in an array of `Parse`; where its size has no bound the compiler rejects the description with a message
 (`made_length_unbounded`, `made_compare_unbounded` in `compiler/rejected/`).
+
+The part of a made value that `substring` selects is one more part of it: the compiler appends the operand and
+`Kaitai.Composing.Keep_Substring` moves the selected characters to the start of the operand's place (see
+"`substring`").
 
 A made integer that does not lie in `0 .. 255` where a byte is made (`[p + q].as<bytes>`) is not defined: `Has_X` is
 false for the value, the guard being part of the precondition of everything that uses it, and the Python target raises
@@ -1528,6 +1533,66 @@ The Python target gives the same values; `compiler/diff-formats/x_cond_slice.ksy
 `switch-on`, a nested type with a parameter and a repeated type), and `examples/cond_values` shows them. The arrays hold
 copies of the input; as for the other made values, erase them when they are personal data.
 
+### `substring`
+
+`s.substring(from, to)` is the characters of `s` from position `from` up to, not including, position `to`. The result is
+a string like `s` in the same encoding. The offsets are integer expressions: literals, fields, instances, parameters
+and any arithmetic of them.
+
+- A string that is a field (or a conditional between two fields) gives a slice of the input, with no copy:
+  `Kaitai.Strings.Substring (Buffer, Item, From, To, Encoding)` returns a `Slice` inside `Item`. It is a function
+  of the parser and works in `Parse` as everywhere else (`size`, `valid`, `if`, `switch-on`, `repeat-expr`, a
+  comparison, a parameter of a nested type). The postcondition says that the slice lies within `Item`, and for ASCII
+  and the encodings of one byte per character also its exact first position and size (`Clamp_Offset`,
+  `Substring_Size`, visible expression functions), so that the size of the part needs no walk.
+- A string that the description makes (`(a + b).substring(1, 4)`, `n.to_s.substring(..)`, a reversed string, a literal
+  with offsets that are not constants, a conditional) is one more part of the made value: the operand is appended
+  to the `Storage` as always, and `Kaitai.Composing.Keep_Substring (Work, Last, Start, From, To, Encoding)` moves
+  the selected part of what was appended to `Start + 1`, in place. `Substring_Size` bounds the size of the part by the
+  size of the operand, so the bound of the made value, and with it `X_Text`, is known where the operand's is.
+  `.length`, `.reverse`, `.to_i`, `+`, comparisons and a conditional work on the result as on any made value, and
+  the result may be the operand of another `substring`.
+- `substring` of a literal with literal offsets is folded when the code is generated (by code points, with the
+  clamping that follows); there is no code for it at all.
+- Encodings: ASCII, UTF-8 and every encoding of one byte per character (ISO-8859-1, IBM437, ...). The offsets of
+  the one-byte encodings are the byte offsets. For UTF-8 `Kaitai.Strings` walks the characters (`UTF_8_Offset`), twice
+  if both offsets are not negative; a negative offset first counts the characters of the string. UTF-16, UTF-32 and
+  the other encodings of more than one byte per character are rejected with a message (`str_substring_utf16`,
+  `str_substring_shift_jis`, `str_substring_made_utf16` in `compiler/rejected/`): the length of a character there
+  depends on the next unit, and the walk that is proven covers UTF-8 only.
+
+Offsets outside the string are not undefined: the value is what Python computes (`s[from:to]` of the characters): a
+negative offset counts from the end and is cut at 0, an offset beyond the end is the end, and the result is empty if
+`to` is not greater than `from`. This is a total function, so that a use of `substring` has no `Has_X` and no guard of
+its own (the guards of the offsets, such as `100 / d`, are those of any expression). The targets differ (see "What
+differs from other Kaitai Struct targets").
+
+What the measurements decided (Valgrind instructions per call, `-O2 -gnatn -gnatp`, x86-64, 20000 calls minus a loop
+without the call; the offsets vary between -1 and 11):
+
+| Design | Instructions per call |
+|---|---|
+| `Substring` as generated, ASCII | 64 |
+| the offsets tested first (`0 <= from <= to <= characters`, else undefined), ASCII | 111 |
+| `Substring` as generated, UTF-8 (a string of 5 characters, 11 bytes) | 219 |
+| the offsets tested first, which counts the characters in UTF-8 | 235 |
+| `Substring` with negative offsets, UTF-8 | 176 |
+| `(a + b).substring (f, t)` as generated (appended, `Keep_Substring` in place) | 421 |
+| `a + b` as a `Text` of its own, `Substring` of that, the part appended | 474 |
+
+The design that computes what Python computes is the cheaper one in every row, since it needs no counting of the
+characters for the test that the other would do first. The text of the Cortex-M4 (`light-stm32f4`) is 366 bytes for
+`Substring`, 106 for `Keep_Substring`, 100 for `Substring_Size` and 34 for `Clamp_Offset` (the last two are inlined into
+what calls them). `Kaitai.Strings` and `Kaitai.Composing` prove with all of their 772 checks (`--level=1`).
+`examples/substring_values` has the descriptions of this section, and `compiler/diff-formats/x_substr_*.ksy` compare
+them with the Python target (the five files together: 1005 inputs, 340 parsed by both, no difference that is not
+known).
+
+A string that comes from another type (`_parent.name.substring(1, 3)`) is not passed as a string: where the
+use is a comparison, `.length` or `.to_i`, the parent passes the boolean or the integer of the whole expression, as
+for other expressions of the parent (see "Parameters"); a substring that would itself be a string from outside stays
+rejected.
+
 ### Constants of bytes and strings
 
 A value instance whose value the compiler knows when it generates the code is a constant, and the generated package
@@ -1561,15 +1626,15 @@ that follows from a constant is a number of the generated code, so that `greetin
 `magic.min` and `magic.max` have no code. The compiler also folds, when all of the operands are constants:
 `"ab" + "cd"`, `.reverse` of a string, `.to_s` of an integer, `.to_s("UTF-8")`, `.to_s("ASCII")` and
 `.to_s("ISO-8859-1")` of constant bytes (ASCII if every byte is below 128) and `f"x{1 + 1}"`. A string that is made
-from a field is made when it is asked for (see "Made from fields"). `substring`, a conditional expression between a
-slice and a constant is generated (see "Conditional expressions between values that lie elsewhere"); `substring`,
-`to_s` of bytes in another encoding than UTF-8, ASCII or ISO-8859-1, and a byte above 127 in ASCII are rejected with a
-message, and `compiler/rejected/` has a description of each (`str_substring_const`, `bytes_to_s_high`,
-`bytes_to_s_encoding`).
+from a field is made when it is asked for (see "Made from fields"). `substring` of a constant with constants as
+offsets is folded, with the clamping of Python (see "`substring`"); a conditional expression between a slice and a
+constant is generated (see "Conditional expressions between values that lie elsewhere"); `to_s` of bytes in another
+encoding than UTF-8, ASCII or ISO-8859-1 and a byte above 127 in ASCII are rejected with a message, and
+`compiler/rejected/` has a description of each (`bytes_to_s_high`, `bytes_to_s_encoding`).
 
 Of the formats of the Kaitai Struct suite that have such instances next to others that need made values,
-`expr_fstring_0`, `combine_bytes` and `combine_str` (a choice between a slice and a constant) are generated now;
-`expr_ops_parens` and `expr_str_ops` stay rejected for `substring`. `examples/const_values` shows the constants, and
+`expr_fstring_0`, `combine_bytes`, `combine_str` (a choice between a slice and a constant), `expr_ops_parens` and
+`expr_str_ops` (`substring`) are generated now. `examples/const_values` shows the constants, and
 `compiler/diff-formats/x_const.ksy`, `x_const_cond.ksy` (with `if`) and `x_const_alias.ksy` compare them with the Python
 target.
 
@@ -2423,6 +2488,15 @@ Where the rules above are silent, the compiler does the following.
 - `%` with a divisor that is not positive is not defined, as in the Java and
   C++ runtimes of Kaitai Struct, where `mod` raises an error. The Python
   target computes a value.
+- `substring` with an offset that is outside the string gives what Python gives (`s[from:to]`, clamped, empty if `to` is
+  not greater than `from`). Java throws an exception for it, and JavaScript, whose target uses the `substring` of the
+  language, swaps the offsets if `from` is greater than `to` and treats a negative one as 0 (read from the code that
+  those targets generate, not run); a description that is meant for more than one target keeps the offsets inside the
+  string. Where the string is UTF-8 the offsets count characters (the Python target, as the Ada one, counts code
+  points; Java counts UTF-16 units, so that they differ for a character above U+FFFF). The Python target emits
+  `"<" + name + ">"[a:b]` for `f"<{name}>".substring(a, b)`, which slices the last piece only; the Ada backend gives
+  the substring of the whole f-string (`compiler/diff-formats/x_substr_fstr.ksy`, a known difference of
+  `scripts/diff-python.sh`).
 - A cast of the field of a `switch-on` to a case that the value is not has no value; see "Casts". An argument that is
   outside the range of the parameter of its type makes the stream fail with `Arithmetic_Error` before the call; Python
   does not look at it (`compiler/diff-formats/x_param_range.ksy`).

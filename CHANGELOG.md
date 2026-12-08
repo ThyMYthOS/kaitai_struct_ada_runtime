@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- The compiler generates `s.substring(from, to)`. Of a string that is a field it is a slice of the input without a copy
+  (`Kaitai.Strings.Substring`), usable in `Parse` (`size`, `valid`, `if`, `switch-on`, comparisons); of a made value it
+  is one more part of the made value (`Kaitai.Composing.Keep_Substring`); of a constant with constant offsets it is
+  folded. ASCII, UTF-8 (the offsets count characters) and the encodings of one byte per character; UTF-16, UTF-32 and
+  the other multi-byte encodings are rejected. An offset outside the string gives what Python gives (negative counts
+  from the end, beyond the end is the end, empty if `to <= from`); see "What differs" in `docs/codegen.md`.
+  `expr_str_ops` and `expr_ops_parens` of the Kaitai Struct suite are generated; `compiler/rejected/` loses
+  `str_substring_const` and has `str_substring_utf16`, `str_substring_shift_jis` and `str_substring_made_utf16`.
+  `examples/substring_values`, `compiler/diff-formats/x_substr_*.ksy`. The `!=` of a `valid` expression is now
+  translated as the negation of `==`, so that a comparison of a parent's string with a literal can be passed whole.
+  The Python target slices only the last piece of an f-string that has `substring` (a known difference of
+  `scripts/diff-python.sh`).
+- `Kaitai.Strings.Substring`, `Clamp_Offset`, `Substring_Size` and `Kaitai.Composing.Keep_Substring`; proven.
 - `==` and `!=` of two boolean literals are decided when the code is generated, as for integers: `false == true` gave
   the condition `False = True`, which the Ada compiler warns about. No format that was generated before changes.
 - The compiler generates `c ? a : b` where `a` and `b` are bytes or strings that do not lie in the same place: two

@@ -16,6 +16,7 @@ with Repeat_Process_Tests;
 with Repeat_Second_Tests;
 with Repeat_Switch_Tests;
 with Showcase_Tests;
+with Substring_Values_Tests;
 with String_Table_Tests;
 with Tree_Tests;
 with Write_Model_Tests;
@@ -24,6 +25,7 @@ procedure Tests_Part_3 is
 begin
    Prefixed_Tests.Run;
    Showcase_Tests.Run;
+   Substring_Values_Tests.Run;
    Write_Model_Tests.Run;
    Casts_Tests.Run;
    String_Table_Tests.Run;

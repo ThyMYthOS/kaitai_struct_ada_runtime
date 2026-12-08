@@ -30,12 +30,16 @@ project Kaitai_Struct_Tests_Target is
         ("-O1", "-g", "-gnat2012", "-gnata", "-gnatwa", "-gnatw.X") & Kaitai_Style.Style_Switches;
    end Compiler;
 
+   --  Size of the stack of the environment task in bytes.  The default of both run-time libraries is 4 KiB, and the
+   --  deepest tests need about 4.4 KiB (Tree_Tests).  Below the stack lie the interrupt stack of the embedded run-time
+   --  library, which an interrupt writes to, and the variables of the light one, so that a stack that is too small
+   --  corrupts memory without a report.  run.sh measures the use of every program (scripts/renode-run.sh) and fails
+   --  if less than 2 KiB are left; 8 KiB leave room for what a test adds.  STACK_SIZE=0x1000 in the environment shows
+   --  that the check fails when the stack is too small.
+   Stack_Size := external ("STACK_SIZE", "0x2000");
+
    package Linker is
-      --  The stack of the environment task is 4 KiB by default, and the deepest tests need about 4.4 KiB (Tree_Tests,
-      --  measured with a pattern in the stack area).  Below the stack lie the interrupt stack of the embedded
-      --  run-time library, which an interrupt writes to, and the variables of the light one, so that a stack that is
-      --  too small corrupts memory without a report.  8 KiB leave room for what a test adds.
-      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments", "-Wl,--defsym=__stack_size=0x2000");
+      for Default_Switches ("Ada") use ("-Wl,--no-warn-rwx-segments", "-Wl,--defsym=__stack_size=" & Stack_Size);
    end Linker;
 
    package Format renames Kaitai_Style.Format;

@@ -4002,6 +4002,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     def single(term: Seq[Byte]): Int =
       if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte") else unsignedByte(term.head)
     bt match {
+      case _ if multiTerm(bt) => writeBytesMulti(bt, target, rc)
       case BytesLimitType(_, None, _, None, _) => List(s"${KW}Write_Bytes (Target, W, $src);")
       case BytesLimitType(size, term, include, pad, _) =>
         val padByte = pad.getOrElse(single(term.get))
@@ -4034,6 +4035,75 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         }
         else if (!include) List(s"${KW}Write_Bytes (Target, W, $src);") ++ writeTermLeft(t, eosError)
         else List(s"${KW}Write_Bytes (Target, W, $src);")
+      case other => throw new AdaUnsupported(s"bytes $other")
+    }
+  }
+
+  /** Whether the terminator of the bytes is of more than one byte: that of a string in UTF-16 or UTF-32 */
+  private def multiTerm(bt: BytesType): Boolean = bt match {
+    case BytesLimitType(_, Some(t), _, _, _) => t.size > 1
+    case BytesEosType(Some(t), _, _, _) => t.size > 1
+    case BytesTerminatedType(t, _, _, _, _) => t.size > 1
+    case _ => false
+  }
+
+  /**
+    * Statements that write a field of bytes with a terminator of several bytes, so that parsing what is written gives
+    * the same slice again. The bytes up to the terminator are read in units as long as the terminator (`Read_Bytes_Term_Multi`,
+    * `Terminate_At_Multi`): a value that was read with a terminator is a whole number of units, none of which is the
+    * terminator, and the terminator follows it. A value that was read without one (`eos-error: false` at the end of the
+    * stream, a `size` that is full, padding that was stripped) is not followed by the terminator, as it may not be a whole
+    * number of units, or there is no room for all of it: a part of it would be read as a part of the value. Where the
+    * terminator is missing in the output, the writer has no room for it, as the stream of the input had none.
+    * What follows the terminator in a field with a `size` is not read, unless it is the padding that is stripped before the
+    * terminator is looked for (not if it is the last byte of the terminator, `postBytes`): the padding byte, or the last
+    * byte of the terminator, fills the rest.
+    */
+  private def writeBytesMulti(bt: BytesType, target: String, rc: RC): List[String] = {
+    val src = s"Buffer ($target.First .. $target.Last)"
+    val none = "(1 .. 0 => 0)"
+    val k = s"${KT}Size ($target)"
+    opTypes += "Length"
+    def lit(t: Seq[Byte]) = bytesLiteral(t.map(unsignedByte))
+    def termWrite(srcx: String, t: Seq[Byte]): List[String] =
+      List(s"${KW}Write_Bytes_Term_Multi (Target, W, $srcx, ${lit(t)});")
+    // the value and the terminator if the value reads back with it and the writer has room for all of it, else the value
+    def withTerm(t: Seq[Byte], room: String, terminated: List[String]): List[String] = {
+      val n = t.size
+      List(s"if $k mod $n = 0 and then $room >= $n and then $k <= $room - $n then") ++ ind(terminated) ++
+        List("else", s"   ${KW}Write_Bytes (Target, W, $src);", "end if;")
+    }
+    bt match {
+      case BytesTerminatedType(t, include, consume, eosError, _) =>
+        if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
+        val n = t.size
+        val write = termWrite(src, t)
+        val back = List(s"if ${KW}OK (W) then", s"   ${KW}Seek (W, ${KW}Pos (W) - $n);", "end if;")
+        if (include) List(s"${KW}Write_Bytes (Target, W, $src);")
+        else if (consume && eosError) write
+        else if (consume) withTerm(t, s"${KW}Remaining (W)", write)
+        else if (eosError) write ++ back
+        else withTerm(t, s"${KW}Remaining (W)", write ++ back)
+      case BytesEosType(Some(t), include, pad, _) =>
+        (if (include) List(s"${KW}Write_Bytes (Target, W, $src);")
+         else withTerm(t, s"${KW}Remaining (W)", termWrite(src, t))) ++
+          pad.toList.map(p => s"${KW}Write_Padded (Target, W, $none, ${KW}Remaining (W), $p);")
+      case BytesLimitType(size, Some(t), include, pad, _) =>
+        val n = t.size
+        val fill = pad.getOrElse(unsignedByte(t.last))
+        val sz = T(size, rc, "Size")
+        val code = sizeCode(sz)
+        val padded = List(s"${KW}Write_Padded (Target, W, $src, $code, $fill);")
+        val body =
+          if (include || (sz.isLiteral && sz.lo < n)) padded
+          else {
+            val fits =
+              if (sz.isLiteral) s"$k mod $n = 0 and then $k <= ${sz.lo - n}"
+              else s"$k mod $n = 0 and then $k <= $code and then $code - $k >= $n"
+            List(s"if $fits then") ++ ind(termWrite(src, t)) ++ List(
+              s"   ${KW}Write_Padded (Target, W, $none, $code - $k - $n, $fill);", "else") ++ ind(padded) ++ List("end if;")
+          }
+        guarded(sz.guards, body, rc)
       case other => throw new AdaUnsupported(s"bytes $other")
     }
   }

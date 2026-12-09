@@ -55,6 +55,10 @@
 # value (canonical).  Known differences of the writers are in KNOWN_WRITE_DIFFERENCES below.  The results are in the
 # section "Write" of results.md and in DIR/diffs-write; a difference makes the exit status 1 as before.
 #
+# A format with an opaque type (`ks-opaque-types`) is compared with the description of that name read as a type of the
+# format: the dump walks its members, and both targets are given the generated parser of it (`hello_world.ksy` of the
+# tests for `type: hello_world`, or a description of that name in the directory of our own formats).
+#
 # --reuse keeps what is in DIR from an earlier run (parsers, dumps, inputs)
 # instead of generating it again, so that a generated parser can be changed by
 # hand to see whether the comparison finds the change; the programs are built
@@ -151,6 +155,7 @@ KNOWN_WRITE_DIFFERENCES=(
    "nan-quiet@@py-bytes@@floating_points@@^same value, other bytes: offset [0-9]+: Ada 9e, Python de\$@@.*@@a signalling not-a-number: Ada writes the bits it read, the Python float conversion of the target sets the quiet bit; both are not-a-number, which is what the dump compares@@"
    "root-eof-after-cut@@ada-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@an instance of the root with _io.eof: the input has bytes after the value, Write does not write them, and in the shorter output the root stream is at its end@@output-shorter"
    "root-eof-after-cut-py@@py-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@as root-eof-after-cut, read by the Python parser@@output-shorter"
+   "cut-unused-rest@@py-bytes@@x_opaque_term@@^same value, other bytes: (length: Ada [0-9]+, Python [0-9]+|offset [0-9]+: Ada 7c, Python 00)\$@@a type cut from bytes with a terminator, or with size-eos, that does not read all of them (here an opaque type that reads one byte): Ada writes what the value read and the terminator, the Python target keeps the size of the cut and writes zeros for the rest; both outputs parse to the value of the input (docs/codegen.md, Writing)@@"
    "python-timeout@@py-bytes@@nav_parent@@^Python writer: NORESULT rc=124 timeout@@.*@@the Python target does not finish on these inputs, as it does not for the parse of them in the normal run (class Python timeout or memory)@@"
 )
 
@@ -305,6 +310,23 @@ gen_one() {
          printf '%s\n' "${msg:-no message}" > "$out/pyrw/$n/.rejected"
       fi
    fi
+   # The packages that the Ada parser names and the description does not define are those of opaque types: the other
+   # description of that name is generated as well, for both targets, next to the format
+   withs=$(grep -h '^with [A-Z][A-Za-z0-9_]*;' "$out/gen/$n"/*.ads "$out/gen/$n"/*.adb | sed 's/^with \(.*\);/\1/' | sort -u)
+   for w in $withs; do
+      l=$(printf '%s' "$w" | tr 'A-Z' 'a-z')
+      [ ! -f "$out/gen/$n/$l.ads" ] || continue
+      sup=$KST_DIR/formats/$l.ksy
+      [ -f "$sup" ] || sup=$extra/$l.ksy
+      [ -f "$sup" ] || continue
+      imp=(-I "$KST_DIR/formats" -I "$KST_DIR/formats/ks_path" -I "$extra")
+      "$ksc" -t ada "${rw[@]}" --outdir "$out/gen/$n" "${imp[@]}" "$sup" > "$out/log/$n.ksc-$l.log" 2>&1 || true
+      "$ksc" -t python --outdir "$out/py/$n" "${imp[@]}" "$sup" >> "$out/log/$n.ksc-$l.log" 2>&1 || true
+      if [ "$write" -eq 1 ]; then
+         "$ksc" -t python --read-write --outdir "$out/pyrw/$n" "${imp[@]}" "$sup" \
+            >> "$out/log/$n.ksc-$l.log" 2>&1 || true
+      fi
+   done
    printf '%s\n%s\n' "$data" "$ksy" > "$out/gen/$n/.source"
 }
 export -f gen_one

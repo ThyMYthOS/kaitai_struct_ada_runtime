@@ -59,12 +59,44 @@ object AdaDiff {
       try {
         val cliConfig = CLIConfig(importPaths = formatsDirs :+ importDir)
         val dir0 = formatsDirs.find(d => new File(s"$d/$name.ksy").exists).getOrElse(formatsDirs.head)
-        val (specsOpt, errors) = JavaKSYParser.localFileToSpecs(s"$dir0/$name.ksy", cliConfig)
-        if (errors.exists(p => p.severity != ProblemSeverity.Warning) || specsOpt.isEmpty)
-          throw new AdaDiffSkip("the description does not load")
-        val specs = specsOpt.get
+        def load(path: String): ClassSpecs = {
+          val (specsOpt, errors) = JavaKSYParser.localFileToSpecs(path, cliConfig)
+          if (errors.exists(p => p.severity != ProblemSeverity.Warning) || specsOpt.isEmpty)
+            throw new AdaDiffSkip("the description does not load")
+          specsOpt.get
+        }
+        val loaded = load(s"$dir0/$name.ksy")
+        // An opaque type has no members that a dump could walk. The other targets have it as a parser generated from
+        // the description of that name, so the dump takes the description that the name stands for: the program
+        // reads the description again with an `imports` of it in place of `ks-opaque-types`
+        def opaqueOf(dt: DataType): List[String] = dt match {
+          case ut: UserType => ut.classSpec.filter(_.meta.isOpaque).map(_.nameAsStr).toList
+          case st: SwitchType => st.cases.values.toList.flatMap(opaqueOf)
+          case _ => Nil
+        }
+        val opaqueBuf = ListBuffer[String]()
+        loaded.firstSpec.forEachRec { c => c.seq.foreach(a => opaqueBuf ++= opaqueOf(a.dataType)) }
+        val opaque = opaqueBuf.toList.distinct
+        val specs =
+          if (opaque.isEmpty) loaded
+          else {
+            val text = scala.io.Source.fromFile(s"$dir0/$name.ksy", "UTF-8").mkString
+            val flag = "(?m)^( +)ks-opaque-types: *true *$".r
+            if (flag.findFirstIn(text).isEmpty) throw new AdaDiffSkip("an opaque type that the description does not name by `ks-opaque-types`")
+            val imports = opaque.map(o => "    - " + o).mkString("\n")
+            val changed = flag.replaceAllIn(text, m => scala.util.matching.Regex.quoteReplacement(s"${m.group(1)}imports:\n$imports"))
+            // an import is looked for next to the description that has it
+            val copies = opaque.map { o =>
+              val from = formatsDirs.map(d => new File(s"$d/$o.ksy")).find(_.exists).getOrElse(throw new AdaDiffSkip(s"no description of the opaque type $o"))
+              write(s"$o.ksy", scala.io.Source.fromFile(from, "UTF-8").mkString)
+              new File(dir, s"$o.ksy")
+            }
+            val tmp = new File(dir, s"$name.ksy")
+            write(s"$name.ksy", changed)
+            try load(tmp.getPath) finally (tmp :: copies).foreach(_.delete())
+          }
         val provider = new ClassTypeProvider(specs, specs.firstSpec)
-        val gen = new AdaDiff(name, specs.firstSpec, provider)
+        val gen = new AdaDiff(name, specs.firstSpec, provider, opaque.toSet)
         gen.run()
         write(s"dump_$name.adb", gen.adaText)
         write(s"dump_$name.py", gen.pyText)
@@ -83,8 +115,10 @@ object AdaDiff {
 /** The dump cannot be generated for this description; the message is the reason */
 class AdaDiffSkip(msg: String) extends RuntimeException(msg)
 
-class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
-  private val cc = new AdaClassCompiler(provider.allClasses, top, RuntimeConfig())
+class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque: Set[String] = Set()) {
+  // the compiler is configured as the one that wrote the parser: the names of what `--read-write` adds are the same
+  private val cc = new AdaClassCompiler(provider.allClasses, top, RuntimeConfig(readWrite = sys.env.get("ADA_DIFF_WRITE").exists(v => v.nonEmpty && v != "0")))
+  cc.foreignTypes = opaque
   private val tr = new AdaTranslator(provider, cc)
 
   private val KT = "Kaitai.Types."

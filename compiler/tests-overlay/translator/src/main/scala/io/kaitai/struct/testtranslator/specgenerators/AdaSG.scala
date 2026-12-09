@@ -42,7 +42,8 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   import AdaSG._
 
   private val top: ClassSpec = provider.allClasses.firstSpec
-  private val cc = new AdaClassCompiler(provider.allClasses, top, RuntimeConfig())
+  // configured as the compiler that wrote the parser, which has the option `--read-write` in a round trip
+  private val cc = new AdaClassCompiler(provider.allClasses, top, RuntimeConfig(readWrite = sys.env.get("ADA_SG_ROUND_TRIP").exists(v => v.nonEmpty && v != "0")))
   private val tr = new AdaTranslator(provider, cc)
   private lazy val topPkg = pkgOf(top)
 

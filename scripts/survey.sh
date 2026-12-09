@@ -34,9 +34,11 @@
 #
 # The formats that use an opaque type or a custom process call packages that
 # are written by hand: the opaque types of the tests are formats of the suite,
-# which are generated too, and the packages of the custom processes are in
-# compiler/foreign/, a source directory of the project that compiles and proves
-# the parsers.
+# which are generated too (also where the formats are those of another
+# directory: a package that a generated parser names and no format of DIR
+# defines is generated from the format of that name in the suite), and the
+# packages of the custom processes are in compiler/foreign/, a source directory
+# of the project that compiles and proves the parsers.
 #
 # KSC names the compiler launcher (default: the one scripts/build-compiler.sh
 # builds in $KSC_DIR).  KST_DIR names a checkout of kaitai_struct_tests.
@@ -97,6 +99,19 @@ for ksy in "$formats"/*.ksy; do
       printf '%s\tcrashed\t%s\n' "$name" "$(tail -1 "$out/log/$name.txt" | cut -c1-80)"
    fi
 done >"$out/generate.tsv"
+
+# The packages that the generated parsers name and no format of DIR defines are those of opaque types, which are
+# formats of the test suite: they are generated too, so that the descriptions of another directory with an opaque type
+# (compiler/diff-formats) can be compiled and proved
+for w in $(grep -h '^with [A-Z][A-Za-z0-9_]*;' "$out"/src/*.ads "$out"/src/*.adb 2>/dev/null | sed 's/^with \(.*\);/\1/' | sort -u); do
+   l=$(printf '%s' "$w" | tr 'A-Z' 'a-z')
+   [ ! -f "$out/src/$l.ads" ] || continue
+   [ -f "$KST_DIR/formats/$l.ksy" ] || continue
+   mkdir -p "$out/one"
+   rm -f "$out"/one/*
+   (cd "$KST_DIR/formats" && "$KSC" -t ada $rw -I . -I ks_path --outdir "$out/one" "$l.ksy") >"$out/log/$l.txt" 2>&1 || true
+   mv "$out"/one/* "$out/src/" 2>/dev/null || true
+done
 
 cat >"$out/survey.gpr" <<GPR
 with "$here/kaitai_struct.gpr";

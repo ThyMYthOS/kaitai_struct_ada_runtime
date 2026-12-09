@@ -66,6 +66,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       List("Has_", "Get_", "Parse_").foreach(pre => out += (pre + b).toLowerCase)
       List("_count", "_first", "_cursor", "_value", "_bits", "_case", "_kind", "_variant", "_expected", "_io", "_is_none", "_raw", "_window")
         .foreach(suf => out += (b + suf).toLowerCase)
+      if (config.readWrite) out += s"${b}_span".toLowerCase
       out += s"parse_${b}_element".toLowerCase
       out += s"${b}_first_element".toLowerCase
       out += s"${b}_last_element".toLowerCase
@@ -511,7 +512,6 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           opaqueOf(a.dataType).foreach { o =>
             if (o.name.size != 1) unsupported(s"opaque type `${o.nameAsStr}`: only a name without `::` is supported")
             foreignName(o.name, "opaque type")
-            if (config.readWrite) unsupported(s"`--read-write` for the opaque type `${o.nameAsStr}`, whose package has no `Write` in the contract")
           }
           processesOf(a.dataType).foreach { case ProcessCustom(name, _) => processPackage(name); case _ => }
         }
@@ -1227,6 +1227,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private val belongsBusy = mutable.Set[String]()
 
   /**
+    * Names of types that the compilation holds as descriptions but the generated code takes as foreign (set by a tool
+    * that has read an opaque type as a description).
+    */
+  var foreignTypes: Set[String] = Set()
+
+  /**
     * The value refers to the buffer. Types that contain each other are taken not to, while they are looked at: a
     * `false` that was found under that assumption is not kept, a `true` is, since nothing can make it wrong.
     */
@@ -1239,6 +1245,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         def dtHas(dt: DataType): Boolean = dt match {
           case _: BytesType | _: StrType => true
           case ut: UserTypeFromBytes if ut.process.isDefined => true
+          // with `--read-write` the value keeps the span of the input that the opaque type was parsed from
+          case ut: UserType if config.readWrite && (ut.classSpec.get.meta.isOpaque || foreignTypes.contains(ut.classSpec.get.nameAsStr)) => true
           case ut: UserType => (ut.classSpec.get eq cs) || hasBelongs(ut.classSpec.get)
           case st: SwitchType => st.cases.values.exists(dtHas)
           case _ => false
@@ -3123,9 +3131,26 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         ind(List(failStmt(rc, "Limit_Exceeded"), s"$target := $none;")) ++ List("end if;")
     }
 
+  /** The component that gets the span of the input that an opaque type was parsed from, if `Write` needs it */
+  private var spanTarget: Option[String] = None
+
+  /** The statements that keep a copy of the stream before a call that parses an opaque type, and the span after it */
+  private def keepSpan(stream: String, rc: RC): (List[String], List[String]) = {
+    val sp = spanTarget
+    spanTarget = None
+    sp match {
+      case None => (Nil, Nil)
+      case Some(t) =>
+        val start = rc.scope.fresh("Start")
+        rc.scope.decls += s"$start : ${KS}Stream;"
+        (List(s"$start := $stream;"), List(s"$t := ${KS}Between ($start, $stream);"))
+    }
+  }
+
   private def userCall(ut: UserTypeInstream, target: String, rc: RC): List[String] = {
     val (pre, args) = callArgs(ut, rc)
-    selfGuard(ut, pre ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", rc.s) ++ args).mkString(", ")});"), target, rc)
+    val (before, after) = keepSpan(rc.s, rc)
+    selfGuard(ut, pre ++ before ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", rc.s) ++ args).mkString(", ")});") ++ after, target, rc)
   }
 
   private def userCallSub(ut: UserTypeFromBytes, target: String, rc: RC): List[String] = {
@@ -3160,7 +3185,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val reset = if (cut) List(s"if not ${KS}OK (${rc.s}) then", s"   $target := $none;", "end if;") else Nil
     val keep = windowTarget.toList.map(w => s"$w := ${KS}Rest ($sub);")
     windowTarget = None
-    selfGuard(ut, pre ++ mk ++ keep ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", sub) ++ args).mkString(", ")});", s"${KS}Join (${rc.s}, $sub);") ++ reset, target, rc)
+    val (before, after) = keepSpan(sub, rc)
+    selfGuard(ut, pre ++ mk ++ keep ++ before ++ List(s"${qualOf(ut.classSpec.get)}Parse (${(List(target, "Buffer", sub) ++ args).mkString(", ")});") ++ after ++
+      List(s"${KS}Join (${rc.s}, $sub);") ++ reset, target, rc)
   }
 
   // ---------------------------------------------------------------- validation
@@ -4006,6 +4033,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   /** The call of `Write` of the type of a field kept as `target` */
   private def writeCall(callee: ClassSpec, target: String, writer: String): String = {
+    // an opaque type has no `Write`: the bytes that it was parsed from are written again
+    if (callee.meta.isOpaque) {
+      val sp = writeSpan.getOrElse(throw new AdaUnsupported(
+        s"`--read-write` for the opaque type `${callee.nameAsStr}` where it is a case of a `switch-on` or an element of a repetition: " +
+          "its bytes are kept for a field of its own only"))
+      return s"${KW}Write_Bytes (Target, $writer, Buffer ($sp.First .. $sp.Last));"
+    }
     val buf = if (hasBelongs(callee)) "Buffer, " else ""
     val d = writeDepthArg(provider.nowClass, callee, writeCosted)
     if (deferredWrite(callee) && classFile(callee) == classFile(provider.nowClass))
@@ -4013,6 +4047,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val name = if (deferredWrite(callee)) writeCalleeName(callee, false) else qualOf(callee) + "Write"
     s"$name ($target, ${buf}Target, $writer${d.map(", " + _).mkString});"
   }
+
+  /** The component that holds the span of the bytes of the opaque type of the field that is being written */
+  private var writeSpan: Option[String] = None
 
   /** The use of the type that is being written costs a level of `Depth` (an element of a repetition) */
   private var writeCosted = false
@@ -4036,6 +4073,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case BytesTerminatedType(term, include, consume, eosError, _) =>
             if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte")
             if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
+            if (include && callee.meta.isOpaque)
+              throw new AdaUnsupported(s"`--read-write` for the opaque type `${callee.nameAsStr}` cut at a terminator that is included: the type may not read it, and it is not written then")
             val t = unsignedByte(term.head)
             List(writeCall(callee, target, "W")) ++
               (if (!include && consume && eosError) List(s"${KW}Write_U1 (Target, W, $t);")
@@ -4091,7 +4130,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case NoRepeat =>
             a.dataType match {
               case st: SwitchType => wrapIf(writeSwitch(cs, a, st, nm, bs, rc))
-              case dt => wrapIf(writeValue(dt, s"This.$nm", rc))
+              case dt =>
+                writeSpan = Some(s"This.${bs}_Span")
+                try wrapIf(writeValue(dt, s"This.$nm", rc)) finally writeSpan = None
             }
           case _ => wrapIf(writeRepeat(cs, a, nm, bs, rc))
         }
@@ -5188,9 +5229,19 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ =>
         accessor(o, nm, stored, pre, None, s"This.$nm", comment = describe(List(s"Field ${q(k)}, ${whatIs(dt)}"), a.doc, there))
     }
+    // an opaque type is written again from the bytes it was parsed from: Parse keeps where they are
+    val span = dt match {
+      case ut: UserType if config.readWrite && ut.classSpec.get.meta.isOpaque => Some(s"This.${bs}_Span")
+      case _ => None
+    }
+    span.foreach { _ =>
+      o.comps += s"${bs}_Span : ${KT}Slice;"
+      o.belongs += s"${KT}Within (This.${bs}_Span, Buffer)"
+    }
     heldCall = dt.isInstanceOf[UserType]
     windowTarget = if (windowed) Some(s"This.${bs}_Window") else None
-    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally { heldCall = false; windowTarget = None }
+    spanTarget = span
+    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally { heldCall = false; windowTarget = None; spanTarget = None }
     o.parse ++= firstAlign
     o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), reads, rc)
   }

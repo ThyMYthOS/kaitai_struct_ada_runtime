@@ -4,6 +4,7 @@ import java.io.{File, PrintWriter}
 
 import io.kaitai.struct.{AdaClassCompiler, ClassTypeProvider, RuntimeConfig, Utils}
 import io.kaitai.struct.JavaMain.CLIConfig
+import io.kaitai.struct.exprlang.Ast
 import io.kaitai.struct.datatype.DataType._
 import io.kaitai.struct.datatype._
 import io.kaitai.struct.format._
@@ -67,6 +68,10 @@ object AdaDiff {
         gen.run()
         write(s"dump_$name.adb", gen.adaText)
         write(s"dump_$name.py", gen.pyText)
+        if (gen.pyWriteText.nonEmpty) {
+          write(s"write_$name.py", gen.pyWriteText)
+          write("notwritten.txt", gen.notWritten.mkString("", "\n", if (gen.notWritten.isEmpty) "" else "\n"))
+        }
       } catch {
         case e: AdaDiffSkip => write("skipped", e.getMessage.replace('\n', ' ') + "\n")
         case e: AdaUnsupported => write("skipped", e.getMessage.replace('\n', ' ') + "\n")
@@ -87,6 +92,13 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
 
   var adaText = ""
   var pyText = ""
+  /** The Python program that parses, checks and writes (only with `ADA_DIFF_WRITE`) */
+  var pyWriteText = ""
+  /** The names of the members whose values `Write` does not give back (only with `ADA_DIFF_WRITE`) */
+  var notWritten = List[String]()
+
+  /** Set by the script with `--write`: the Ada program has a mode that writes the parsed value, and a Python program writes it too */
+  private val writeMode: Boolean = sys.env.get("ADA_DIFF_WRITE").exists(v => v.nonEmpty && v != "0")
 
   // ------------------------------------------------------------- type table
 
@@ -520,7 +532,10 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       "   return;",
       "end if;") else Nil
     val ms = members(cs)
-    val body = ms.flatMap(m => adaMember(cs, m, "This", "Buffer", s"Path & \".${idStr(m.id)}\""))
+    val body = ms.flatMap { m =>
+      val lines = adaMember(cs, m, "This", "Buffer", s"Path & \".${idStr(m.id)}\"")
+      if (writeMode && notWrittenNames.contains(idStr(m.id))) List("if not Seq_Only then") ++ ind(lines) ++ List("end if;") else lines
+    }
     val unused = if (ms.isEmpty) List("pragma Unreferenced (Buffer, This, Path);") else Nil
     List(s"procedure Dump_$p (Buffer : ${KT}Bytes; This : $pkg.T; Path : String) is") ++ ind(unused) ++
       List("begin") ++ ind(if (ms.isEmpty) List("null;") else belongs ++ body) ++ List(s"end Dump_$p;", "")
@@ -611,11 +626,104 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
   private def pyProc(cs: ClassSpec): List[String] = {
     val p = procOf(cs)
     val ms = members(cs)
-    val body = ms.flatMap(m => pyMember(cs, m, "o", s"p + '.${idStr(m.id)}'"))
+    val body = ms.flatMap { m =>
+      val lines = pyMember(cs, m, "o", s"p + '.${idStr(m.id)}'")
+      if (writeMode && notWrittenNames.contains(idStr(m.id))) List("if not SEQ_ONLY:") ++ ind(lines) else lines
+    }
     List(s"def dump_$p(o, p):") ++ ind(if (body.isEmpty) List("pass") else body) ++ List("")
   }
 
   // ------------------------------------------------------------------ main
+
+  /**
+    * The mode of the Ada program that writes: parse the file, write the value with `Write` of the top-level type into
+    * an array of 2 x the size + 16 bytes (as the round trip of the suite does, so that an output that is too long is
+    * seen), and print `NOPARSE <status>`, `WRITEFAIL <status>` or `WRITTEN <hex of the bytes written>`.
+    */
+  private def writeBlock(parseArgs: String, topPkg: String): List[String] = {
+    val (writeChild, writeDepth) = cc.writeOfTop(top)
+    writeChild.foreach(c => withs += c)
+    val writeName = writeChild.map(_ + ".Write").getOrElse(topPkg + ".Write")
+    val depthArg = if (writeDepth) ", " + topPkg + ".Max_Depth" else ""
+    val args = if (cc.hasBelongs(top)) "R, Buffer.all" else "R"
+    List(
+      "declare",
+      "   S : Kaitai.Streams.Stream := Kaitai.Streams.Open (Buffer.all);",
+      s"   R : $topPkg.T;",
+      "begin",
+      s"   $topPkg.Parse (R, Buffer.all, S$parseArgs);",
+      s"   if not $topPkg.Valid (R) then",
+      "      Ada.Text_IO.Put_Line (\"NOPARSE \" & Kaitai.Types.Status_Kind'Image (Kaitai.Streams.Status (S)));",
+      "   else",
+      "      declare",
+      "         Capacity : constant Kaitai.Types.Length := 2 * Size + 16;",
+      "         Target   : Buffer_Access := new Kaitai.Types.Bytes (1 .. Capacity);",
+      "         W        : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target.all);",
+      "      begin",
+      s"         $writeName ($args, Target.all, W$depthArg);",
+      "         if not Kaitai.Writers.OK (W) then",
+      "            Ada.Text_IO.Put_Line (\"WRITEFAIL \" & Kaitai.Types.Status_Kind'Image (Kaitai.Writers.Status (W)));",
+      "         else",
+      "            Ada.Text_IO.Put (\"WRITTEN \");",
+      "            for I in 1 .. Kaitai.Types.Size (Kaitai.Writers.Written (W)) loop",
+      "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) / 16)));",
+      "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) mod 16)));",
+      "            end loop;",
+      "            Ada.Text_IO.New_Line;",
+      "         end if;",
+      "         Free (Target);",
+      "      end;",
+      "   end if;",
+      "end;"
+    ).map(l => "               " + l)
+  }
+
+  /** All identifiers that an expression names (members, attributes of other types, calls, enumerations) */
+  private def namesIn(e: Ast.expr): Set[String] = e match {
+    case Ast.expr.Name(Ast.identifier(n)) => Set(n)
+    case Ast.expr.Attribute(v, Ast.identifier(n)) => namesIn(v) + n
+    case Ast.expr.BoolOp(_, vs) => vs.flatMap(namesIn).toSet
+    case Ast.expr.BinOp(l, _, r) => namesIn(l) ++ namesIn(r)
+    case Ast.expr.UnaryOp(_, o) => namesIn(o)
+    case Ast.expr.IfExp(c, t, f) => namesIn(c) ++ namesIn(t) ++ namesIn(f)
+    case Ast.expr.Compare(l, _, r) => namesIn(l) ++ namesIn(r)
+    case Ast.expr.Call(f, as) => namesIn(f) ++ as.flatMap(namesIn)
+    case Ast.expr.EnumById(_, i, _) => namesIn(i)
+    case Ast.expr.InterpolatedStr(vs) => vs.flatMap(namesIn).toSet
+    case Ast.expr.Subscript(v, i) => namesIn(v) ++ namesIn(i)
+    case Ast.expr.List(vs) => vs.flatMap(namesIn).toSet
+    case Ast.expr.CastToType(v, _) => namesIn(v)
+    case _ => Set()
+  }
+
+  /**
+    * The names of the members whose values the dump shows but `Write` does not give back: the parse instances (not
+    * written) and the value instances that name them or another such member, directly or through other value
+    * instances (over-approximated by name over all the types of the description). The programs have a mode `--seq` in
+    * which they do not dump these members at all (and so cannot fail at them), for the comparison of what `Write` gave
+    * back with what was parsed.
+    */
+  private lazy val notWrittenNames: List[String] = {
+    val allBuf = ListBuffer[ClassSpec]()
+    provider.allClasses.forEachRec(c => allBuf += c)
+    val all = allBuf.toList
+    val tainted = mutable.LinkedHashSet[String]()
+    all.foreach(_.instances.values.foreach { case p: ParseInstanceSpec => tainted += idStr(p.id); case _ => })
+    var changed = true
+    while (changed) {
+      changed = false
+      all.foreach(_.instances.values.foreach {
+        case v: ValueInstanceSpec =>
+          val n = idStr(v.id)
+          if (!tainted.contains(n) && (namesIn(v.value) ++ v.ifExpr.toList.flatMap(namesIn)).exists(tainted.contains)) {
+            tainted += n
+            changed = true
+          }
+        case _ =>
+      })
+    }
+    tainted.toList
+  }
 
   def run(): Unit = {
     if (top.params.nonEmpty) skip("the top-level type has parameters")
@@ -645,6 +753,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("with Kaitai.Floats;")
     p("with Kaitai.Streams;")
     p("with Kaitai.Types;")
+    if (writeMode) p("with Kaitai.Writers;")
     withs.toList.sorted.foreach(w => p(s"with $w;"))
     p("")
     p(s"procedure Dump_${cc.base(name)} is")
@@ -659,6 +768,11 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("   procedure Free is new Ada.Unchecked_Deallocation (Kaitai.Types.Bytes, Buffer_Access);")
     p("")
     windows.foreach(w => p(s"   Window_$w : Kaitai.Types.Slice;"))
+    if (writeMode) {
+      p("   Write_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--write\";")
+      p("   --  the members that Write does not give back (parse instances and what depends on them) are not dumped")
+      p("   Seq_Only : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--seq\";")
+    }
     p("   Output : U.Unbounded_String;")
     p("   Failed : Boolean := False;")
     p("   Why    : U.Unbounded_String;")
@@ -782,7 +896,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("")
     adaProcs.foreach { case (_, ls) => ls.foreach(l => p(if (l.isEmpty) "" else "   " + l)) }
     p("begin")
-    p("   for A in 1 .. Ada.Command_Line.Argument_Count loop")
+    p(if (writeMode) "   for A in (if Write_Mode or else Seq_Only then 2 else 1) .. Ada.Command_Line.Argument_Count loop" else "   for A in 1 .. Ada.Command_Line.Argument_Count loop")
     p("      declare")
     p("         File : constant String := Ada.Command_Line.Argument (A);")
     p("         Size : Kaitai.Types.Length;")
@@ -800,6 +914,11 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("         else")
     p("            Buffer := new Kaitai.Types.Bytes (1 .. Size);")
     p("            Kaitai.Files.Read (File, Buffer.all, Last, Result);")
+    if (writeMode) {
+      p("            if Write_Mode then")
+      writeBlock(parseArgs, topPkg).foreach(p)
+      p("            else")
+    }
     p("            declare")
     p("               S : Kaitai.Streams.Stream := Kaitai.Streams.Open (Buffer.all);")
     p(s"               R : $topPkg.T;")
@@ -818,6 +937,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     p("            else")
     p("               Ada.Text_IO.Put (U.To_String (Output));")
     p("            end if;")
+    if (writeMode) p("            end if;")
     p("            Free (Buffer);")
     p("         end if;")
     p("      exception")
@@ -843,6 +963,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     q("")
     q("out = []")
     q("size = [0]")
+    if (writeMode) q("SEQ_ONLY = len(sys.argv) > 2 and sys.argv[2] == '--seq'  # the members that Write does not give back are not dumped")
     q("DUMP_LIMIT = 8000000  # a dump larger than this is not compared: both sides give up at the same line")
     q("")
     q("def put_line(path, value):")
@@ -882,7 +1003,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     q("")
     pyProcs.foreach(ls => ls.foreach(q))
     q("def main():")
-    q("    for f in sys.argv[2:]:")
+    q(if (writeMode) "    for f in sys.argv[3 if SEQ_ONLY else 2:]:" else "    for f in sys.argv[2:]:")
     q("        out.clear()")
     q("        r = None")
     q("        gc.collect()  # a value with billions of elements must not take the memory of the next input")
@@ -906,5 +1027,56 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
     q("")
     q("main()")
     pyText = py.toString
+
+    if (writeMode) {
+      notWritten = notWrittenNames
+      val pw = new StringBuilder
+      def w(s: String): Unit = pw.append(s).append("\n")
+      w("# Generated by AdaDiff (compiler/tests-overlay); the writer of scripts/diff-python.sh --write")
+      w("import sys")
+      w("")
+      w("sys.setrecursionlimit(100000)")
+      w("sys.path.insert(0, sys.argv[1])")
+      w("from kaitaistruct import KaitaiStream, BytesIO")
+      w(s"import ${top.name.head}")
+      w("")
+      w("class Target(BytesIO):")
+      w("    # a target that knows how far it was written (an instance at a position leaves the end of the seq behind)")
+      w("    hi = 0")
+      w("")
+      w("    def write(self, b):")
+      w("        n = super().write(b)")
+      w("        self.hi = max(self.hi, self.tell())")
+      w("        return n")
+      w("")
+      w("def one(f):")
+      w("    with open(f, 'rb') as fh:")
+      w("        data = fh.read()")
+      w("    step = 'parse'")
+      w("    try:")
+      w(s"        r = ${top.name.head}.${pyClassName(top)}.from_bytes(data)")
+      w("        r._read()")
+      w("        step = 'fetch'")
+      w("        r._fetch_instances()")
+      w("        step = 'check'")
+      w("        r._check()")
+      w("        step = 'write'")
+      w("        target = Target(bytearray(len(data)))")
+      w("        io = KaitaiStream(target)")
+      w("        r._write(io)")
+      w("        return 'WRITTEN ' + bytes(target.getvalue()[:max(target.hi, io.pos())]).hex()")
+      w("    except Exception as e:")
+      w("        what = type(e).__name__ + ': ' + str(e).replace('\\n', ' ')[:200]")
+      w("        return ('NOPARSE ' if step == 'parse' else step.upper() + 'FAIL ') + what")
+      w("")
+      w("def main():")
+      w("    for f in sys.argv[2:]:")
+      w("        res = one(f)")
+      w("        print('@@ ' + f)")
+      w("        print(res)")
+      w("")
+      w("main()")
+      pyWriteText = pw.toString
+    }
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Differential test: the Ada parsers against the Python parsers of the same compiler.
 #
-#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--formats DIR] [NAME ...]
+#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--write] [--formats DIR] [NAME ...]
 #
 # For every format of kaitai_struct_tests that the Ada backend generates
 # (formats/<name>.ksy, or only the NAMEs given), and for the formats of our own in
@@ -37,6 +37,24 @@
 # Ada exception and no result, and no format failed to build; --no-fail makes
 # it 0 in any case.
 #
+# --write adds the comparison of `Write`.  The Ada parsers are generated with --read-write (a format that the
+# backend rejects with the option is skipped, with that reason: run the script without --write for it), and the
+# Python target generates its read-write classes too (a format that it rejects, or whose `_check` or `_write`
+# fails, has no Python bytes to compare).  For every input that the Ada parser accepts, the Ada dump program parses
+# it and writes the value (the program of a format has a mode `--write FILE...`), and the checks are:
+#   write       Ada writes: the status of the writer is ok (otherwise `write-failed`, an Ada exception or no result)
+#   ada-reread  the Ada dump of the bytes that Ada wrote equals the Ada dump of the input
+#   py-reread   the Python dump of the bytes that Ada wrote equals the Ada dump of the input (only where the two
+#               parsers agree on the input; otherwise the check is skipped and counted as such)
+#   idempotent  parsing the bytes that Ada wrote and writing them again gives the same bytes
+#   py-bytes    where the Python target can write (it parses the input, and `_fetch_instances`, `_check` and `_write`
+#               into a stream of the size of the input succeed): the bytes of Python equal those of Ada
+# The dumps leave out the lines of the members that `Write` does not give back (parse instances, and the value
+# instances that depend on them), and the number of them is counted.  The bytes that Ada wrote are also classed
+# against the input: exact, a prefix of it (the data after the value are not written) or another form of the same
+# value (canonical).  Known differences of the writers are in KNOWN_WRITE_DIFFERENCES below.  The results are in the
+# section "Write" of results.md and in DIR/diffs-write; a difference makes the exit status 1 as before.
+#
 # --reuse keeps what is in DIR from an earlier run (parsers, dumps, inputs)
 # instead of generating it again, so that a generated parser can be changed by
 # hand to see whether the comparison finds the change; the programs are built
@@ -67,6 +85,7 @@ no_fail=0
 jobs=2
 inputs=200
 reuse=0
+write=0
 extra=$here/compiler/diff-formats
 names=()
 
@@ -77,6 +96,7 @@ while [ $# -gt 0 ]; do
       --jobs) jobs=$2; shift 2 ;;
       --no-fail) no_fail=1; shift ;;
       --reuse) reuse=1; shift ;;
+      --write) write=1; shift ;;
       --formats) extra=$2; shift 2 ;;
       -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
       -*) echo "unknown option $1" >&2; exit 2 ;;
@@ -113,6 +133,25 @@ KNOWN_DIFFERENCES=(
    "rotate-beyond-7@@value@@process_rotate@@r\\.buf3@@.*@@rol and ror rotate by the amount modulo 8 in Ada; for an amount of 8 or more the runtimes of the other targets give results that are not rotations and differ from each other (docs/codegen.md, What differs); only if key is 8 or more@@rotate-key-beyond-7"
    "fstring-substring@@value@@x_substr_fstr@@r\\.f_(sub|const|from_0) =@@.*@@the Python target writes \`substring\` of an f-string without parentheses around the string (\`'<' + name + '>'[a:b]\`), so that it slices the last piece only and gives a string that is not the substring; Ada gives the substring of the whole string (docs/codegen.md, What differs)@@"
    "rotate-beyond-7-python@@py-fails@@x_cond_process@@.*@@^ValueError: negative shift count@@ror by an amount of 8 or more in a conditional expression: Ada rotates by the amount modulo 8, the runtime of the Python target shifts by a negative count and fails (docs/codegen.md, What differs); only if the amount is 8 or more@@"
+)
+
+# Differences between what the Ada `Write` and what the write support of the Python target produce that are intended
+# or documented: "id@@check@@format regexp@@detail regexp@@reason@@test", the check being `py-bytes` (the bytes differ),
+# `py-reread` or `ada-reread` (a dump of what was written differs), `write` (the Ada writer fails); the detail is the
+# first difference (for `py-bytes`: `same value, other bytes: offset N: Ada xx, Python yy`, or `ANOTHER VALUE ...` if the
+# bytes of one of the two do not parse to the value of the input, which no entry should match; for a dump: the two
+# lines); the test is empty
+# `has-not-written` (the format has parse instances, or value instances that depend on them, which `Write` does not
+# write) or `output-shorter` (what Ada wrote is shorter than the input).  Keep the list short and specific.
+KNOWN_WRITE_DIFFERENCES=(
+   "pad-term-only-byte@@py-bytes@@bytes_pad_term|bytes_pad_term_empty|process_bytes_pad_term|process_struct_pad_term|str_pad_term|str_pad_term_empty|x_terminators@@^same value, other bytes: offset [0-9]+: Ada 40, Python 00\$@@a field with a size and a terminator but no padding byte: Ada fills the rest of the field after the terminator with the terminator byte, the Python target with 0 (the generated code calls write_bytes_limit (buf, size, term, 0)); both parse to the same value, as the bytes after the terminator are not read (docs/codegen.md, Writing)@@"
+   "instances-not-written@@py-bytes@@.*@@^same value, other bytes: length: Ada [0-9]+, Python [0-9]+ \\(the beginning is equal\\)\$@@.*@@Write does not write parse instances (docs/codegen.md, Writing); the Python target writes them at their position, after the end of the seq, so its output is longer and begins with what Ada wrote@@has-not-written"
+   "instances-not-written-dump-fails@@py-bytes@@x_cast@@^value not compared, the dump of the input fails, other bytes: length: Ada [0-9]+, Python [0-9]+ \\(the beginning is equal\\)\$@@.*@@as instances-not-written; the value is not compared because the Ada dump of the input itself fails at a cast to a case that the value is not (undefined r.first_a, as in x_cast_wrong), so only the length and the beginning of the bytes are checked@@has-not-written"
+   "process-unused-rest@@py-bytes@@x_cycle_process|x_cycle_write_cut|x_rep_process@@^same value, other bytes: offset [0-9]+: Ada [0-9a-f]{2}, Python (00|55|9e)\$@@.*@@bytes of a window with process that the value does not read: Ada writes the bytes it kept from the input, the Python target writes zeros (BytesIO (bytes (size))) and applies the process to them, so 00, 0x55 for xor (0x55) and 0x9e for xor (0x9e); both outputs parse to the value of the input@@"
+   "nan-quiet@@py-bytes@@floating_points@@^same value, other bytes: offset [0-9]+: Ada 9e, Python de\$@@.*@@a signalling not-a-number: Ada writes the bits it read, the Python float conversion of the target sets the quiet bit; both are not-a-number, which is what the dump compares@@"
+   "root-eof-after-cut@@ada-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@an instance of the root with _io.eof: the input has bytes after the value, Write does not write them, and in the shorter output the root stream is at its end@@output-shorter"
+   "root-eof-after-cut-py@@py-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@as root-eof-after-cut, read by the Python parser@@output-shorter"
+   "python-timeout@@py-bytes@@nav_parent@@^Python writer: NORESULT rc=124 timeout@@.*@@the Python target does not finish on these inputs, as it does not for the parse of them in the normal run (class Python timeout or memory)@@"
 )
 
 # ---------------------------------------------------------------- tools
@@ -215,9 +254,9 @@ stage_jar=$(ls "$KSC_DIR"/jvm/target/universal/stage/lib/io.kaitai*compiler*.jar
 classpath=$(echo "$classpath" | sed "s#[^:]*kaitai-struct-compiler_2.13.jar#$stage_jar#")
 
 if [ "$reuse" -eq 0 ]; then
-   rm -rf "$out/gen" "$out/py" "$out/dump" "$out/inputs" "$out/status"
+   rm -rf "$out/gen" "$out/py" "$out/pyrw" "$out/dump" "$out/inputs" "$out/status"
 fi
-rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj"
+rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj" "$out/written" "$out/written-py" "$out/diffs-write"
 mkdir -p "$out/gen" "$out/py" "$out/dump" "$out/inputs" "$out/status" "$out/log" "$out/run"
 
 # ---------------------------------------------------- 1. the parsers
@@ -241,10 +280,12 @@ gen_one() {
       printf 'skipped\tno test with a data file\n' > "$out/status/$n"
       return
    fi
-   if ! "$ksc" -t ada --outdir "$out/gen/$n" -I "$KST_DIR/formats" -I "$KST_DIR/formats/ks_path" -I "$extra" \
+   rw=()
+   [ "$write" -eq 0 ] || rw=(--read-write)
+   if ! "$ksc" -t ada "${rw[@]}" --outdir "$out/gen/$n" -I "$KST_DIR/formats" -I "$KST_DIR/formats/ks_path" -I "$extra" \
       "$ksy" > "$out/log/$n.ksc.log" 2>&1; then
       msg=$(grep -v '^Picked up' "$out/log/$n.ksc.log" | grep -m1 '[A-Za-z]' | sed "s#^[^ ]*/formats/##" || true)
-      printf 'skipped\tthe backend rejects it: %s\n' "${msg:-no message}" > "$out/status/$n"
+      printf 'skipped\tthe backend rejects it%s: %s\n' "${rw:+ with --read-write}" "${msg:-no message}" > "$out/status/$n"
       rm -rf "$out/gen/$n"
       return
    fi
@@ -255,10 +296,19 @@ gen_one() {
       rm -rf "$out/gen/$n" "$out/py/$n"
       return
    fi
+   if [ "$write" -eq 1 ]; then
+      # the classes of the Python target that can write; if it rejects the format there are none to compare with
+      mkdir -p "$out/pyrw/$n"
+      if ! "$ksc" -t python --read-write --outdir "$out/pyrw/$n" -I "$KST_DIR/formats" -I "$KST_DIR/formats/ks_path" -I "$extra" \
+         "$ksy" > "$out/log/$n.ksc-python-rw.log" 2>&1; then
+         msg=$(grep -v '^Picked up' "$out/log/$n.ksc-python-rw.log" | grep -m1 '[A-Za-z]' || true)
+         printf '%s\n' "${msg:-no message}" > "$out/pyrw/$n/.rejected"
+      fi
+   fi
    printf '%s\n%s\n' "$data" "$ksy" > "$out/gen/$n/.source"
 }
 export -f gen_one
-export ksc out KST_DIR reuse extra
+export ksc out KST_DIR reuse extra write
 printf '%s\n' "${names[@]}" | xargs -P "$jobs" -I{} bash -c 'gen_one {}'
 
 generated=()
@@ -273,7 +323,7 @@ step "generating the dump programs"
 dumped=()
 if [ ${#generated[@]} -gt 0 ]; then
    if [ "$reuse" -eq 0 ] || [ ! -d "$out/dump/${generated[0]}" ]; then
-      java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
+      ADA_DIFF_WRITE=$write java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
          "$KST_DIR/formats:$extra" "$KST_DIR/formats/ks_path" "$out/dump" "${generated[@]}" > "$out/log/adadiff.log" 2>&1 \
          || { tail -20 "$out/log/adadiff.log"; exit 1; }
    fi
@@ -572,10 +622,11 @@ printf '%s\n' "${names[@]}" > "$out/names.txt"
 printf '%s\n' "${dumped[@]}" > "$out/dumped.txt"
 printf '%s\n' "${built[@]}" > "$out/built.txt"
 printf '%s\n' "${KNOWN_DIFFERENCES[@]}" > "$out/known.txt"
-"$py" -I - "$out" "$jobs" "$py" <<'PY'
+printf '%s\n' ${KNOWN_WRITE_DIFFERENCES[@]+"${KNOWN_WRITE_DIFFERENCES[@]}"} > "$out/knownw.txt"
+"$py" -I - "$out" "$jobs" "$py" "$write" <<'PY'
 import collections, concurrent.futures, os, re, shutil, subprocess, sys
 
-out, jobs, py = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+out, jobs, py, write = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4] == "1"
 
 
 def lines(name):
@@ -670,7 +721,68 @@ def process(n):
     files = sorted(os.listdir(d))
     ada = run_side(lambda fs: [os.path.join(out, "bin", "dump_" + n)] + fs, files, d)
     pyr = run_side(lambda fs: [py, os.path.join(out, "dump", n, "dump_" + n + ".py"), os.path.join(out, "py", n)] + fs, files, d)
-    return n, files, ada, pyr
+    return n, files, ada, pyr, (process_write(n, files, d, ada, pyr) if write else None)
+
+
+def process_write(n, files, d, ada, pyr):
+    """The runs of `--write`: Ada writes every input it parses; Python (read-write classes) parses, checks and writes
+    every input; the Ada and the Python dump programs and the Ada writer run on the bytes that Ada wrote. The dumps
+    that are compared leave out the members that `Write` does not give back (`--seq`); for a format that has none
+    they are the dumps of the parse comparison"""
+    exe = os.path.join(out, "bin", "dump_" + n)
+    adaw = run_side(lambda fs: [exe, "--write"] + fs, files, d)
+    rej = os.path.join(out, "pyrw", n, ".rejected")
+    if os.path.exists(rej):
+        pyw = None
+        pyw_why = open(rej).read().strip()
+    elif not os.path.isdir(os.path.join(out, "pyrw", n)):
+        pyw, pyw_why = None, "no read-write classes of the Python target"
+    else:
+        pyw = run_side(lambda fs: [py, os.path.join(out, "dump", n, "write_" + n + ".py"), os.path.join(out, "pyrw", n)] + fs, files, d)
+        pyw_why = ""
+    wd = os.path.join(out, "written", n)
+    os.makedirs(wd, exist_ok=True)
+    wfiles = []
+    for f in files:
+        r = adaw[f]
+        if r[0] == "OK" and r[1] and r[1][0].startswith("WRITTEN "):
+            with open(os.path.join(wd, f), "wb") as fh:
+                fh.write(bytes.fromhex(r[1][0][8:]))
+            wfiles.append(f)
+    nwp = os.path.join(out, "dump", n, "notwritten.txt")
+    has_nw = os.path.exists(nwp) and os.path.getsize(nwp) > 0
+    pydump = [py, os.path.join(out, "dump", n, "dump_" + n + ".py"), os.path.join(out, "py", n)]
+    seq = ["--seq"] if has_nw else []
+    if wfiles:
+        if has_nw:
+            adas_in = run_side(lambda fs: [exe, "--seq"] + fs, wfiles, d)
+            pys_in = run_side(lambda fs: pydump + ["--seq"] + fs, wfiles, d)
+        else:
+            adas_in = {f: ada[f] for f in wfiles}
+            pys_in = {f: pyr[f] for f in wfiles}
+        adad = run_side(lambda fs: [exe] + seq + fs, wfiles, wd)
+        pyd = run_side(lambda fs: pydump + seq + fs, wfiles, wd)
+        adaw2 = run_side(lambda fs: [exe, "--write"] + fs, wfiles, wd)
+    else:
+        adas_in = pys_in = adad = pyd = adaw2 = {}
+    # Where the bytes of Python differ from those of Ada: does Python's output mean the same value? Its dump (parsed by
+    # Python) is compared with the dump of the input, so that a difference in bytes that the parsers ignore (the padding
+    # after a terminator) is told from a difference in the value
+    pyd_py = {}
+    if pyw is not None and wfiles:
+        pdir = os.path.join(out, "written-py", n)
+        os.makedirs(pdir, exist_ok=True)
+        pfiles = []
+        for f in wfiles:
+            r = pyw[f]
+            pl = r[1][0] if r[0] == "OK" and r[1] else ""
+            if pl.startswith("WRITTEN ") and pl[8:] != adaw[f][1][0][8:]:
+                with open(os.path.join(pdir, f), "wb") as fh:
+                    fh.write(bytes.fromhex(pl[8:]))
+                pfiles.append(f)
+        if pfiles:
+            pyd_py = run_side(lambda fs: pydump + seq + fs, pfiles, pdir)
+    return dict(adaw=adaw, pyw=pyw, pyw_why=pyw_why, adas_in=adas_in, pys_in=pys_in, adad=adad, pyd=pyd, adaw2=adaw2, pyd_py=pyd_py)
 
 
 def norm(line):
@@ -769,9 +881,11 @@ def known_id(n, cls, aw, pw, plines=()):
 
 work = sorted(built)
 results = {}
+wresults = {}
 with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
-    for n, files, ada, pyr in ex.map(process, work):
+    for n, files, ada, pyr, wr in ex.map(process, work):
         results[n] = (files, ada, pyr)
+        wresults[n] = wr
 
 per = {}
 groups = collections.OrderedDict()
@@ -901,7 +1015,253 @@ for key, g in groups.items():
     print(f"  DIFF {key[0]}: {label[g['cls']]}: {(g['first'] or g['detail'])[:140]} ({len(g['files'])} inputs)")
 for n in build_failed:
     print(f"  BUILD FAILED {n}: {status[n][1][:150]}")
-open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed)))
+# ------------------------------------------------------------------ Write (--write)
+
+write_bad = 0
+if write:
+    known_w = [l.split("@@", 5) for l in lines("knownw.txt") if l.count("@@") >= 5]
+    WCHECKS = ["write", "ada-reread", "py-reread", "idempotent", "py-bytes"]
+
+    def first_diff_lines(x, y):
+        for i in range(max(len(x), len(y))):
+            u = x[i] if i < len(x) else "(end of the dump)"
+            v = y[i] if i < len(y) else "(end of the dump)"
+            if u != v:
+                return f"line {i + 1}: {u} / {v}"
+        return ""
+
+    def first_diff_bytes(x, y, nx="Ada", ny="Python"):
+        if x == y:
+            return ""
+        for i in range(min(len(x), len(y))):
+            if x[i] != y[i]:
+                return f"offset {i}: {nx} {x[i]:02x}, {ny} {y[i]:02x}"
+        return f"length: {nx} {len(x)}, {ny} {len(y)}"
+
+    def has_not_written(n):
+        p = os.path.join(out, "dump", n, "notwritten.txt")
+        return os.path.exists(p) and os.path.getsize(p) > 0
+
+    def known_write_id(n, check, detail, shorter=False):
+        for kid, kcheck, kfmt, kdet, why, test in known_w:
+            if kcheck == check and re.fullmatch(kfmt, n) and re.search(kdet, detail):
+                if test == "has-not-written" and not has_not_written(n):
+                    continue
+                if test == "output-shorter" and not shorter:
+                    continue
+                return kid
+        return None
+
+    wtot = {c: collections.Counter() for c in WCHECKS}
+    seed_kind = {}
+    wform = {}
+    wgroups = collections.OrderedDict()
+    wknown = collections.Counter()
+    wknown_where = collections.Counter()
+    wskips = collections.Counter()
+    exclusions = collections.Counter()
+    for n in work:
+        files, ada, pyr = results[n]
+        wr = wresults[n]
+        st = collections.Counter()
+        for f in files:
+            data = open(os.path.join(out, "inputs", n, f), "rb").read()
+            a, p = ada[f], pyr[f]
+            aw = wr["adaw"][f]
+            res = {}
+            # the Ada and the Python dump of the input without the members that Write does not give back
+            a_seq, p_seq = wr["adas_in"].get(f, a), wr["pys_in"].get(f, p)
+            # the Ada dump (the parse comparison of the normal run) and the writer must agree whether the input parses
+            if aw[0] in ("EXCEPTION", "NORESULT"):
+                res["write"] = ("diff", ("Ada exception: " if aw[0] == "EXCEPTION" else "no result: ") + aw[2][:100])
+            else:
+                line = aw[1][0] if aw[1] else ""
+                dump_parsed = None if a[0] not in ("OK", "FAILED") else (a[0] == "OK" or not a[2].startswith("parse "))
+                if line.startswith("NOPARSE"):
+                    st["not parsed"] += 1
+                    if dump_parsed:
+                        res["write"] = ("diff", "the dump program parsed the input and the writer did not: " + line)
+                    else:
+                        continue
+                elif dump_parsed is False:
+                    res["write"] = ("diff", "the dump program did not parse the input and the writer did: " + line[:60])
+                elif line.startswith("WRITEFAIL"):
+                    res["write"] = ("diff", "write failed: " + line[10:])
+                elif not line.startswith("WRITTEN "):
+                    res["write"] = ("diff", "unexpected output of the writer: " + line[:60])
+                else:
+                    res["write"] = ("ok", "")
+            st["parsed"] += 1
+            wbytes = None
+            if res["write"][0] == "ok":
+                wbytes = bytes.fromhex(aw[1][0][8:])
+                kind = "exact" if wbytes == data else "prefix" if data.startswith(wbytes) else "canonical"
+                st[kind] += 1
+                if f == "seed.bin":
+                    seed_kind[n] = kind
+                d2 = wr["adad"].get(f)
+                if a[0] == "OK" and a_seq[0] == "OK":
+                    exclusions["left out"] += len(a[1]) - len(a_seq[1])
+                if a_seq[0] == "OK":
+                    if d2 is None or d2[0] != "OK":
+                        res["ada-reread"] = ("diff", "Ada dump of the written bytes: " + (d2[0] + " " + d2[2] if d2 else "none"))
+                    else:
+                        exclusions["compared"] += len(a_seq[1])
+                        res["ada-reread"] = ("ok", "") if a_seq[1] == d2[1] else ("diff", first_diff_lines(a_seq[1], d2[1]))
+                else:
+                    res["ada-reread"] = ("skip", "the Ada dump of the input fails")
+                if a_seq[0] == "OK" and p_seq[0] == "OK" and a_seq[1] == p_seq[1]:
+                    pd = wr["pyd"].get(f)
+                    if pd is None or pd[0] != "OK":
+                        res["py-reread"] = ("diff", "Python cannot read what Ada wrote: " + (pd[0] + " " + pd[2] if pd else "none")[:100])
+                    else:
+                        res["py-reread"] = ("ok", "") if a_seq[1] == pd[1] else ("diff", first_diff_lines(a_seq[1], pd[1]))
+                else:
+                    res["py-reread"] = ("skip", "the parsers do not agree on the input")
+                w2 = wr["adaw2"].get(f)
+                if w2 is not None and w2[0] == "OK" and w2[1] and w2[1][0] == aw[1][0]:
+                    res["idempotent"] = ("ok", "")
+                elif w2 is None or w2[0] != "OK" or not w2[1]:
+                    res["idempotent"] = ("diff", "the second write: " + ((w2[0] + " " + w2[2]) if w2 else "none"))
+                elif not w2[1][0].startswith("WRITTEN "):
+                    res["idempotent"] = ("diff", "the second write: " + w2[1][0][:60])
+                else:
+                    res["idempotent"] = ("diff", first_diff_bytes(wbytes, bytes.fromhex(w2[1][0][8:]), "first", "second"))
+                # the bytes of the Python target
+                if wr["pyw"] is None:
+                    res["py-bytes"] = ("skip", "Python: " + wr["pyw_why"][:80])
+                else:
+                    r = wr["pyw"][f]
+                    pl = r[1][0] if r[1] else ""
+                    if r[0] in ("EXCEPTION", "NORESULT"):
+                        res["py-bytes"] = ("diff", "Python writer: " + r[0] + " " + r[2][:80])
+                    elif pl.startswith("NOPARSE"):
+                        res["py-bytes"] = ("skip", "Python does not parse the input")
+                    elif pl.startswith("WRITTEN "):
+                        pb = bytes.fromhex(pl[8:])
+                        if pb == wbytes:
+                            res["py-bytes"] = ("ok", "")
+                        else:
+                            if has_not_written(n) and len(pb) > len(wbytes) and pb[: len(wbytes)] == wbytes:
+                                # Python writes the parse instances after the end of the seq: what Ada wrote is its beginning
+                                how = f"length: Ada {len(wbytes)}, Python {len(pb)} (the beginning is equal)"
+                            else:
+                                how = first_diff_bytes(wbytes, pb)
+                            pd2 = wr["pyd_py"].get(f)
+                            if a_seq[0] != "OK":
+                                what = "value not compared, the dump of the input fails"
+                            elif res["ada-reread"][0] != "ok":
+                                # Ada's own bytes do not mean the value: never an explanation by the other bytes
+                                what = "ANOTHER VALUE in the bytes of Ada"
+                            elif pd2 is None or pd2[0] != "OK":
+                                what = "Python cannot read its own bytes: " + (pd2[0] + " " + pd2[2] if pd2 else "none")[:60]
+                            elif pd2[1] == a_seq[1]:
+                                what = "same value"
+                            else:
+                                what = "ANOTHER VALUE in the bytes of Python (" + first_diff_lines(a_seq[1], pd2[1])[:80] + ")"
+                            res["py-bytes"] = ("diff", what + ", other bytes: " + how)
+                    else:
+                        res["py-bytes"] = ("skip", "Python cannot write: " + re.sub(r"\d+", "N", pl)[:70])
+            for c, (status, detail) in res.items():
+                if status == "diff":
+                    kid = known_write_id(n, c, detail, wbytes is not None and len(wbytes) < len(data))
+                    if kid is not None:
+                        wtot[c]["known"] += 1
+                        wknown[kid] += 1
+                        wknown_where[(kid, n)] += 1
+                        st["known"] += 1
+                        continue
+                    wtot[c]["different"] += 1
+                    st[c + " different"] += 1
+                    key = (n, c, re.sub(r"\d+", "N", detail)[:100])
+                    g = wgroups.setdefault(key, {"files": [], "detail": detail, "check": c})
+                    g["files"].append(f)
+                elif status == "skip":
+                    wtot[c]["skipped"] += 1
+                    wskips[(c, re.sub(r"[0-9a-f]{16,}", "...", detail))] += 1
+                else:
+                    wtot[c]["ok"] += 1
+                    st[c + " ok"] += 1
+        wform[n] = st
+
+    # the data of the differences
+    for key, g in wgroups.items():
+        n = key[0]
+        d = os.path.join(out, "diffs-write", n)
+        os.makedirs(d, exist_ok=True)
+        wr = wresults[n]
+        for f in g["files"]:
+            base = f[:-4]
+            shutil.copy(os.path.join(out, "inputs", n, f), os.path.join(d, base + ".in"))
+            with open(os.path.join(d, base + ".ada"), "w") as fh:
+                fh.write("\n".join(wr["adaw"][f][1]) + "\n" + wr["adaw"][f][2] + "\n")
+            if wr["pyw"] is not None:
+                with open(os.path.join(d, base + ".py"), "w") as fh:
+                    fh.write("\n".join(wr["pyw"][f][1]) + "\n" + wr["pyw"][f][2] + "\n")
+
+    wbad = sum(len(g["files"]) for g in wgroups.values())
+    write_bad = wbad
+    with open(os.path.join(out, "results.md"), "a") as f:
+        f.write("\n## Write\n\n")
+        f.write("The Ada parsers are generated with `--read-write`; the Python classes too. For every input that the Ada "
+                "parser accepts: Ada writes it; the Ada and the Python dump of the bytes Ada wrote equal the Ada dump of the "
+                "input (without the members that `Write` does not give back); writing them again gives the same bytes; and "
+                "where the Python target can write the input, its bytes equal Ada's.\n\n")
+        tp = sum(wform[n]["parsed"] for n in work)
+        f.write(f"{len(work)} formats, {tp} inputs parsed by Ada, of {sum(len(results[n][0]) for n in work)} (the others are "
+                f"not written). Bytes written: ")
+        f.write(", ".join(f"{k} {sum(wform[n][k] for n in work)}" for k in ("exact", "prefix", "canonical")))
+        f.write(" (exact: the input; prefix: the input without the data after the value; canonical: another form of "
+                "the same value).\n\n")
+        f.write("| Check | ok | known | different | skipped |\n|---|---|---|---|---|\n")
+        for c in WCHECKS:
+            t = wtot[c]
+            f.write(f"| {c} | {t['ok']} | {t['known']} | {t['different']} | {t['skipped']} |\n")
+        f.write(f"\nLines of the dumps compared: {exclusions['compared']}; left out as members that `Write` does not give "
+                f"back (parse instances and what depends on them; counted in the inputs where the plain dump works): "
+                f"{exclusions['left out']}.\n\n")
+        if known_w:
+            f.write("### Known differences of the writers\n\n| Id | Inputs | Reason |\n|---|---|---|\n")
+            for kid, kcheck, kfmt, kdet, why, test in known_w:
+                f.write(f"| {kid} | {wknown[kid]} | {why} |\n")
+            f.write("\nWhere they were found:\n\n| Id | Format | Inputs |\n|---|---|---|\n")
+            for (kid, n), cnt in sorted(wknown_where.items()):
+                f.write(f"| {kid} | {n} | {cnt} |\n")
+            f.write("\n")
+        f.write("### Skipped checks\n\n| Check | Reason | Inputs |\n|---|---|---|\n")
+        for (c, why), cnt in sorted(wskips.items()):
+            f.write(f"| {c} | {why.replace('|', chr(92) + '|')} | {cnt} |\n")
+        f.write("\n### Formats\n\n")
+        f.write("| Format | Data file | Parsed | exact | prefix | canonical | write | ada-reread | py-reread | idempotent | py-bytes same | known | different |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+        for n in work:
+            s_ = wform[n]
+            diffs = sum(s_[c + " different"] for c in WCHECKS)
+            f.write(f"| {n} | {seed_kind.get(n, 'not written')} | {s_['parsed']} | {s_['exact']} | {s_['prefix']} | {s_['canonical']} | {s_['write ok']} | "
+                    f"{s_['ada-reread ok']} | {s_['py-reread ok']} | {s_['idempotent ok']} | {s_['py-bytes ok']} | {s_['known']} | {diffs} |\n")
+        f.write("\n### Differences of the writers\n\n")
+        if not wgroups:
+            f.write("None.\n")
+        for key, g in wgroups.items():
+            n = key[0]
+            best = min(g["files"], key=lambda x: (os.path.getsize(os.path.join(out, "inputs", n, x)), x))
+            data = open(os.path.join(out, "inputs", n, best), "rb").read()
+            f.write(f"#### {n}: {g['check']}: {g['detail']}\n\n")
+            f.write(f"- inputs: {len(g['files'])} ({', '.join(g['files'][:6])}{', ...' if len(g['files']) > 6 else ''}), kept in `diffs-write/{n}/`\n")
+            f.write(f"- smallest: `{best}`, {len(data)} bytes: `{data.hex() if len(data) <= 96 else data[:96].hex() + '...'}`\n\n")
+
+    print()
+    print("write: " + ", ".join(f"{k} {sum(wform[n][k] for n in work)}" for k in ("parsed", "exact", "prefix", "canonical")))
+    for c in WCHECKS:
+        t = wtot[c]
+        print(f"  {c:12} ok {t['ok']:6}  known {t['known']:5}  different {t['different']:5}  skipped {t['skipped']:6}")
+    print(f"  dump lines compared {exclusions['compared']}, left out (not written members) {exclusions['left out']}")
+    for kid, cnt in wknown.items():
+        print(f"    known {kid}: {cnt}")
+    for key, g in wgroups.items():
+        print(f"  WRITE DIFF {key[0]}: {g['check']}: {g['detail'][:140]} ({len(g['files'])} inputs)")
+
+open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed) + write_bad))
 PY
 echo "results: $out/results.md"
 

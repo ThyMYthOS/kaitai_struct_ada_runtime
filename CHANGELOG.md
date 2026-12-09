@@ -21,11 +21,29 @@
   type that holds such a field has `Belongs_To` and `Write` has the parameter `Buffer`, which must be the input. New
   with the option: `opaque_external_type`, `opaque_external_type_02_parent`, `opaque_with_param` and
   `type_ternary_opaque` of the test suite, `x_opaque_field` and `x_opaque_term` of `compiler/diff-formats`. An opaque
-  type that is a case of a `switch-on`, an element of a repetition or cut at a terminator that is included is
-  rejected with the option. `scripts/diff-python.sh` generates the description that an opaque type stands for and
+  type that is a case of a `switch-on` or an element of a repetition that is not cut at a terminator is rejected with
+  the option. `scripts/diff-python.sh` generates the description that an opaque type stands for and
   compares its members, and `--write` compares the write support of the Python target with it.
 
+- `--read-write` generates a field of a user type that is cut from bytes with a `size` and a terminator or padding
+  (`struct_pad_term` and `struct_pad_term_equal` of the test suite, `x_cut_size` of `compiler/diff-formats`): the value
+  is written into a `Subwriter` over the cut, followed by the bytes of the cut that it did not write, the terminator
+  and the padding. A type in a cycle with such a field is still rejected.
+
 ### Fixed
+
+- `Write` of a field of a user type that is cut from bytes at a terminator, with `size-eos`, or with a `size` and
+  padding could write a value that parses to another value when the type reads fewer bytes than the cut holds: the
+  bytes it did not read were lost, so that a type that reads to the end of its stream (an `eos-error: false` field,
+  `size-eos`, a repetition to the end) found another end, and the terminator or the bytes of an opaque type that
+  stopped early were not written. `Parse` keeps the cut as the component `X_Raw`, and `Write` writes the value into
+  a `Subwriter` over the cut and then the bytes of the cut that the value did not write; an element of a repetition
+  is cut again from a copy of the cursor, and an opaque type writes the whole cut (`X_Span`). The type that holds
+  such a field has `Belongs_To`, and `Write` has the parameter `Buffer`, as for a field with `process`. New with the
+  option: `x_cut_term`, `x_cut_eos`, `x_cut_nested`, `x_cut_bytes`, `x_cut_zero`, `x_cut_rep` and `x_cut_switch` of
+  `compiler/diff-formats`. The suite formats `term_struct` to `term_struct4`, `repeat_eos_term_struct`,
+  `repeat_n_term_struct`, `repeat_until_term_struct` and `x_cycle_write_cut` have another `Write` and are proven
+  again. An opaque type cut at a terminator that is included is generated now.
 
 - A `switch-on` over a Boolean with both the case `true` and the case `false` generated `when others => null` in
   `Parse` and `Write`, which GNAT reports as redundant, and `Parse` initialised `This` although every path assigned

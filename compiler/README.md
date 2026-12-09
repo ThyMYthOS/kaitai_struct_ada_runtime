@@ -166,9 +166,9 @@ option these are rejected, each with an error that names the construct: a
 repetition in a type that contains itself or is part of a cycle of types whose elements are cut from bytes, a field
 of such a type that depends on a value, a terminator of more than one byte, a terminator
 that is included but not consumed, a value cut from bytes with a size and a
-terminator or padding, an integer switch whose cases have different types and one of them is a bit field,
-`contents` with a condition, an opaque type that is a case of a switch, an element of a repetition or cut at a
-terminator that is included. A
+terminator or padding in a type that is in a cycle, an integer switch whose cases have different types and one of
+them is a bit field, `contents` with a condition, an opaque type that is a case of a switch or an element of a
+repetition that is not cut at a terminator. A
 custom `process` is written like the other processes, as the bytes of the
 input, and so is a field of an opaque type: `Parse` keeps the span of the bytes that the foreign `Parse` read
 ("Writing foreign values" in `docs/codegen.md`), and the package of the type needs no `Write`.
@@ -454,7 +454,9 @@ cannot write the format or cannot read the input. A difference in the bytes
 can be given a reason in `KNOWN_WRITE_DIFFERENCES` in the script (id, check,
 format, detail, reason, optional test), and is then counted as known, not
 hidden, as for `KNOWN_DIFFERENCES`. The entries are `pad-term-only-byte` (the rest of a field with a terminator and
-no padding byte is the terminator byte in Ada and 0 in the Python target), `instances-not-written` (Python writes the
+no padding byte is the terminator byte in Ada and 0 in the Python target), `cut-unused-rest` (a type cut at a
+terminator, with `size-eos`, or with a `size` and padding that does not read all of the cut: Ada writes the bytes of the
+cut that it kept, the Python target writes zeros, or fails where the terminator is 0), `instances-not-written` (Python writes the
 parse instances after the seq, so its output is longer), `process-unused-rest` (a window with `process` that the
 value does not read fully: the bytes of the input in Ada, zeros processed in Python), `nan-quiet` (a signalling NaN),
 `root-eof-after-cut` (an instance with `_io.eof` of the root, where `Write` does not write the data after the

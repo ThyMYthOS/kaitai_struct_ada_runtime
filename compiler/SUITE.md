@@ -217,20 +217,22 @@ Totals of the run:
 | Result | Tests |
 |---|---|
 | passed | 241 |
-| canonical | 31 |
+| canonical | 33 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 45 |
+| not generated | 43 |
 | not translated | 2 |
 | total | 320 |
 
-32 of the 273 test programs of this run print no `round trip` line: the input
+32 of the 275 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 31 of them are
 among the 241 that passed, because the failure is what the test expects; the
 other 210 printed `round trip: same`. The table and these numbers are those of the
-run of 2026-12-08, derived for the step that writes opaque types: `opaque_external_type`
+run of 2026-12-08, derived for the step that writes opaque types, and measured again for the step that writes a value
+cut with a size and a terminator or padding (`struct_pad_term` and `struct_pad_term_equal` are generated, and canonical
+with the padding byte; the other results did not change): `opaque_external_type`
 and `type_ternary_opaque` are generated with the option now, and a run of these two
 tests with `--round-trip` printed `round trip: same` for both. The build log of this run is not free of warnings, unlike
 that of the plain run: all 271 test programs have `-gnatwu` or `-gnatwk`
@@ -238,13 +240,12 @@ warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 13 more tests than the plain run: `str_pad_term_utf16`,
-`term_strz_utf16_v1` to `v4` (a terminator of more than one byte), `struct_pad_term`, `struct_pad_term_equal` (a value cut
-from bytes with a size and a terminator or padding), and `instance_in_repeat_expr`,
+`--read-write` rejects 11 more tests than the plain run: `str_pad_term_utf16`,
+`term_strz_utf16_v1` to `v4` (a terminator of more than one byte), and `instance_in_repeat_expr`,
 `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,
 `valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write).
 
-### The 31 canonical tests, by cause
+### The 33 canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of
 these tests but the seven of the last row `Write` produced as many bytes as `Parse` consumed.
@@ -252,7 +253,7 @@ these tests but the seven of the last row `Write` produced as many bytes as `Par
 | Cause | Tests |
 |---|---|
 | bits that no field reads are written as zero | `bits_byte_aligned`, `bits_enum`, `bits_seq_endian_combo`, `combine_bool`, `expr_bits`, `params_pass_bool` |
-| padding, and what follows a terminator in a field with a size, is written with the padding byte | `bytes_pad_term`, `bytes_pad_term_empty`, `bytes_pad_term_equal`, `bytes_eos_pad_term`, `str_pad_term`, `str_pad_term_empty`, `str_pad_term_equal`, `str_eos_pad_term`, `str_eos_pad_term_empty`, `str_eos_pad_term_equal`, `process_bytes_pad_term`, `process_struct_pad_term`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad_term` |
+| padding, and what follows a terminator in a field with a size, is written with the padding byte | `bytes_pad_term`, `bytes_pad_term_empty`, `bytes_pad_term_equal`, `bytes_eos_pad_term`, `str_pad_term`, `str_pad_term_empty`, `str_pad_term_equal`, `str_eos_pad_term`, `str_eos_pad_term_empty`, `str_eos_pad_term_equal`, `process_bytes_pad_term`, `process_struct_pad_term`, `struct_pad_term`, `struct_pad_term_equal`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad_term` |
 | the unused rest of a substream is written as zeros | `buffered_struct`, `expr_sizeof_value_sized`, `nav_parent_switch_cast` |
 | the terminator that the last field leaves in the stream (`consume: false`) is written, one byte more than `Parse` consumed; the output is the input | `repeat_n_term_bytes`, `repeat_n_term_struct`, `repeat_until_term_bytes`, `repeat_until_term_struct`, `term_bytes2`, `term_struct2`, `term_strz2` |
 

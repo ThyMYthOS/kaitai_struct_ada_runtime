@@ -1811,16 +1811,18 @@ what `Write` does for a field with `process` (see Writing). It follows:
 - The package needs nothing more than for `Parse`: no `Write`, no `Belongs_To`, and it may hold slices of the buffer
   or not. A parser that this compiler generated from another description serves with or without `--read-write`.
 - Parsing the bytes again gives the value that was parsed if the foreign `Parse` is a function of the bytes and the
-  arguments that it is given, as it has to be. The bytes of a window that the foreign `Parse` did not read are
-  written as zeros for a `size` and not written for a `terminator`, as for a type of the description.
+  arguments that it is given, as it has to be. For a field that is cut at a terminator or padding, or with `size-eos`,
+  `X_Span` is all the bytes of the cut, and all of them are written again, also those that the foreign `Parse` did not
+  read. The bytes of a window with a `size` that the foreign `Parse` did not read are written as zeros, as for a type
+  of the description.
 - `Buffer` must be the input that the value was parsed from. A value cannot be written that was not parsed: the type
   has no operation that builds or changes a foreign value, and the setters and builders that later steps may add
   have nothing to write for the field. An opaque package that has `Write` in its contract would be needed for that.
-- The span is kept for a field, with `if`, `size`, `terminator` (not included) and `size-eos`, and with `process`,
-  where the bytes of the input are written as they are. Rejected with `--read-write`: an opaque type that is a case
-  of a `switch-on` or an element of a repetition (`Parse` keeps no span for them, and `Next` does not say where an
-  element lay), and an opaque type cut at a terminator that is included (the type may not read the terminator, and
-  it would be lost).
+- The span is kept for a field, with `if`, `size`, `terminator` and `size-eos`, and with `process`, where the bytes of
+  the input are written as they are. Rejected with `--read-write`: an opaque type that is a case of a `switch-on`, and
+  one that is an element of a repetition and not cut at a terminator (`Parse` keeps no span for them, and `Next` does
+  not say where an element lay). An element that is cut at a terminator is written from its cut, which `Write` finds
+  again as `Parse` found it (see "Writing").
 
 ### Custom `process`
 
@@ -2573,6 +2575,7 @@ room is `Capacity_Exceeded`.
 | field of a type | `Foo_Type.Write (This.X, Buffer, Target, W)`; for a type of another description `Foo.Write` |
 | field of an opaque type | `Write_Bytes (Target, W, Buffer (This.X_Span.First .. This.X_Span.Last))`, the bytes that its `Parse` read (see "Writing foreign values") |
 | field of a type with `size` | `Subwriter (Target, W, To_Size (Size), Sub); Foo_Type.Write (This.X, Buffer, Target, Sub); Join (W, Sub);` |
+| field of a type with a `terminator`, padding, or a `terminator` or padding with a `size` or `size-eos` | `Subwriter (Target, W, Size (This.X_Raw), Sub); Foo_Type.Write (This.X, Buffer, Target, Sub); Write_Bytes (Target, Sub, Buffer (This.X_Raw.First + Pos (Sub) .. This.X_Raw.Last)); Join (W, Sub);`, then the terminator and the padding as for bytes (see below) |
 | field with `if`, field chosen by `switch-on` | under the same condition (`Has_X`), the variant that is there |
 | repetition of a fixed size | the slice, with `Write_Bytes` |
 | other repetition | a loop over the cursor that writes each element |
@@ -2587,7 +2590,7 @@ The rule that `Write` follows: parsing what it wrote gives the same value
 again, with the same field values and slices with the same contents. The
 output is the input again in the normal case. The differences are these and
 no others, all of them follow from what a parsed value keeps: bytes of a
-substream that the value inside does not use are written as zeros, bits that
+substream with a `size` that the value inside does not use are written as zeros, bits that
 no field reads (a description that skips bits) are written as zero, bytes
 that follow a terminator in a field with a size are written as the
 terminator byte, padding is written with the padding byte whatever was there,
@@ -2626,11 +2629,22 @@ Where the section was silent, the compiler does the following.
   output. A target without room for a missing terminator is not an error;
   with `eos-error: true` the terminator was there, and a target without room
   for it is `Capacity_Exceeded`.
-- A value of a type that is cut from bytes with a terminator and no size is
-  written directly, followed by the terminator if it is not included, and for
-  `eos-error: false` only if there is room; with `consume: false` the writer
-  goes back to the terminator, as for bytes. A value of a type with `size-eos`
-  is written directly.
+- A value of a type that is cut from bytes at a terminator, or with a `size` and a terminator or padding, or with
+  `size-eos` and a terminator or padding, can be shorter than the cut it was parsed from: the type reads what it
+  needs of the bytes and the rest is lost to it. `Parse` keeps the cut as the component `X_Raw`, a slice of the input
+  (`Within (This.X_Raw, Buffer)` is part of `Belongs_To`, so `Write` has the parameter `Buffer`). `Write`
+  writes the value into a `Subwriter` over as many bytes as the cut had, so that a field of the type that ends at the
+  end of its stream (`eos-error: false`, `size-eos`) finds the end where `Parse` found it, then the bytes of the cut
+  that the value did not write, taken from the input at the position where the value stopped, then `Join`. Parsing the
+  output reads the same cut, and the type reads the same value from it. After the cut come, as for bytes, the
+  terminator if it is not included, and for `eos-error: false` only if there is room (with `consume: false` the writer
+  goes back to the terminator), and for a `size` the padding up to the size. A cut that is shortened at a terminator
+  after the padding is stripped (`pad-right` that is not the terminator) is followed by the terminator and then the
+  padding, as for bytes. The cut of an element of a repetition is not kept, as `Next` does not return it: `Write` reads
+  it again from a copy of the cursor with the statements that `Parse` has, before it parses the element. The cut of a
+  field that is chosen by `switch-on` is one component of the field. A value of a type with `size-eos` (no terminator,
+  no padding) is written directly: nothing follows it in its stream, so what it does not read is not written and a
+  field around it that has a `size` or a terminator writes it from its own cut.
 - A field whose type is chosen by `switch-on` writes the variant that is
   there. A switch of integers has one component, of the widest type of its
   cases, and does not keep which case read the value. `Write`
@@ -2654,14 +2668,14 @@ Where the section was silent, the compiler does the following.
   cut from bytes, has `process`, or whose type depends on a value, and for
   elements that are written with `_index` or can read nothing. It also rejects a
   terminator of more than one byte, a terminator that is included but not
-  consumed, a value cut from bytes with both a size and a terminator or
-  padding, `contents` with a condition, a field with a condition whose type
+  consumed, a value cut from bytes with a size and a terminator or padding in a type that is in a cycle,
+  `contents` with a condition, a field with a condition whose type
   depends on a value and has no `else`, a switch of integers of different types
   that has a bit field as a case, and expressions that use `_io` other than `_io.size`, `_io.pos` and `_io.eof`.
 
 A field of an opaque type is written from the bytes that its `Parse` read, which `Parse` keeps as the component
-`X_Span`; see "Writing foreign values". The compiler rejects an opaque type that is a case of a `switch-on`, an
-element of a repetition, or cut at a terminator that is included.
+`X_Span`; see "Writing foreign values". The compiler rejects an opaque type that is a case of a `switch-on`, or an
+element of a repetition that is not cut at a terminator.
 
 There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file
@@ -2710,8 +2724,12 @@ have one.
 `size`, the value is parsed again from the slice that the record keeps (`X_Raw`; for a `size` that an expression gives
 and the record does not keep, from the bytes the accessor is given), written into a `Subwriter` of as many bytes as the
 field had and joined, so what the value does not use is written as zeros and a failure of the value is a failure of the
-writer of the owner. With `size-eos` the value is written where the writer is; with a `terminator` it is followed by the
-terminator (not if the field says `include`; with `consume: false` the writer goes back to it). A late field with `process` is written as
+writer of the owner. With `size-eos` the value is written where the writer is; with a `terminator` it is written
+into a `Subwriter` over the cut, followed by what of the cut it did not write, as outside a cycle (the record keeps
+the cut as `X_Raw`, also for a field that is not parsed late but whose type is written by `Deferred`, and for a
+field of the type itself, where `Parse` takes it from the stream before and after the field), and by the
+terminator (not if the field
+says `include`; with `consume: false` the writer goes back to it). A late field with `process` is written as
 the processed bytes the record keeps, as a field with `process` is outside a cycle: the value inside is not parsed
 again, so it costs no level. Where `Deferred.<Type>_Write` is put together, the `size` is evaluated by
 `Write_Open_<Field>`, a procedure of the type that opens the `Subwriter` (the statements are not in the package of the
@@ -2720,8 +2738,9 @@ bytes that the value inside does not use set to zero (`x_cycle_write_cut`, `scri
 
 **Rejected** with a message that names the field: a late repetition whose elements are cut from bytes (each element
 would need a writer of its own over the bytes it was cut from), a late field that is cut with a `size` and a
-terminator or padding (the value, the terminator and the padding of the size would have to be written; `Write` does not
-do that outside a cycle either), a field whose type depends on a value
+terminator or padding (the size would have to be evaluated where the padding is written, and the statements of
+`Deferred` cannot see the fields; the procedures `Write_Open_<Field>` open the writer only), a field whose type
+depends on a value
 (`switch-on`) in such a type, a repetition that is written with `_index`, and a repetition of a type in a cycle whose
 elements can read nothing (the loop that writes them could not stop at the first one that reads nothing).
 

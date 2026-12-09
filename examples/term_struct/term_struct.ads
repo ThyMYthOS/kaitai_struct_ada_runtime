@@ -192,8 +192,11 @@ private
    type T is record
       Is_Valid : Boolean := False;
       S1       : Bytes_Wrapper_Type.T;
+      S1_Raw   : Kaitai.Types.Slice;
       S2       : Bytes_Wrapper_Type.T;
+      S2_Raw   : Kaitai.Types.Slice;
       S3       : Bytes_Wrapper_Type.T;
+      S3_Raw   : Kaitai.Types.Slice;
    end record;
 
    function Valid (This : T) return Boolean
@@ -204,8 +207,11 @@ private
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Bytes_Wrapper_Type.Belongs_To (This.S1, Buffer)
+       and then Kaitai.Types.Within (This.S1_Raw, Buffer)
        and then Bytes_Wrapper_Type.Belongs_To (This.S2, Buffer)
-       and then Bytes_Wrapper_Type.Belongs_To (This.S3, Buffer));
+       and then Kaitai.Types.Within (This.S2_Raw, Buffer)
+       and then Bytes_Wrapper_Type.Belongs_To (This.S3, Buffer)
+       and then Kaitai.Types.Within (This.S3_Raw, Buffer));
 
    function S1 (This : T) return Bytes_Wrapper_Type.T
    is (This.S1);

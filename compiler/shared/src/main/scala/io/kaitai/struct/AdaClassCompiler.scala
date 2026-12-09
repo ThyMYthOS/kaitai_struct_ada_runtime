@@ -1247,6 +1247,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case ut: UserTypeFromBytes if ut.process.isDefined => true
           // with `--read-write` the value keeps the span of the input that the opaque type was parsed from
           case ut: UserType if config.readWrite && (ut.classSpec.get.meta.isOpaque || foreignTypes.contains(ut.classSpec.get.nameAsStr)) => true
+          // with `--read-write` the value keeps the bytes that the type did not read, if the field is cut at a terminator or padding
+          case ut: UserTypeFromBytes if config.readWrite && cutKept(ut.bytes) => true
           case ut: UserType => (ut.classSpec.get eq cs) || hasBelongs(ut.classSpec.get)
           case st: SwitchType => st.cases.values.exists(dtHas)
           case _ => false
@@ -2841,6 +2843,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case other => throw new AdaUnsupported(s"type $other")
   }
 
+  /**
+    * The bytes of a field of a user type are cut at a terminator or padding: the cut can hold bytes that the type does
+    * not read, and `Write` needs them to give a value that parses to the same value
+    */
+  private def cutKept(bt: BytesType): Boolean = bt match {
+    case BytesLimitType(_, None, false, None, None) | BytesEosType(None, false, None, None) => false
+    case _ => true
+  }
+
   private def bytesLiteral(bs: Seq[Int]): String =
     if (bs.size == 1) f"(1 => 16#${bs.head}%02X#)" else bs.map(b => f"16#$b%02X#").mkString("(", ", ", ")")
 
@@ -3110,6 +3121,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The component that gets the window of the substream that `userCallSub` opens, for a field that instances name in their `io` */
   private var windowTarget: Option[String] = None
 
+  /** The component that gets the bytes that `userCallSub` cuts out for a field, if `Write` needs them */
+  private var cutTarget: Option[String] = None
+
   /** Where the depth is: `This.Depth`, in `Parse` itself `Depth` is the same */
   private var depthRef = "This.Depth"
 
@@ -3168,13 +3182,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             "   " + failStmt(rc, "Arithmetic_Error"), s"   ${KS}Substream (Buffer, ${rc.s}, 0, $sub);", "end if;")
         }
       case BytesEosType(None, false, None, None) =>
-        List(s"${KS}Substream (Buffer, ${rc.s}, ${KS}Remaining (${rc.s}), $sub);")
+        // an opaque type is written again from all the bytes that are left, not only from those that it reads
+        cutTarget.toList.map(c => s"$c := ${KS}Rest (${rc.s});") ++
+          List(s"${KS}Substream (Buffer, ${rc.s}, ${KS}Remaining (${rc.s}), $sub);")
       case bt =>
         // the bytes are cut at their terminator or padding; the value is parsed from what is left
-        val raw = rc.scope.fresh("Raw")
-        rc.scope.decls += s"$raw : ${KT}Slice;"
+        val raw = cutTarget.getOrElse(rc.scope.fresh("Raw"))
+        if (cutTarget.isEmpty) rc.scope.decls += s"$raw : ${KT}Slice;"
         readBytes(bt, raw, rc, defaultTarget = true) ++ List(s"$sub := ${KS}Open (Buffer, $raw);")
     }
+    cutTarget = None
     // the substream of cut bytes does not know that the stream has failed before: the value is not valid then
     val cut = ut.bytes match {
       case BytesLimitType(_, None, false, None, None) | BytesEosType(None, false, None, None) => false
@@ -4051,6 +4068,64 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The component that holds the span of the bytes of the opaque type of the field that is being written */
   private var writeSpan: Option[String] = None
 
+  /** The slice of the bytes that the field that is being written was cut out as, where `Parse` kept it */
+  private var writeCut: Option[String] = None
+
+  /**
+    * A value of a type that is cut from bytes at a terminator or padding. The cut can hold bytes that the type does not
+    * read: the type is written into a writer over just the bytes of the cut, and what it leaves of them is written as it
+    * was in the input. The terminator and the padding follow as for bytes.
+    */
+  private def writeCutValue(callee: ClassSpec, target: String, bt: BytesType, rc: RC): List[String] = {
+    def single(term: Seq[Byte]): Int =
+      if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte") else unsignedByte(term.head)
+    val opaque = callee.meta.isOpaque
+    val cut = (if (opaque) writeSpan else writeCut).getOrElse(throw new AdaUnsupported(
+      s"`--read-write` for the type `${callee.nameAsStr}`, cut from bytes at a terminator or padding, where it is a case of a `switch-on` that is repeated, or an opaque type that is a case of a `switch-on`: " +
+        "the bytes of the cut are not kept"))
+    val none = "(1 .. 0 => 0)"
+    val k = s"${KT}Size ($cut)"
+    opTypes += "Length"
+    val value: List[String] =
+      if (opaque) List(writeCall(callee, target, "W"))
+      else {
+        val sub = rc.scope.fresh("Sub")
+        rc.scope.decls += s"$sub : ${KW}Writer;"
+        List(s"${KW}Subwriter (Target, W, $k, $sub);", writeCall(callee, target, sub),
+          s"${KW}Write_Bytes (Target, $sub, Buffer ($cut.First + ${KW}Pos ($sub) .. $cut.Last));", s"${KW}Join (W, $sub);")
+      }
+    bt match {
+      case BytesTerminatedType(term, include, consume, eosError, _) =>
+        val t = single(term)
+        if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
+        value ++
+          (if (!include && consume && eosError) List(s"${KW}Write_U1 (Target, W, $t);")
+           else if (!include && consume) List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);", "end if;")
+           else if (!include) writeTermLeft(t, eosError)
+           else Nil)
+      case BytesLimitType(size, term, include, pad, _) =>
+        val padByte = pad.getOrElse(single(term.get))
+        term.foreach(single)
+        val t = T(size, rc, "Size")
+        val sz = sizeCode(t)
+        val fill =
+          if (term.isDefined && pad.isDefined && !include && padByte != single(term.get) && !(t.isLiteral && t.lo == 0))
+            // padding is stripped before the terminator is looked for: the terminator has to be written
+            List(s"if $k < $sz then", s"   ${KW}Write_U1 (Target, W, ${single(term.get)});",
+              s"   ${KW}Write_Padded (Target, W, $none, $sz - $k - 1, $padByte);", "end if;")
+          else
+            List(s"if $k <= $sz then", s"   ${KW}Write_Padded (Target, W, $none, $sz - $k, $padByte);", "else",
+              s"   ${KW}Fail (W, ${KT}Validation_Greater_Than);", "end if;")
+        guarded(t.guards, value ++ fill, rc)
+      case BytesEosType(term, include, pad, _) =>
+        term.foreach(single)
+        value ++
+          (if (term.isDefined && !include) List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, ${single(term.get)});", "end if;") else Nil) ++
+          pad.toList.map(p => s"${KW}Write_Padded (Target, W, $none, ${KW}Remaining (W), $p);")
+      case other => throw new AdaUnsupported(s"bytes $other")
+    }
+  }
+
   /** The use of the type that is being written costs a level of `Depth` (an element of a repetition) */
   private var writeCosted = false
 
@@ -4070,20 +4145,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             guarded(t.guards,
               List(s"${KW}Subwriter (Target, W, ${sizeCode(t)}, $sub);", writeCall(callee, target, sub), s"${KW}Join (W, $sub);"), rc)
           case BytesEosType(None, false, None, None) => List(writeCall(callee, target, "W"))
-          case BytesTerminatedType(term, include, consume, eosError, _) =>
-            if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte")
-            if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
-            if (include && callee.meta.isOpaque)
-              throw new AdaUnsupported(s"`--read-write` for the opaque type `${callee.nameAsStr}` cut at a terminator that is included: the type may not read it, and it is not written then")
-            val t = unsignedByte(term.head)
-            List(writeCall(callee, target, "W")) ++
-              (if (!include && consume && eosError) List(s"${KW}Write_U1 (Target, W, $t);")
-               else if (!include && consume) {
-                 opTypes += "Length"
-                 List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);", "end if;")
-               } else if (!include) writeTermLeft(t, eosError)
-               else Nil)
-          case _ => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding")
+          case bt => writeCutValue(callee, target, bt, rc)
         }
       case other => throw new AdaUnsupported(s"type $other")
     }
@@ -4129,10 +4191,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         a.cond.repeat match {
           case NoRepeat =>
             a.dataType match {
-              case st: SwitchType => wrapIf(writeSwitch(cs, a, st, nm, bs, rc))
+              case st: SwitchType =>
+                writeCut = Some(s"This.${bs}_Raw")
+                try wrapIf(writeSwitch(cs, a, st, nm, bs, rc)) finally writeCut = None
               case dt =>
                 writeSpan = Some(s"This.${bs}_Span")
-                try wrapIf(writeValue(dt, s"This.$nm", rc)) finally writeSpan = None
+                writeCut = Some(s"This.${bs}_Raw")
+                try wrapIf(writeValue(dt, s"This.$nm", rc)) finally { writeSpan = None; writeCut = None }
             }
           case _ => wrapIf(writeRepeat(cs, a, nm, bs, rc))
         }
@@ -4197,6 +4262,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val isSlice = !dt.isInstanceOf[UserType] && (switchOf.isEmpty || !swValid)
     val indexed = indexUsers.contains(a.path.mkString("/"))
     tr.indexCode = if (indexed) Some("Number") else None
+    // an element that is cut from bytes: its cut is found again where it began, as `Parse` found it
+    val cutBt: Option[BytesType] = dt match {
+      case ut: UserTypeFromBytes if ut.process.isEmpty && cutKept(ut.bytes) => Some(ut.bytes)
+      case _ => None
+    }
     val body = try {
       switchOf match {
         case Some(st) =>
@@ -4206,6 +4276,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           List("case Element.Value.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
         case None =>
           writeCosted = true
+          if (cutBt.isDefined) { writeCut = Some("Cut"); writeSpan = Some("Cut") }
           try {
             val call = writeValue(dt, "Element", rc)
             dt match {
@@ -4213,7 +4284,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
                 List("if Depth > 0 then") ++ ind(call) ++ List("else", s"   ${KW}Fail (W, ${KT}Limit_Exceeded);", "end if;")
               case _ => call
             }
-          } finally writeCosted = false
+          } finally { writeCosted = false; writeCut = None; writeSpan = None }
       }
     } finally tr.indexCode = None
     // the number is kept only where what is written needs it
@@ -4233,15 +4304,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         List("   --  An element that read nothing and wrote nothing: so will all that follow",
           s"   exit when ${KS}Pos (Position.Io) = ${KS}Pos (Read_At) and then ${KS}Bits_Left (Position.Io) = ${KS}Bits_Left (Read_At)",
           s"     and then ${KW}Pos (W) = ${KW}Pos (Write_At) and then ${KW}Bits_Free (W) = ${KW}Bits_Free (Write_At);"))
+    val cutDecls = if (cutBt.isEmpty) Nil else List(s"   Cut_Start : ${KS}Stream;", s"   Cut_Tmp   : ${KS}Stream;", s"   Cut       : ${KT}Slice;")
+    val cutBefore = if (cutBt.isEmpty) Nil else List("   Cut_Start := Position.Io;")
+    val cutAfter = cutBt.toList.flatMap { bt =>
+      List("   Cut_Tmp := Cut_Start;") ++ ind(readBytes(bt, "Cut", rc.copy(s = "Cut_Tmp"), defaultTarget = true))
+    }
     List("declare", s"   Position : $cur := ${bs}_First (This);", s"   Element  : $elT;") ++
-      (if (usesIndex) List(s"   Number   : ${KT}Length;") else Nil) ++ idleDecls ++ List("begin") ++
+      (if (usesIndex) List(s"   Number   : ${KT}Length;") else Nil) ++ idleDecls ++ cutDecls ++ List("begin") ++
       ind(List(
         "while Has_Element (Position) loop",
         "   pragma Loop_Invariant (Belongs_To (Position, Buffer));",
         s"   pragma Loop_Invariant (${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Loop_Entry, W));",
-        "   pragma Loop_Variant (Decreases => Remaining (Position));") ++ idleBefore ++ List(
+        "   pragma Loop_Variant (Decreases => Remaining (Position));") ++ idleBefore ++ cutBefore ++ List(
         ) ++ (if (usesIndex) List("   Number := Position.Index;") else Nil) ++ List(
-        "   Next (This, Buffer, Position, Element);") ++ ind(write) ++ idleExit ++ List("end loop;")) ++ List("end;")
+        "   Next (This, Buffer, Position, Element);") ++ cutAfter ++ ind(write) ++ idleExit ++ List("end loop;")) ++ List("end;")
   }
 
   private def genMembers(cs: ClassSpec, o: Out, sc: Scope): Unit = {
@@ -4801,6 +4877,18 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     opTypes += "Status_Kind"
     o.comps += s"${bs}_Io : ${KS}Stream;"
     o.belongs += s"${KS}Is_Valid (This.${bs}_Io, Buffer)"
+    // `Write` needs the bytes of the cut, with which it writes what the type does not read (only a terminator: a field
+    // that is cut with a size and a terminator or padding is not written where the types contain each other)
+    val selfCut: Option[BytesTerminatedType] = ut match {
+      case u: UserTypeFromBytes if config.readWrite && u.process.isEmpty =>
+        u.bytes match { case t: BytesTerminatedType if t.terminator.size == 1 => Some(t); case _ => None }
+      case _ => None
+    }
+    selfCut.foreach { _ =>
+      o.comps += s"${bs}_Raw : ${KT}Slice;"
+      o.belongs += s"${KT}Within (This.${bs}_Raw, Buffer)"
+      if (cs.name.size > 1) lateExports(cs, o, bs, pre, "field", false, cut = true)
+    }
     val k = idRaw(a.id)
     val there = if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")
     o.rereads += nm
@@ -4834,7 +4922,18 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     rc.scope.decls += s"$el : T;"
     rc.scope.passesThis = true
     o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName),
-      List(s"This.${bs}_Io := S;", s"$helper (Buffer, S, This, $el);", s"if not Valid ($el) then", "   " + failStmt(rc, "Limit_Exceeded"), "end if;"), rc)
+      List(s"This.${bs}_Io := S;", s"$helper (Buffer, S, This, $el);") ++
+      // what was consumed is the cut, and the terminator after it if there was one (the cut has none in it)
+      selfCut.toList.flatMap { t =>
+        opTypes += "U8"
+        opTypes += "Length"
+        List(s"This.${bs}_Raw := ${KS}Between (This.${bs}_Io, S);") ++
+          (if (t.consume && !t.include)
+             List(s"if ${KT}Size (This.${bs}_Raw) > 0 and then Buffer (This.${bs}_Raw.Last) = ${unsignedByte(t.terminator.head)} then",
+               s"   This.${bs}_Raw.Last := This.${bs}_Raw.Last - 1;", "end if;")
+           else Nil)
+      } ++
+      List(s"if not Valid ($el) then", "   " + failStmt(rc, "Limit_Exceeded"), "end if;"), rc)
   }
 
   // ---------------------------------------------------------------- late parts
@@ -5023,14 +5122,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           if (term.size != 1) throw new AdaUnsupported("a terminator of more than one byte")
           if (include && !consume) throw new AdaUnsupported("a terminator that is included but not consumed")
           val tb = unsignedByte(term.head)
-          body("W") ++
+          // the type is written into a writer over the bytes of the cut, and what it does not read of them follows
+          val raw = if (composed) s"$oq${bs}_Raw (This)" else s"This.${bs}_Raw"
+          opTypes += "Length"
+          List("declare", s"   Sub : ${KW}Writer;", "begin") ++
+            ind(List(s"${KW}Subwriter (Target, W, ${KT}Size ($raw), Sub);") ++ body("Sub") ++
+              List(s"${KW}Write_Bytes (Target, Sub, Buffer ($raw.First + ${KW}Pos (Sub) .. $raw.Last));", s"${KW}Join (W, Sub);")) ++
+            List("end;") ++
             (if (!include && consume && eosError) List(s"${KW}Write_U1 (Target, W, $tb);")
              else if (!include && consume) {
                opTypes += "Length"
                List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $tb);", "end if;")
              } else if (!include) writeTermLeft(tb, eosError)
              else Nil)
-        case Some(_) => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding")
+        case Some(_) => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding, where the types contain each other or contain themselves")
       }
     }
     val has = if (composed) s"$oq${hasNm(bs)} (This)" else s"This.${hasNm(bs)}"
@@ -5238,10 +5343,25 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       o.comps += s"${bs}_Span : ${KT}Slice;"
       o.belongs += s"${KT}Within (This.${bs}_Span, Buffer)"
     }
+    // a value of a type of the description keeps the bytes of the cut that it does not read; an opaque type, which has
+    // no `Write`, keeps all the bytes of the cut as its span
+    val cutOf: Option[BytesType] = dt match { case ut: UserTypeFromBytes if config.readWrite && ut.process.isEmpty => Some(ut.bytes); case _ => None }
+    val opaqueDt = dt match { case ut: UserType => ut.classSpec.get.meta.isOpaque; case _ => false }
+    val cut: Option[String] = cutOf.filter(bt => cutKept(bt) || (opaqueDt && bt.isInstanceOf[BytesEosType])).map { _ =>
+      if (opaqueDt) s"This.${bs}_Span"
+      else {
+        o.comps += s"${bs}_Raw : ${KT}Slice;"
+        o.belongs += s"${KT}Within (This.${bs}_Raw, Buffer)"
+        // the operations of the package `Deferred` cannot see the private part
+        if (deferredAttr(cs, a) && cs.name.size > 1) lateExports(cs, o, bs, pre, "field", false, cut = true)
+        s"This.${bs}_Raw"
+      }
+    }
     heldCall = dt.isInstanceOf[UserType]
     windowTarget = if (windowed) Some(s"This.${bs}_Window") else None
-    spanTarget = span
-    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally { heldCall = false; windowTarget = None; spanTarget = None }
+    spanTarget = if (cut.isDefined) None else span
+    cutTarget = cut
+    val reads = try readValue(dt, target, rc) ++ a.valid.toList.flatMap(v => validate(v, dt, target, rc)) finally { heldCall = false; windowTarget = None; spanTarget = None; cutTarget = None }
     o.parse ++= firstAlign
     o.parse ++= wrapCond(a, if (hasName.isEmpty) None else Some(hasName), reads, rc)
   }
@@ -5518,10 +5638,27 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     if (belongCases.nonEmpty)
       o.belongs += s"(case This.$nm.Kind is ${(belongCases :+ "when others => True").mkString(", ")})"
+    // a case of a type of the description that is cut at a terminator or padding: the bytes of the cut that it does not
+    // read are kept for `Write`
+    val cutS: Option[String] =
+      if (config.readWrite && variants.exists {
+          case (ut: UserTypeFromBytes, _) => !ut.classSpec.get.meta.isOpaque && ut.process.isEmpty && cutKept(ut.bytes)
+          case _ => false
+        }) {
+        o.comps += s"${bs}_Raw : ${KT}Slice;"
+        o.belongs += s"${KT}Within (This.${bs}_Raw, Buffer)"
+        Some(s"This.${bs}_Raw")
+      } else None
+    val noCut = cutS.map(c => s"$c := (First => 1, Last => 0);").toList
+    def branchOf(dt: DataType): List[String] = {
+      val reads = dt match { case ut: UserTypeFromBytes => ut.process.isEmpty && cutKept(ut.bytes); case _ => false }
+      cutTarget = if (reads) cutS else None
+      try { val r = variantBranch(dt, nm, bs, variantOf(dt), rc); if (reads) r else noCut ++ r } finally cutTarget = None
+    }
     val branches: List[(Option[Ast.expr], List[String])] =
-      labeled.map { case (k, dt) => (Some(k), variantBranch(dt, nm, bs, variantOf(dt), rc)) } ++
-        elseCase.toList.map(dt => (None, variantBranch(dt, nm, bs, variantOf(dt), rc))) ++
-        (if (elseCase.isEmpty) List((None, List(s"This.$nm := (Kind => $none);"))) else Nil)
+      labeled.map { case (k, dt) => (Some(k), branchOf(dt)) } ++
+        elseCase.toList.map(dt => (None, branchOf(dt))) ++
+        (if (elseCase.isEmpty) List((None, noCut ++ List(s"This.$nm := (Kind => $none);"))) else Nil)
     o.parse ++= wrapCond(a, if (hasCond(a)) Some(hasName) else None, choose(branches), rc)
   }
 

@@ -22,34 +22,31 @@ is
 
    procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream) is
       Sub    : Kaitai.Streams.Stream;
-      Raw    : Kaitai.Types.Slice;
       None   : Bytes_Wrapper_Type.T;
       Sub_2  : Kaitai.Streams.Stream;
-      Raw_2  : Kaitai.Types.Slice;
       None_2 : Bytes_Wrapper_Type.T;
       Sub_3  : Kaitai.Streams.Stream;
-      Raw_3  : Kaitai.Types.Slice;
       None_3 : Bytes_Wrapper_Type.T;
    begin
       Kaitai.Streams.Read_Bytes_Term
-        (Buffer, S, Term => 124, Include => False, Consume => True, EOS_Error => True, Data => Raw);
-      Sub := Kaitai.Streams.Open (Buffer, Raw);
+        (Buffer, S, Term => 124, Include => False, Consume => True, EOS_Error => True, Data => This.S1_Raw);
+      Sub := Kaitai.Streams.Open (Buffer, This.S1_Raw);
       Bytes_Wrapper_Type.Parse (This.S1, Buffer, Sub);
       Kaitai.Streams.Join (S, Sub);
       if not Kaitai.Streams.OK (S) then
          This.S1 := None;
       end if;
       Kaitai.Streams.Read_Bytes_Term
-        (Buffer, S, Term => 124, Include => False, Consume => False, EOS_Error => True, Data => Raw_2);
-      Sub_2 := Kaitai.Streams.Open (Buffer, Raw_2);
+        (Buffer, S, Term => 124, Include => False, Consume => False, EOS_Error => True, Data => This.S2_Raw);
+      Sub_2 := Kaitai.Streams.Open (Buffer, This.S2_Raw);
       Bytes_Wrapper_Type.Parse (This.S2, Buffer, Sub_2);
       Kaitai.Streams.Join (S, Sub_2);
       if not Kaitai.Streams.OK (S) then
          This.S2 := None_2;
       end if;
       Kaitai.Streams.Read_Bytes_Term
-        (Buffer, S, Term => 64, Include => True, Consume => True, EOS_Error => True, Data => Raw_3);
-      Sub_3 := Kaitai.Streams.Open (Buffer, Raw_3);
+        (Buffer, S, Term => 64, Include => True, Consume => True, EOS_Error => True, Data => This.S3_Raw);
+      Sub_3 := Kaitai.Streams.Open (Buffer, This.S3_Raw);
       Bytes_Wrapper_Type.Parse (This.S3, Buffer, Sub_3);
       Kaitai.Streams.Join (S, Sub_3);
       if not Kaitai.Streams.OK (S) then
@@ -59,16 +56,32 @@ is
    end Parse;
 
    procedure Write
-     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+   is
+      Sub   : Kaitai.Writers.Writer;
+      Sub_2 : Kaitai.Writers.Writer;
+      Sub_3 : Kaitai.Writers.Writer;
    begin
-      Bytes_Wrapper_Type.Write (This.S1, Buffer, Target, W);
+      Kaitai.Writers.Subwriter (Target, W, Kaitai.Types.Size (This.S1_Raw), Sub);
+      Bytes_Wrapper_Type.Write (This.S1, Buffer, Target, Sub);
+      Kaitai.Writers.Write_Bytes
+        (Target, Sub, Buffer (This.S1_Raw.First + Kaitai.Writers.Pos (Sub) .. This.S1_Raw.Last));
+      Kaitai.Writers.Join (W, Sub);
       Kaitai.Writers.Write_U1 (Target, W, 124);
-      Bytes_Wrapper_Type.Write (This.S2, Buffer, Target, W);
+      Kaitai.Writers.Subwriter (Target, W, Kaitai.Types.Size (This.S2_Raw), Sub_2);
+      Bytes_Wrapper_Type.Write (This.S2, Buffer, Target, Sub_2);
+      Kaitai.Writers.Write_Bytes
+        (Target, Sub_2, Buffer (This.S2_Raw.First + Kaitai.Writers.Pos (Sub_2) .. This.S2_Raw.Last));
+      Kaitai.Writers.Join (W, Sub_2);
       Kaitai.Writers.Write_U1 (Target, W, 124);
       if Kaitai.Writers.OK (W) then
          Kaitai.Writers.Seek (W, Kaitai.Writers.Pos (W) - 1);
       end if;
-      Bytes_Wrapper_Type.Write (This.S3, Buffer, Target, W);
+      Kaitai.Writers.Subwriter (Target, W, Kaitai.Types.Size (This.S3_Raw), Sub_3);
+      Bytes_Wrapper_Type.Write (This.S3, Buffer, Target, Sub_3);
+      Kaitai.Writers.Write_Bytes
+        (Target, Sub_3, Buffer (This.S3_Raw.First + Kaitai.Writers.Pos (Sub_3) .. This.S3_Raw.Last));
+      Kaitai.Writers.Join (W, Sub_3);
    end Write;
 
 end Term_Struct;

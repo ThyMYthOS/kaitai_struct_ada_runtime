@@ -407,3 +407,67 @@ both sides tests only the first field) and at the leaves per format.
 `--reuse` keeps the generated parsers, dumps and inputs of an earlier run, so
 that a generated Ada parser can be changed by hand to see whether the
 comparison finds the change.
+
+### Comparing `Write` with the Python target
+
+```
+scripts/diff-python.sh --write                    # as above, and every parsed input is written
+scripts/diff-python.sh --write --out /tmp/diffw --inputs 50 bytes_pad_term position_abs
+```
+
+With `--write` the script generates the Ada parsers with `--read-write` (a format
+that the backend rejects with the option is skipped, with the reason) and the
+Python classes with `--read-write` too. The format must have been parsed by Ada;
+then, for every input that Ada parses, there are five checks. Each has the
+outcomes ok, known, different and skipped; the summary and `results.md` show a
+table of them.
+
+| Check | What is compared |
+|---|---|
+| `write` | Ada parses the input and calls `Write` into a target of twice the size plus 16 bytes; it must not fail |
+| `ada-reread` | Ada parses the bytes it wrote and dumps them; the dump equals the dump of the input |
+| `py-reread` | Python parses the bytes that Ada wrote; its dump equals the dump of the input |
+| `idempotent` | Ada parses what it wrote and writes again; the bytes equal the first output |
+| `py-bytes` | Python parses, checks (`_check`) and writes (`_write`) the input; its bytes against Ada's |
+
+The first three are the rule of `Write` (docs/codegen.md, Writing): what is
+read back is the value that was written. A dump line of a member that `Write`
+does not write is left out of the comparison (parse instances and the value
+instances that name them; `Write` does not write them, so the dump of the output
+cannot have them). The bytes themselves may differ from the input; the script
+says how: `exact` (the same bytes), `prefix` (the output is a prefix of the input,
+because the rest was never read) or `canonical` (a documented cause: unread bits,
+padding and what follows a terminator, an unused rest of a substream are
+written as zeros or as the padding byte); the dump must still be equal. The
+classes of the seed of every format are in the table of `results.md`.
+
+`py-bytes` is where the targets differ, and the script tells apart: `same value,
+other bytes` (both outputs parse to the value of the input; the first offset and
+the two bytes are given), `ANOTHER VALUE in the bytes of Ada` or `of Python`
+(the bytes of one side do not parse to the value of the input; this is the
+finding to look at first), a Python writer that crashed or gave no result
+(`Python writer: NORESULT`, never counted as equal), and `skipped` where Python
+cannot write the format or cannot read the input. A difference in the bytes
+can be given a reason in `KNOWN_WRITE_DIFFERENCES` in the script (id, check,
+format, detail, reason, optional test), and is then counted as known, not
+hidden, as for `KNOWN_DIFFERENCES`. The entries are `pad-term-only-byte` (the rest of a field with a terminator and
+no padding byte is the terminator byte in Ada and 0 in the Python target), `instances-not-written` (Python writes the
+parse instances after the seq, so its output is longer), `process-unused-rest` (a window with `process` that the
+value does not read fully: the bytes of the input in Ada, zeros processed in Python), `nan-quiet` (a signalling NaN),
+`root-eof-after-cut` (an instance with `_io.eof` of the root, where `Write` does not write the data after the
+value), and `python-timeout`. What stays different is a finding. The first run over all formats had one: `Write`
+did not write a terminator with `consume: false`, so that the output of 10 formats of the suite did not read back as
+the same value; with that corrected nothing stays different.
+
+The Python writer needs the whole output area at the start (a `BytesIO` of the
+size of the input, which the generated code writes into and seeks in), so
+the script takes the highest position that was written, or the position of the
+stream if that is higher, as the length of the output; with a parse instance
+that Python writes and Ada does not the lengths differ and the beginning is
+equal.
+
+The test of the tool is the same as for the parsers: change the generated
+`Write` by hand (`--reuse` keeps the generated code), for example a wrong
+byte, and the run reports `ada-reread`, `py-reread`, `idempotent` and
+`py-bytes` for the format; a program that raises or gives no result is
+`different` with the reason, and not `ok`.

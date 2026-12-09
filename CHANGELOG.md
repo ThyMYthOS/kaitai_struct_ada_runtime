@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `scripts/diff-python.sh --write` compares `Write` with the Python target: Ada parses and writes every input it
+  accepts, Ada and Python read the bytes back and must find the value of the input, and where the Python target can
+  write, its bytes are compared with Ada's. Known differences are counted with a reason (`compiler/README.md`).
+
 ### Fixed
 
 - `Write` of a field with `terminator` and `consume: false` wrote no terminator, as the next field reads it again

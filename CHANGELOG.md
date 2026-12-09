@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.6.0 (2026-12-09)
 
 The compiler backend generates the bytes and strings that a description makes and the input does not hold: the text

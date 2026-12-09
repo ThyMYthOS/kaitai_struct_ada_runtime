@@ -4103,9 +4103,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val cases = st.cases.toList
     val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST)
     if (cases.forall(c => isIntCase(c._2))) {
-      if (cases.map(_._2).distinct.size != 1)
-        throw new AdaUnsupported("a field whose type is an integer of different kinds, chosen by a value")
       if (elseCase.isEmpty && hasCond(a)) throw new AdaUnsupported("a field with a condition whose type depends on a value and has no else case")
+      if (cases.map(_._2).distinct.size != 1) return writeIntSwitch(st, nm, bs, rc)
       val write = writeValue(cases.head._2, s"This.$nm", rc)
       if (elseCase.isEmpty) List(s"if This.${hasNm(bs)} then") ++ ind(write) ++ List("end if;") else write
     } else {
@@ -4115,6 +4114,28 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       }
       List(s"case This.$nm.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
     }
+  }
+
+  /**
+    * A field whose type is an integer of different kinds, chosen by a value: the component holds the widest of them. As
+    * the other targets do, the `switch-on` is evaluated again from the values of the type, and the value is written with
+    * the width, the sign and the byte order of the case that applies. A value that the case cannot hold is not what
+    * `Parse` read, and `Write` fails with `Validation_Expr`.
+    */
+  private def writeIntSwitch(st: SwitchType, nm: String, bs: String, rc: RC): List[String] = {
+    val adaT = KT + switchIntType(st)
+    def branch(dt: DataType): List[String] = {
+      if (narrowBits(dt).isDefined || dt.isInstanceOf[BitsType])
+        throw new AdaUnsupported("a field whose type is an integer of different kinds, chosen by a value, with a bit field as a case")
+      val own = intAda(dt)
+      if (own == adaT) writeValue(dt, s"This.$nm", rc)
+      else
+        List(s"if This.$nm in $adaT ($own'First) .. $adaT ($own'Last) then") ++ ind(writeValue(dt, s"$own (This.$nm)", rc)) ++
+          List("else", s"   ${KW}Fail (W, ${KT}Validation_Expr);", "end if;")
+    }
+    val branches: List[(Option[Ast.expr], List[String])] =
+      st.cases.toList.map { case (k, dt) => (if (k == SwitchType.ELSE_CONST) None else Some(k), branch(dt)) }
+    switchChoose(st, T(st.on, rc, "On"), rc, branches)
   }
 
   private def writeRepeat(cs: ClassSpec, a: AttrSpec, nm: String, bs: String, rc: RC, dtOverride: Option[DataType] = None): List[String] = {

@@ -167,9 +167,12 @@ repetition in a type that contains itself or is part of a cycle of types whose e
 of such a type that depends on a value, a terminator of more than one byte, a terminator
 that is included but not consumed, a value cut from bytes with a size and a
 terminator or padding, an integer switch whose cases have different types and one of them is a bit field,
-`contents` with a condition, an opaque type (the contract has no `Write`). A
+`contents` with a condition, an opaque type that is a case of a switch, an element of a repetition or cut at a
+terminator that is included. A
 custom `process` is written like the other processes, as the bytes of the
-input. `scripts/survey.sh --read-write` repeats the survey with the option.
+input, and so is a field of an opaque type: `Parse` keeps the span of the bytes that the foreign `Parse` read
+("Writing foreign values" in `docs/codegen.md`), and the package of the type needs no `Write`.
+`scripts/survey.sh --read-write` repeats the survey with the option.
 
 `compiler/SURVEY.md` lists what happens to the formats of the Kaitai
 Struct test suite.
@@ -275,8 +278,8 @@ packages of the custom processes are the hand-written ones of `compiler/foreign/
 which is a source directory of every run. `AdaSG` reads a member of an opaque
 value (`hw.one.as<u1>`, where the type of the member is given by the cast) with
 the accessor `Hello_World.One`, which the generated parser has.
-`type_ternary_opaque` stays `not generated`: its value instance `dif` is of a
-type and uses a field with `process`, as in `type_ternary`.
+`type_ternary_opaque` is generated and its test passes, plain and with `--round-trip`; `scripts/diff-python.sh`
+cannot dump it, since its value instance `dif` is of a type and uses a field with `process`, as in `type_ternary`.
 
 ### Processed fields, imports, recursion, known differences, round trips
 

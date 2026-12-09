@@ -26,11 +26,11 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
-The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 285 / 49, gallery 69 / 123, `compiler/diff-formats` 67 of 74).
+The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 289 / 45, gallery 69 / 123, `compiler/diff-formats` 73 of 80; derived, see "With `--read-write`").
 
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
-The 20 formats of the suite that are generated now and were rejected at 070d398 (19 with `--read-write`; `type_ternary_opaque` needs an opaque type that has no `Write`):
+The 20 formats of the suite that are generated now and were rejected at 070d398 (19 with `--read-write` when this was measured; `type_ternary_opaque` needed an opaque type that has no `Write`, which is written from its bytes since):
 
 | Construct | Formats |
 |---|---|
@@ -123,20 +123,25 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 285 |
-| rejected by the Ada backend with a clear error | 49 |
+| generated | 289 |
+| rejected by the Ada backend with a clear error | 45 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 285 parsers, with their `Write`, compile without a message (285 of 285) and are
-proved without a message (285 of 285; no unproved check, no warning). Of the 302 formats that generate without
-the option, 17 are rejected with it:
+The table and the text of this section are derived from the survey of 2026-12-08 for the step that writes opaque types
+(`opaque_external_type`, `opaque_external_type_02_parent`, `opaque_with_param` and `type_ternary_opaque`, which were
+rejected before, are generated with the option): the generated files of the other 285 formats are byte for byte the
+same (`generate` with both compilers, compared with comments and white space left out), and
+`scripts/survey.sh --prove --read-write` over the four, the packages of the opaque types they name
+(`hello_world`, `params_def`, `opaque_external_type_02_child`) and `x_opaque_field` and `x_opaque_term` of
+`compiler/diff-formats` compiles and proves 9 of 9 without a message. All 289 parsers, with their `Write`, compile
+without a message and are proved without a message (285 of 285 in the survey, 4 of 4 in the second one). Of the 302
+formats that generate without the option, 13 are rejected with it:
 
 | Count | Reason | Formats |
 |---|---|---|
 | 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
 | 5 | a terminator of more than one byte | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
-| 4 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param, type_ternary_opaque |
 | 2 | a value cut from bytes with a size and a terminator or padding | struct_pad_term, struct_pad_term_equal |
 
 One format that is rejected without the option is rejected with another

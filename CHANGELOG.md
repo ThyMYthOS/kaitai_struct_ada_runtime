@@ -15,6 +15,16 @@
   `valid_switch` of the test suite, `code_6502` of the format gallery, `x_cond_parse`, `x_made_switch` and
   `x_switch_size` of `compiler/diff-formats`. A switch whose cases include a bit field is rejected.
 
+- `--read-write` generates a field of an opaque type: `Parse` keeps the span of the input that the foreign `Parse`
+  read (`Kaitai.Streams.Between`) and `Write` writes those bytes again, as it does for a field with `process`. The
+  package of the opaque type needs no `Write`, and a parser generated from another description serves as it is. The
+  type that holds such a field has `Belongs_To` and `Write` has the parameter `Buffer`, which must be the input. New
+  with the option: `opaque_external_type`, `opaque_external_type_02_parent`, `opaque_with_param` and
+  `type_ternary_opaque` of the test suite, `x_opaque_field` and `x_opaque_term` of `compiler/diff-formats`. An opaque
+  type that is a case of a `switch-on`, an element of a repetition or cut at a terminator that is included is
+  rejected with the option. `scripts/diff-python.sh` generates the description that an opaque type stands for and
+  compares its members, and `--write` compares the write support of the Python target with it.
+
 ### Fixed
 
 - A `switch-on` over a Boolean with both the case `true` and the case `false` generated `when others => null` in

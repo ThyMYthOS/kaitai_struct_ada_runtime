@@ -1777,14 +1777,14 @@ What the generated code does with it:
   bits than in the other targets. The compiler cannot check it, and the contract has no postcondition for it, since
   a type that ends in the middle of a byte for the bit fields of its parent is allowed.
 - The contract has no `Belongs_To`. The type that holds a foreign value has it
-  without the foreign part: `Belongs_To (This, Buffer)` says nothing of
-  `This.Hw`, and the compiler cannot know whether the foreign type has such a
-  function (a generated parser has it only if it holds a slice, which `hello_world`
+  without the foreign part (with `--read-write` with the span of its bytes, see below):
+  `Belongs_To (This, Buffer)` says nothing of `This.Hw`, and the compiler cannot know whether the foreign type has
+  such a function (a generated parser has it only if it holds a slice, which `hello_world`
   does not). A foreign type that refers to the buffer must be used with the
   buffer it was parsed from, and has to check what it reads. A foreign package
   may declare `Belongs_To`, but a generated unit never uses it.
-- A description with an opaque type is rejected under `--read-write`: the
-  contract has no `Write`.
+- The contract has no `Write`. With `--read-write` the type that holds a foreign value writes the bytes that the
+  value was parsed from (see "Writing foreign values" below), which needs nothing from the package.
 
 A parser that this compiler generated from a description `foo_bar` keeps the
 contract without a change if its `Parse` takes the result, the buffer, the
@@ -1797,6 +1797,30 @@ tests repository has them as parsers that are simply not imported). Where one
 does not, the user generates it under another `id` and writes the package
 `Foo_Bar` that has the specification above and calls it, converting the
 arguments or aligning the stream first.
+
+### Writing foreign values
+
+With `--read-write` `Parse` of a type that has a field of an opaque type keeps the bytes that the foreign `Parse`
+read: the component `X_Span`, a `Kaitai.Types.Slice` that `Kaitai.Streams.Between` gives from a copy of the stream
+before the call and the stream after it. `Belongs_To (This, Buffer)` includes `Within (This.X_Span, Buffer)`, which
+the postcondition of the foreign `Parse` (`Is_Valid (S, Buffer)` and `Advanced`) proves, so the type has `Belongs_To`
+and `Write` has the parameter `Buffer` also where the type held nothing of the buffer before. `Write` writes
+`Buffer (X_Span.First .. X_Span.Last)` where the field is, inside the `Subwriter` of a field with `size`. This is
+what `Write` does for a field with `process` (see Writing). It follows:
+
+- The package needs nothing more than for `Parse`: no `Write`, no `Belongs_To`, and it may hold slices of the buffer
+  or not. A parser that this compiler generated from another description serves with or without `--read-write`.
+- Parsing the bytes again gives the value that was parsed if the foreign `Parse` is a function of the bytes and the
+  arguments that it is given, as it has to be. The bytes of a window that the foreign `Parse` did not read are
+  written as zeros for a `size` and not written for a `terminator`, as for a type of the description.
+- `Buffer` must be the input that the value was parsed from. A value cannot be written that was not parsed: the type
+  has no operation that builds or changes a foreign value, and the setters and builders that later steps may add
+  have nothing to write for the field. An opaque package that has `Write` in its contract would be needed for that.
+- The span is kept for a field, with `if`, `size`, `terminator` (not included) and `size-eos`, and with `process`,
+  where the bytes of the input are written as they are. Rejected with `--read-write`: an opaque type that is a case
+  of a `switch-on` or an element of a repetition (`Parse` keeps no span for them, and `Next` does not say where an
+  element lay), and an opaque type cut at a terminator that is included (the type may not read the terminator, and
+  it would be lost).
 
 ### Custom `process`
 
@@ -2547,6 +2571,7 @@ room is `Capacity_Exceeded`.
 | bytes or string with a terminator | `Write_Bytes_Term (…, Term)`; with `pad-right` and a size `Write_Padded` |
 | `contents` | `Write_Bytes (Target, W, X_Expected)` |
 | field of a type | `Foo_Type.Write (This.X, Buffer, Target, W)`; for a type of another description `Foo.Write` |
+| field of an opaque type | `Write_Bytes (Target, W, Buffer (This.X_Span.First .. This.X_Span.Last))`, the bytes that its `Parse` read (see "Writing foreign values") |
 | field of a type with `size` | `Subwriter (Target, W, To_Size (Size), Sub); Foo_Type.Write (This.X, Buffer, Target, Sub); Join (W, Sub);` |
 | field with `if`, field chosen by `switch-on` | under the same condition (`Has_X`), the variant that is there |
 | repetition of a fixed size | the slice, with `Write_Bytes` |
@@ -2633,6 +2658,10 @@ Where the section was silent, the compiler does the following.
   padding, `contents` with a condition, a field with a condition whose type
   depends on a value and has no `else`, a switch of integers of different types
   that has a bit field as a case, and expressions that use `_io` other than `_io.size`, `_io.pos` and `_io.eof`.
+
+A field of an opaque type is written from the bytes that its `Parse` read, which `Parse` keeps as the component
+`X_Span`; see "Writing foreign values". The compiler rejects an opaque type that is a case of a `switch-on`, an
+element of a repetition, or cut at a terminator that is included.
 
 There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file

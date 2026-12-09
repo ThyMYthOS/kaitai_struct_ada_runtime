@@ -216,29 +216,31 @@ Totals of the run:
 
 | Result | Tests |
 |---|---|
-| passed | 239 |
+| passed | 241 |
 | canonical | 31 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 47 |
+| not generated | 45 |
 | not translated | 2 |
 | total | 320 |
 
-32 of the 271 test programs of this run print no `round trip` line: the input
+32 of the 273 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 31 of them are
-among the 239 that passed, because the failure is what the test expects; the
-other 208 printed `round trip: same`. The build log of this run is not free of warnings, unlike
+among the 241 that passed, because the failure is what the test expects; the
+other 210 printed `round trip: same`. The table and these numbers are those of the
+run of 2026-12-08, derived for the step that writes opaque types: `opaque_external_type`
+and `type_ternary_opaque` are generated with the option now, and a run of these two
+tests with `--round-trip` printed `round trip: same` for both. The build log of this run is not free of warnings, unlike
 that of the plain run: all 271 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 15 more tests than the plain run: `str_pad_term_utf16`,
+`--read-write` rejects 13 more tests than the plain run: `str_pad_term_utf16`,
 `term_strz_utf16_v1` to `v4` (a terminator of more than one byte), `struct_pad_term`, `struct_pad_term_equal` (a value cut
-from bytes with a size and a terminator or padding), `opaque_external_type` and
-`type_ternary_opaque` (an opaque type, whose package has no `Write` in the contract), and `instance_in_repeat_expr`,
+from bytes with a size and a terminator or padding), and `instance_in_repeat_expr`,
 `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,
 `valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write).
 

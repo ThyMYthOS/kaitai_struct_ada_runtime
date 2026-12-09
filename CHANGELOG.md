@@ -17,6 +17,11 @@
 
 ### Fixed
 
+- A `switch-on` over a Boolean with both the case `true` and the case `false` generated `when others => null` in
+  `Parse` and `Write`, which GNAT reports as redundant, and `Parse` initialised `This` although every path assigned
+  the field, which GNATprove reports as an unused assignment. The `case` is now complete without `others`, and such a
+  field has no flag for "no case applies". `Write` of such a field with an `if` is generated now.
+
 - `Write` of a field with `terminator` and `consume: false` wrote no terminator, as the next field reads it again
   and writes it. Where no field follows, the output had no terminator and could not be parsed (`term_bytes2`), and
   in a field of fixed size the value read back had the padding in it (`term_bytes4`). Now the terminator is written

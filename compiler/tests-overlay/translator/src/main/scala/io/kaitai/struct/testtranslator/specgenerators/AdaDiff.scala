@@ -465,7 +465,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider) {
       val ada = try cc.switchIntType(st) catch { case u: AdaUnsupported => skip(u.getMessage) }
       val signed = ada.startsWith("S")
       val leaf = if (signed) List(s"Put_S ($path, ${KT}S64 ($pkg.$mname ($obj)));") else List(s"Put_U ($path, ${KT}U64 ($pkg.$mname ($obj)));")
-      if (a.cond.ifExpr.isEmpty && !st.hasElseCase)
+      if (a.cond.ifExpr.isEmpty && !st.hasElseCase && !cc.completeBool(st))
         List(s"if $pkg.${cc.presenceName(cs, a.id)} ($obj) then") ++ ind(leaf) ++ List("else", s"   Put_Absent ($path);", "end if;")
       else leaf
     } else {

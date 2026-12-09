@@ -398,6 +398,11 @@ end case;
 
 Cases that are all integers share one component of the widest type instead.
 
+A `switch-on` over a Boolean that has both the case `true` and the case `false` is complete: one of them applies
+whatever the value is. The generated `case` has no `when others`, which GNAT would warn of as redundant. A `_` case of
+the description is never reached and is not generated. The field has no `Has_X` function and no value of it is
+`X_Is_None`, and `Parse` does not initialise `This` for it.
+
 ## Repetitions
 
 No repetition is stored element by element, since that would need memory

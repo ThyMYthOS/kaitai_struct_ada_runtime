@@ -191,7 +191,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
             // no case of the switch matched, or the field is not there
             val intSwitch = st.cases.values.forall(isIntCase)
             val parts = ListBuffer[String]()
-            if (a.cond.ifExpr.isDefined || (intSwitch && !st.hasElseCase)) parts += s"not $has ($obj)"
+            if (a.cond.ifExpr.isDefined || (intSwitch && !st.hasElseCase && !cc.completeBool(st))) parts += s"not $has ($obj)"
             if (!intSwitch) {
               useType(s"$pkg.${bs}_Kind")
               parts += s"$pkg.${bs}_Case ($obj) = $pkg.${bs}_Is_None"
@@ -422,7 +422,7 @@ class AdaSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
     val pkg = pkgOf(cs)
     if (st.cases.values.forall(isIntCase)) {
       val ada = try cc.switchIntType(st) catch { case u: AdaUnsupported => nt(u.getMessage) }
-      if (a.cond.ifExpr.isEmpty && !st.hasElseCase)
+      if (a.cond.ifExpr.isEmpty && !st.hasElseCase && !cc.completeBool(st))
         ctx.need(s"$pkg.${cc.presenceName(cs, a.id)} ($obj)")
       AInt(s"$pkg.${cc.memberName(cs, a.id)} ($obj)", ada, None)
     } else ASwitch(cs, obj, a, st, buf)

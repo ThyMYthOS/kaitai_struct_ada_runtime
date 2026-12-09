@@ -4103,10 +4103,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val cases = st.cases.toList
     val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST)
     if (cases.forall(c => isIntCase(c._2))) {
-      if (elseCase.isEmpty && hasCond(a)) throw new AdaUnsupported("a field with a condition whose type depends on a value and has no else case")
+      val complete = completeBool(st)
+      if (elseCase.isEmpty && !complete && hasCond(a)) throw new AdaUnsupported("a field with a condition whose type depends on a value and has no else case")
       if (cases.map(_._2).distinct.size != 1) return writeIntSwitch(st, nm, bs, rc)
       val write = writeValue(cases.head._2, s"This.$nm", rc)
-      if (elseCase.isEmpty) List(s"if This.${hasNm(bs)} then") ++ ind(write) ++ List("end if;") else write
+      if (elseCase.isEmpty && !complete) List(s"if This.${hasNm(bs)} then") ++ ind(write) ++ List("end if;")
+      else write
     } else {
       val variants = switchVariants(st)
       val branches = variants.flatMap { case (dt, n) =>
@@ -5264,6 +5266,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     case _ => false
   }
 
+  /** The switch is on a Boolean and has a case for `true` and one for `false`: one of them applies, whatever the value is */
+  def completeBool(st: SwitchType): Boolean = {
+    val keys = st.cases.keys.toList
+    keys.contains(Ast.expr.Bool(true)) && keys.contains(Ast.expr.Bool(false))
+  }
+
   /**
     * The statements that select the case of `st` by the value of `onT` and run the branches (in order; None is the else
     * branch).
@@ -5310,8 +5318,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           }
           lines += s"case $sel is"
           others.foreach { case (Some(k), stmts) => lines += s"   when ${labelCode(k)} =>"; lines ++= ind(stmts, 2); lines += "" ; case _ => }
-          lines += "   when others =>"
-          lines ++= ind(elseB, 2)
+          // a case on a Boolean that has both `true` and `false` is complete: GNAT warns of an `others` choice
+          if (completeBool(st)) lines.remove(lines.size - 1)
+          else {
+            lines += "   when others =>"
+            lines ++= ind(elseB, 2)
+          }
           lines += "end case;"
           guarded(if (useNative) Nil else onT.guards, lines.toList, rc)
         case VStr(_) | VStrLit(_) | VBytes | VBytesLit(_) =>
@@ -5366,7 +5378,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       // one component of the widest type
       val adaPlain = switchIntType(st)
       val adaT = KT + adaPlain
-      val needHas = elseCase.isEmpty && !hasCond(a)
+      val needHas = elseCase.isEmpty && !completeBool(st) && !hasCond(a)
       val hasN = if (hasCond(a)) hasName else if (needHas) s"${hasNm(bs)}" else ""
       var pre2 = pre
       if (needHas) {
@@ -5388,7 +5400,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       val branches: List[(Option[Ast.expr], List[String])] =
         labeled.map { case (k, dt) => (Some(k), intBranch(dt, nm, adaT, adaPlain, hasN, rc, a)) } ++
           elseCase.toList.map(dt => (None, intBranch(dt, nm, adaT, adaPlain, hasN, rc, a)))
-      if (elseCase.isEmpty) rc.scope.needsInit = true
+      if (elseCase.isEmpty && !completeBool(st)) rc.scope.needsInit = true
       // the value is checked as it is held, whichever case read it
       val valueType: DataType = adaPlain match {
         case "U8" => Int1Type(false)

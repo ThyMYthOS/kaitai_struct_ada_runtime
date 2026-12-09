@@ -164,7 +164,7 @@ can carry compiler options in a file `options` next to its `.ksy`;
 `examples/write_model` and some others have `--read-write` there. Under the
 option these are rejected, each with an error that names the construct: a
 repetition in a type that contains itself or is part of a cycle of types whose elements are cut from bytes, a field
-of such a type that depends on a value, a terminator of more than one byte, a terminator
+of such a type that depends on a value, a terminator
 that is included but not consumed, a value cut from bytes with a size and a
 terminator or padding in a type that is in a cycle, an integer switch whose cases have different types and one of
 them is a bit field, `contents` with a condition, an opaque type that is a case of a switch or an element of a
@@ -432,6 +432,10 @@ table of them.
 | `py-reread` | Python parses the bytes that Ada wrote; its dump equals the dump of the input |
 | `idempotent` | Ada parses what it wrote and writes again; the bytes equal the first output |
 | `py-bytes` | Python parses, checks (`_check`) and writes (`_write`) the input; its bytes against Ada's |
+
+A string with a terminator of more than one byte (`strz` in UTF-16 or UTF-32) has no `py-bytes`: the Python target
+rejects `--read-write` for it (`multibyte terminators cannot be serialized yet`), the script records the message and
+the check is skipped. The other four checks apply to it as to every format.
 
 The first three are the rule of `Write` (docs/codegen.md, Writing): what is
 read back is the value that was written. A dump line of a member that `Write`

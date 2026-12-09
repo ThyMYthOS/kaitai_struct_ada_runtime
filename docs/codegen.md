@@ -2571,6 +2571,7 @@ room is `Capacity_Exceeded`.
 | bit field | `Write_Bits_Int_Be (Target, W, N, This.X)`; `b1` writes 1 or 0 |
 | bytes or string with a size | `Write_Bytes (Target, W, Buffer (This.X.First .. This.X.Last))` |
 | bytes or string with a terminator | `Write_Bytes_Term (…, Term)`; with `pad-right` and a size `Write_Padded` |
+| string with a terminator of more than one byte (`strz` in UTF-16 or UTF-32) | `Write_Bytes_Term_Multi (…, Term)` where the value reads back with the terminator and the writer has room for all of it, else `Write_Bytes`; with a size also `Write_Padded` (see below) |
 | `contents` | `Write_Bytes (Target, W, X_Expected)` |
 | field of a type | `Foo_Type.Write (This.X, Buffer, Target, W)`; for a type of another description `Foo.Write` |
 | field of an opaque type | `Write_Bytes (Target, W, Buffer (This.X_Span.First .. This.X_Span.Last))`, the bytes that its `Parse` read (see "Writing foreign values") |
@@ -2614,6 +2615,30 @@ Where the section was silent, the compiler does the following.
   padding, since the padding is stripped before the terminator is looked for
   and would otherwise eat the end of the value. The same holds for a field
   with `process`: its raw bytes are padded and cut like any bytes.
+- A string with a terminator of more than one byte. Only `strz` of a description gives one (`terminator:` is a single
+  byte): 2 zero bytes for UTF-16 and 4 for UTF-32. `Parse` looks for it in units as long as the terminator
+  (`Read_Bytes_Term_Multi`, `Terminate_At_Multi`): two zero bytes that straddle two code units are not a terminator, and
+  bytes at the end that are not a whole unit never match. A value that was read with a terminator is a whole number of
+  units and none of them is the terminator, so `Write_Bytes_Term_Multi` writes it and the terminator, and parsing the
+  output gives the value. It fails with `Validation_Expr` and writes nothing if the value would not read back (a part
+  of a unit at the end, or a unit that is the terminator: a value that was not parsed), and with `Capacity_Exceeded`
+  if there is no room for the value and all of the terminator. Where the terminator may be missing in the input
+  (`eos-error: false`, a `size` that the value fills or from which `pad-right` stripped the end, `size-eos`) the
+  generated statements write the terminator only if the value is a whole number of units and the writer has room
+  for all of the terminator, and the value alone otherwise; a part of a terminator is never written, as it would be
+  read as part of the value. The other rules are those of the single-byte terminator: `include: true` writes the
+  value as it is; `consume: false` writes the terminator and goes back by its length; with a `size` the value, the
+  terminator and then the padding byte follow, or the last byte of the terminator where there is no `pad-right` (the
+  bytes after the terminator are not read), and for `include: true` the value and the padding; `pad-right` is
+  stripped before the terminator is looked for, except where it is the last byte of the terminator (the Python
+  target does not strip it then, and the parser of the compiler follows it); the terminator comes before the padding
+  in both cases, so that the padding cannot eat the end of the value. A string that `Parse` accepts is a whole number of units, as UTF-16 and
+  UTF-32 are checked, so `Parse` never gives a value with a part of a unit. The Python and the Java target reject
+  `--read-write` for such a string (`multibyte terminators cannot be serialized yet`), so there is nothing to
+  compare the bytes with; `scripts/diff-python.sh --write` skips `py-bytes` for them and checks write, ada-reread,
+  py-reread (the Python parser reads what Ada wrote) and idempotent. A user type cannot have such a terminator
+  (`terminator:` of a field is one byte), so the compiler has no statements for a type cut at one; the throw remains
+  in the code that writes the cut and in the one that writes a late field.
 - Bytes with `size-eos`: the bytes, the terminator if there is one that is
   not included and the writer has room for it, then the padding byte up to
   the end of the window of the writer. The window is the substream of the
@@ -2667,7 +2692,7 @@ Where the section was silent, the compiler does the following.
   below). The compiler rejects `--read-write` for a field in such a type that is
   cut from bytes, has `process`, or whose type depends on a value, and for
   elements that are written with `_index` or can read nothing. It also rejects a
-  terminator of more than one byte, a terminator that is included but not
+  terminator that is included but not
   consumed, a value cut from bytes with a size and a terminator or padding in a type that is in a cycle,
   `contents` with a condition, a field with a condition whose type
   depends on a value and has no `else`, a switch of integers of different types

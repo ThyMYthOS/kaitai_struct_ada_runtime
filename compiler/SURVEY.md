@@ -26,7 +26,7 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
-The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 291 / 43, gallery 69 / 123, `compiler/diff-formats` 81 of 88; derived, see "With `--read-write`").
+The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 296 / 38, gallery 69 / 123, `compiler/diff-formats` 86 of 92; derived, see "With `--read-write`").
 
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
@@ -123,8 +123,8 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 291 |
-| rejected by the Ada backend with a clear error | 43 |
+| generated | 296 |
+| rejected by the Ada backend with a clear error | 38 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
@@ -136,18 +136,27 @@ same (`generate` with both compilers, compared with comments and white space lef
 (`hello_world`, `params_def`, `opaque_external_type_02_child`) and `x_opaque_field` and `x_opaque_term` of
 `compiler/diff-formats` compiles and proves 9 of 9 without a message. All 289 parsers, with their `Write`, compile
 without a message and are proved without a message (285 of 285 in the survey, 4 of 4 in the second one). Of the 302
-formats that generate without the option, 11 are rejected with it:
+formats that generate without the option, 6 are rejected with it (see below for the 5 of the last row of the table that are generated now):
 
 | Count | Reason | Formats |
 |---|---|---|
 | 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
-| 5 | a terminator of more than one byte | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
+| 5 | a terminator of more than one byte (generated since the step below) | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
 
 The step that writes a value cut with a size and a terminator or padding changed the generated files of 9 suite formats
 and 2 of `compiler/diff-formats` with the option (`term_struct` to `term_struct4`, `repeat_eos_term_struct`,
 `repeat_n_term_struct`, `repeat_until_term_struct`, `struct_pad_term` and `struct_pad_term_equal`, which are new,
 `x_cycle_write_cut` and `x_opaque_term`) and none without it, except `x_opaque_term`, whose description was rewritten. `scripts/survey.sh --prove --read-write` over these, the eight new descriptions `x_cut_*` and `x_cycle_cut`
 generates 23 of 24 (`x_cycle_cut` is rejected) and compiles and proves 23 of 23 without a message.
+
+The step that writes a terminator of more than one byte generates the five formats of the last row of the table. The
+numbers above (296 and 38) are derived from it: the generated files of the other 1024 formats of the suite, the gallery
+and `compiler/diff-formats` that were generated before are the same as before (`generate` with both compilers, compared
+file by file, with the option and without it, 0 changed), and the six formats of the first row stay rejected.
+`scripts/survey.sh --prove --read-write` over the five, `x_utf32` and the four new descriptions
+`x_term_multi`, `x_term_multi_size`, `x_term_multi_eos` and `x_term_multi_cycle` of `compiler/diff-formats` compiles and
+proves 11 of 11 without a message; `compiler/diff-formats` has 92 descriptions now, and 86 of them are generated with
+the option (81 of 88 before).
 
 One format that is rejected without the option is rejected with another
 message: `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).

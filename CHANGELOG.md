@@ -30,6 +30,20 @@
   is written into a `Subwriter` over the cut, followed by the bytes of the cut that it did not write, the terminator
   and the padding. A type in a cycle with such a field is still rejected.
 
+- `--read-write` generates a string with a terminator of more than one byte (`strz` in UTF-16 or UTF-32), with a
+  `size`, with `size-eos`, with `pad-right`, with `include`, with `consume: false`, with `eos-error: false`, and as an
+  element of a repetition: the value and the terminator are written by `Kaitai.Writers.Write_Bytes_Term_Multi`, which
+  refuses a value that would not read back with the terminator, and the terminator is left out where the value is
+  not a whole number of units or the writer has no room for all of it. New with the option: `str_pad_term_utf16` and
+  `term_strz_utf16_v1` to `v4` of the test suite, `x_utf32`, `x_term_multi`, `x_term_multi_size`, `x_term_multi_eos` and
+  `x_term_multi_cycle` of `compiler/diff-formats`. The Python and the Java target reject these strings with
+  `--read-write`, so `scripts/diff-python.sh --write` has no bytes of another target to compare with and checks the
+  value that is read back by Ada and by the Python parser.
+
+- `Kaitai.Writers.Write_Bytes_Term_Multi` writes bytes and a terminator of several bytes, as `Write_Bytes_Term` does
+  for one byte. It fails with `Validation_Expr` if the bytes are not a whole number of units as long as the terminator
+  or one unit is the terminator (see `Kaitai.Byte_Arrays.Find_Multi`), and writes nothing then.
+
 ### Fixed
 
 - `Write` of a field of a user type that is cut from bytes at a terminator, with `size-eos`, or with a `size` and

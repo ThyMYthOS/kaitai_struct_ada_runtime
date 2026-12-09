@@ -29,6 +29,7 @@
 --  has to write them (Skip does that with zeros) before it hands Written on.
 
 with Kaitai.Bits;     use Kaitai.Bits;
+with Kaitai.Byte_Arrays;
 with Kaitai.Decoding;
 with Kaitai.Encoding; use Kaitai.Encoding;
 with Kaitai.Types;    use Kaitai.Types;
@@ -587,6 +588,36 @@ is
                    and then Target (Next_Index (W'Old) + Length (Source'Length)) = Term
                  else
                    Refused (W'Old, W, (if Has_Byte (Source, Term) then Validation_Expr else Capacity_Exceeded))
+                   and then Target = Target'Old);
+
+   --  True if Source followed by Term is read back as Source by Read_Bytes_Term_Multi with Include = False: Source is a
+   --  whole number of units as long as Term, and none of them equals Term (see Byte_Arrays.Find_Multi)
+   function Reads_Back_Multi (Source : Bytes; Term : Bytes) return Boolean
+   is (Source'Length mod Term'Length = 0
+       and then (Source'Length = 0
+                 or else Byte_Arrays.Find_Multi (Source, (First => Source'First, Last => Source'Last), Term)
+                         > Source'Last))
+   with Ghost, Pre => Term'Length > 0;
+
+   --  Source followed by the terminator Term of several bytes.  This is what Read_Bytes_Term_Multi reads back with
+   --  Include = False and Consume = True.  That only works if Source is a whole number of units as long as Term and
+   --  none of them equals Term, so this fails with Validation_Expr if it is not, and writes nothing.  It fails with
+   --  Capacity_Exceeded if fewer than Source'Length + Term'Length bytes are left.
+   procedure Write_Bytes_Term_Multi (Target : in out Bytes; W : in out Writer; Source : Bytes; Term : Bytes)
+   with
+     Pre  => Is_Valid (W, Target) and then Term'Length > 0,
+     Post =>
+       Is_Valid (W, Target)
+       and then (if OK (W'Old)
+                   and then Reads_Back_Multi (Source, Term)
+                   and then Length (Source'Length) <= Remaining (W'Old)
+                   and then Length (Term'Length) <= Remaining (W'Old) - Length (Source'Length)
+                 then
+                   Produced_In (W'Old, W, Target'Old, Target, Length (Source'Length) + Length (Term'Length))
+                   and then Stored (Target, Next_Index (W'Old), Source)
+                   and then Stored (Target, Next_Index (W'Old) + Length (Source'Length), Term)
+                 else
+                   Refused (W'Old, W, (if Reads_Back_Multi (Source, Term) then Capacity_Exceeded else Validation_Expr))
                    and then Target = Target'Old);
 
    --  Source followed by Pad bytes up to a total of Size bytes: a field of

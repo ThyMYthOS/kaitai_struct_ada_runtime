@@ -542,6 +542,36 @@ is
       end if;
    end Write_Bytes_Term;
 
+   procedure Write_Bytes_Term_Multi (Target : in out Bytes; W : in out Writer; Source : Bytes; Term : Bytes) is
+      Before : constant Bytes := Target
+      with Ghost;
+      Count  : constant Length := Length (Source'Length);
+      Unit   : constant Length := Length (Term'Length);
+   begin
+      if W.State /= Success then
+         return;
+      end if;
+
+      if Count mod Unit /= 0
+        or else (Count > 0
+                 and then Byte_Arrays.Find_Multi (Source, (First => Source'First, Last => Source'Last), Term)
+                          <= Source'Last)
+      then
+         W.State := Validation_Expr;
+         return;
+      end if;
+
+      if Unit <= W.Last - W.Next + 1 and then Count <= W.Last - W.Next + 1 - Unit then
+         Copy (Target, W.Next, Source);
+         pragma Assert (Kept (Before, Target, W.Next, Count));
+         Copy (Target, W.Next + Count, Term);
+         pragma Assert (Kept (Before, Target, W.Next, Count + Unit));
+         Step (W, Count + Unit);
+      else
+         Run_Out (W);
+      end if;
+   end Write_Bytes_Term_Multi;
+
    procedure Write_Padded (Target : in out Bytes; W : in out Writer; Source : Bytes; Size : Length; Pad : Byte) is
       Before : constant Bytes := Target
       with Ghost;

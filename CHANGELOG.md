@@ -8,6 +8,13 @@
   accepts, Ada and Python read the bytes back and must find the value of the input, and where the Python target can
   write, its bytes are compared with Ada's. Known differences are counted with a reason (`compiler/README.md`).
 
+- `--read-write` generates a field whose type is an integer of different kinds, chosen by a value (`switch-on` with
+  cases such as `u1`, `u2le` and `s4be`): `Write` evaluates the `switch-on` again, as the Python and the Java target
+  do, and writes the value with the width, the sign and the byte order of the case that applies. The type of the
+  parser is the same as before. New with the option: `non_standard`, `switch_integers`, `switch_multi_bool_ops` and
+  `valid_switch` of the test suite, `code_6502` of the format gallery, `x_cond_parse`, `x_made_switch` and
+  `x_switch_size` of `compiler/diff-formats`. A switch whose cases include a bit field is rejected.
+
 ### Fixed
 
 - `Write` of a field with `terminator` and `consume: false` wrote no terminator, as the next field reads it again

@@ -26,6 +26,8 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
+The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 285 / 49, gallery 69 / 123, `compiler/diff-formats` 67 of 74).
+
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
 The 20 formats of the suite that are generated now and were rejected at 070d398 (19 with `--read-write`; `type_ternary_opaque` needs an opaque type that has no `Write`):
@@ -92,7 +94,7 @@ Every generated parser (and every imported description that came with it) was co
 
 The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
 
-The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 64 of the 74 generate (`x_cond_parse`, `x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor`, `x_made_switch`, `x_switch_size` and `x_utf32` are rejected), and all 64 compile and are proved without a message. `x_rep_io_arg` was added after this survey and surveyed on its own: it is generated, compiled and proved without a message, plain and with `--read-write`.
+The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 67 of the 74 generate (`x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor` and `x_utf32` are rejected), and all 67 compile and are proved without a message. `x_rep_io_arg` was added after this survey and surveyed on its own: it is generated, compiled and proved without a message, plain and with `--read-write`. `x_write_switch` and `x_write_switch_ctx` were added after it too, with the same result, plain and with `--read-write`.
 
 ## The gallery
 
@@ -100,11 +102,11 @@ The formats of the repository `kaitai_struct_formats` (192 in its directories, a
 
 | | plain | `--read-write` |
 |---|---|---|
-| generated | 73 | 68 |
-| rejected by the Ada backend | 119 | 124 |
+| generated | 73 | 69 |
+| rejected by the Ada backend | 119 | 123 |
 | failed before the backend, crashed | 0 | 0 |
-| compiled without a message | 72 of 73 | 68 of 68 |
-| proved without a message | 69 of 73 | 66 of 68 |
+| compiled without a message | 72 of 73 | 69 of 69 |
+| proved without a message | 69 of 73 | 67 of 69 |
 
 Four formats that are generated were not clean. These are findings of this survey; the generated code of all four was the same as it was before M10 (compared file by file), so none of them was caused by a change of this milestone:
 
@@ -121,25 +123,23 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 281 |
-| rejected by the Ada backend with a clear error | 53 |
+| generated | 285 |
+| rejected by the Ada backend with a clear error | 49 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
-All 281 parsers, with their `Write`, compile without a message (281 of 281) and are
-proved without a message (281 of 281; no unproved check, no warning). Of the 302 formats that generate without
-the option, 21 are rejected with it:
+All 285 parsers, with their `Write`, compile without a message (285 of 285) and are
+proved without a message (285 of 285; no unproved check, no warning). Of the 302 formats that generate without
+the option, 17 are rejected with it:
 
 | Count | Reason | Formats |
 |---|---|---|
 | 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
 | 5 | a terminator of more than one byte | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
-| 4 | a field whose type is an integer of different kinds, chosen by a value | non_standard, switch_integers, switch_multi_bool_ops, valid_switch |
 | 4 | an opaque type whose package has no `Write` in the contract | opaque_external_type, opaque_external_type_02_parent, opaque_with_param, type_ternary_opaque |
 | 2 | a value cut from bytes with a size and a terminator or padding | struct_pad_term, struct_pad_term_equal |
 
-Two formats that are rejected without the option are rejected with another
-message: `switch_integers2` (an integer of different kinds, chosen by a value)
-and `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
+One format that is rejected without the option is rejected with another
+message: `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
 The others keep the reason of the table "Rejected" above. `Write` is generated for types that contain themselves or
 each other, so `cast_to_top`, `imports_circular_a` and `imports_circular_b` generate with the option.

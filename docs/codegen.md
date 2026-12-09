@@ -2602,8 +2602,16 @@ Where the section was silent, the compiler does the following.
   goes back to the terminator, as for bytes. A value of a type with `size-eos`
   is written directly.
 - A field whose type is chosen by `switch-on` writes the variant that is
-  there; for a switch of integers the cases must have the same type, since
-  the width to write is not kept.
+  there. A switch of integers has one component, of the widest type of its
+  cases, and does not keep which case read the value. `Write`
+  evaluates the `switch-on` again from `This`, as the Python and the Java target do,
+  and writes the value with the width, the sign and the byte order of the case that
+  applies, so that reading it back gives the same value. Where the cases are not all of
+  the same type the value is first compared with the range of the type of the case; a value
+  outside it is not what `Parse` read, and the writer fails with `Validation_Expr`. A
+  switch with no `_` case writes nothing where no case applies, as `Parse` read nothing. The
+  `switch-on` must be an expression that `Write` can compute (not `_io`, see below),
+  and no case may be a bit field.
 - `contents`, parameters, `Parent_X`, `Root_X` and `Order` are not parsed
   from the input again: `contents` is written from its constant, the others
   are not written. Instances are not written. `valid` is not checked again.
@@ -2618,7 +2626,8 @@ Where the section was silent, the compiler does the following.
   terminator of more than one byte, a terminator that is included but not
   consumed, a value cut from bytes with both a size and a terminator or
   padding, `contents` with a condition, a field with a condition whose type
-  depends on a value and has no `else`, and expressions that use `_io` other than `_io.size`, `_io.pos` and `_io.eof`.
+  depends on a value and has no `else`, a switch of integers of different types
+  that has a bit field as a case, and expressions that use `_io` other than `_io.size`, `_io.pos` and `_io.eof`.
 
 There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file

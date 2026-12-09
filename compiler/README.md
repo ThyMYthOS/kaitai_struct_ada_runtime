@@ -166,7 +166,7 @@ option these are rejected, each with an error that names the construct: a
 repetition in a type that contains itself or is part of a cycle of types whose elements are cut from bytes, a field
 of such a type that depends on a value, a terminator of more than one byte, a terminator
 that is included but not consumed, a value cut from bytes with a size and a
-terminator or padding, an integer switch whose cases have different types,
+terminator or padding, an integer switch whose cases have different types and one of them is a bit field,
 `contents` with a condition, an opaque type (the contract has no `Write`). A
 custom `process` is written like the other processes, as the bytes of the
 input. `scripts/survey.sh --read-write` repeats the survey with the option.

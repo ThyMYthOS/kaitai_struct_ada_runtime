@@ -216,30 +216,27 @@ Totals of the run:
 
 | Result | Tests |
 |---|---|
-| passed | 235 |
+| passed | 239 |
 | canonical | 31 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 51 |
+| not generated | 47 |
 | not translated | 2 |
 | total | 320 |
 
-32 of the 267 test programs of this run print no `round trip` line: the input
+32 of the 271 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 31 of them are
-among the 235 that passed, because the failure is what the test expects; the
-other 204 printed `round trip: same`. The build log of this run is not free of warnings, unlike
-that of the plain run: all 267 test programs have `-gnatwu` or `-gnatwk`
+among the 239 that passed, because the failure is what the test expects; the
+other 208 printed `round trip: same`. The build log of this run is not free of warnings, unlike
+that of the plain run: all 271 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 19 more tests than the plain run: `non_standard`,
-`switch_integers`, `switch_multi_bool_ops`, `valid_switch` (an integer of
-different kinds chosen by a value; in `valid_switch` they are `u2le` and
-`u2be`), `str_pad_term_utf16`, `term_strz_utf16_v1` to `v4` (a terminator of
-more than one byte), `struct_pad_term`, `struct_pad_term_equal` (a value cut
+`--read-write` rejects 15 more tests than the plain run: `str_pad_term_utf16`,
+`term_strz_utf16_v1` to `v4` (a terminator of more than one byte), `struct_pad_term`, `struct_pad_term_equal` (a value cut
 from bytes with a size and a terminator or padding), `opaque_external_type` and
 `type_ternary_opaque` (an opaque type, whose package has no `Write` in the contract), and `instance_in_repeat_expr`,
 `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,

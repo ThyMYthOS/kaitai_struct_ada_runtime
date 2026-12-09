@@ -64,6 +64,10 @@ is
       Bytes_Wrapper_Type.Write (This.S1, Buffer, Target, W);
       Kaitai.Writers.Write_U1 (Target, W, 124);
       Bytes_Wrapper_Type.Write (This.S2, Buffer, Target, W);
+      Kaitai.Writers.Write_U1 (Target, W, 124);
+      if Kaitai.Writers.OK (W) then
+         Kaitai.Writers.Seek (W, Kaitai.Writers.Pos (W) - 1);
+      end if;
       Bytes_Wrapper_Type.Write (This.S3, Buffer, Target, W);
    end Write;
 

@@ -31,6 +31,10 @@ is
    begin
       Kaitai.Writers.Write_Bytes_Term (Target, W, Buffer (This.S1.First .. This.S1.Last), 124);
       Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.S2.First .. This.S2.Last));
+      Kaitai.Writers.Write_U1 (Target, W, 124);
+      if Kaitai.Writers.OK (W) then
+         Kaitai.Writers.Seek (W, Kaitai.Writers.Pos (W) - 1);
+      end if;
       Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.S3.First .. This.S3.Last));
    end Write;
 

@@ -2590,13 +2590,17 @@ Where the section was silent, the compiler does the following.
   true` the bytes and the terminator; with `eos-error: false` the terminator
   only if the writer has room for it, as the field may have ended at the end
   of the stream; with `include: true` and `consume: true` the bytes; with
-  `consume: false` the bytes and no terminator, since the next field reads it
-  again. A target without room for a missing terminator is not an error;
+  `consume: false` the bytes and the terminator, after which the writer goes
+  back to the terminator (`Seek`): the next field reads it again and so writes
+  over it, and a field with nothing after it still has its terminator in the
+  output. A target without room for a missing terminator is not an error;
   with `eos-error: true` the terminator was there, and a target without room
   for it is `Capacity_Exceeded`.
 - A value of a type that is cut from bytes with a terminator and no size is
-  written directly, followed by the terminator if it is neither included nor
-  left in the stream, and for `eos-error: false` only if there is room. A value of a type with `size-eos` is written directly.
+  written directly, followed by the terminator if it is not included, and for
+  `eos-error: false` only if there is room; with `consume: false` the writer
+  goes back to the terminator, as for bytes. A value of a type with `size-eos`
+  is written directly.
 - A field whose type is chosen by `switch-on` writes the variant that is
   there; for a switch of integers the cases must have the same type, since
   the width to write is not kept.
@@ -2664,7 +2668,7 @@ have one.
 and the record does not keep, from the bytes the accessor is given), written into a `Subwriter` of as many bytes as the
 field had and joined, so what the value does not use is written as zeros and a failure of the value is a failure of the
 writer of the owner. With `size-eos` the value is written where the writer is; with a `terminator` it is followed by the
-terminator (and not by it if the field says `include`, or `consume: false`). A late field with `process` is written as
+terminator (not if the field says `include`; with `consume: false` the writer goes back to it). A late field with `process` is written as
 the processed bytes the record keeps, as a field with `process` is outside a cycle: the value inside is not parsed
 again, so it costs no level. Where `Deferred.<Type>_Write` is put together, the `size` is evaluated by
 `Write_Open_<Field>`, a procedure of the type that opens the `Subwriter` (the statements are not in the package of the

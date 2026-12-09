@@ -37,6 +37,8 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.Length;
+
    --  The type `bytes_wrapper` of the description (`term_struct::bytes_wrapper`)
    package Bytes_Wrapper_Type is
 

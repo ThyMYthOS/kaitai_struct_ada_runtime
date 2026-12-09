@@ -37,6 +37,8 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.Length;
+
    --  A parsed `term_strz`. A variable that Parse has not filled is not valid (see Valid). It has no pointers and can
    --  be copied and kept freely; it refers to the buffer it was parsed from, which must not change while it is used.
    type T is private;

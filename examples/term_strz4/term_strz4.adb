@@ -45,6 +45,12 @@ is
         (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.Value.First .. This.Value.Last));
+         if Kaitai.Writers.Remaining (W) > 0 then
+            Kaitai.Writers.Write_U1 (Target, W, 124);
+            if Kaitai.Writers.OK (W) then
+               Kaitai.Writers.Seek (W, Kaitai.Writers.Pos (W) - 1);
+            end if;
+         end if;
       end Write;
 
    end S2_Type_Type;

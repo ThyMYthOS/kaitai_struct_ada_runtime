@@ -3988,9 +3988,20 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           opTypes += "Length"
           List(s"${KW}Write_Bytes (Target, W, $src);", s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);", "end if;")
         }
+        else if (!include) List(s"${KW}Write_Bytes (Target, W, $src);") ++ writeTermLeft(t, eosError)
         else List(s"${KW}Write_Bytes (Target, W, $src);")
       case other => throw new AdaUnsupported(s"bytes $other")
     }
+  }
+
+  /** The terminator of a field with `consume: false`: it is written and the writer goes back to it, so that the next
+    * field writes over it, as it reads it again, and it is in the output if there is no next field. With
+    * `eos-error: false` the field may have ended at the end of the stream, so it is written only if there is room. */
+  private def writeTermLeft(t: Any, eosError: Boolean): List[String] = {
+    opTypes += "Length"
+    val back = List(s"if ${KW}OK (W) then", s"   ${KW}Seek (W, ${KW}Pos (W) - 1);", "end if;")
+    if (eosError) List(s"${KW}Write_U1 (Target, W, $t);") ++ back
+    else List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);") ++ ind(back) ++ List("end if;")
   }
 
   /** The call of `Write` of the type of a field kept as `target` */
@@ -4031,7 +4042,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
                else if (!include && consume) {
                  opTypes += "Length"
                  List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);", "end if;")
-               } else Nil)
+               } else if (!include) writeTermLeft(t, eosError)
+               else Nil)
           case _ => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding")
         }
       case other => throw new AdaUnsupported(s"type $other")
@@ -4952,7 +4964,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
              else if (!include && consume) {
                opTypes += "Length"
                List(s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $tb);", "end if;")
-             } else Nil)
+             } else if (!include) writeTermLeft(tb, eosError)
+             else Nil)
         case Some(_) => throw new AdaUnsupported("a value cut from bytes with a size and a terminator or padding")
       }
     }

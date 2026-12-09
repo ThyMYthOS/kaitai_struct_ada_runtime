@@ -216,8 +216,8 @@ Totals of the run:
 
 | Result | Tests |
 |---|---|
-| passed | 242 |
-| canonical | 24 |
+| passed | 235 |
+| canonical | 31 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
@@ -228,8 +228,8 @@ Totals of the run:
 
 32 of the 267 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 31 of them are
-among the 242 that passed, because the failure is what the test expects; the
-other 211 printed `round trip: same`. The build log of this run is not free of warnings, unlike
+among the 235 that passed, because the failure is what the test expects; the
+other 204 printed `round trip: same`. The build log of this run is not free of warnings, unlike
 that of the plain run: all 267 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
@@ -245,16 +245,17 @@ from bytes with a size and a terminator or padding), `opaque_external_type` and
 `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,
 `valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write).
 
-### The 24 canonical tests, by cause
+### The 31 canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of
-these tests `Write` produced as many bytes as `Parse` consumed.
+these tests but the seven of the last row `Write` produced as many bytes as `Parse` consumed.
 
 | Cause | Tests |
 |---|---|
 | bits that no field reads are written as zero | `bits_byte_aligned`, `bits_enum`, `bits_seq_endian_combo`, `combine_bool`, `expr_bits`, `params_pass_bool` |
 | padding, and what follows a terminator in a field with a size, is written with the padding byte | `bytes_pad_term`, `bytes_pad_term_empty`, `bytes_pad_term_equal`, `bytes_eos_pad_term`, `str_pad_term`, `str_pad_term_empty`, `str_pad_term_equal`, `str_eos_pad_term`, `str_eos_pad_term_empty`, `str_eos_pad_term_equal`, `process_bytes_pad_term`, `process_struct_pad_term`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad_term` |
 | the unused rest of a substream is written as zeros | `buffered_struct`, `expr_sizeof_value_sized`, `nav_parent_switch_cast` |
+| the terminator that the last field leaves in the stream (`consume: false`) is written, one byte more than `Parse` consumed; the output is the input | `repeat_n_term_bytes`, `repeat_n_term_struct`, `repeat_until_term_bytes`, `repeat_until_term_struct`, `term_bytes2`, `term_struct2`, `term_strz2` |
 
 ### What the first round trip found
 

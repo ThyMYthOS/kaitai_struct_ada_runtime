@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `Write` of a field with `terminator` and `consume: false` wrote no terminator, as the next field reads it again
+  and writes it. Where no field follows, the output had no terminator and could not be parsed (`term_bytes2`), and
+  in a field of fixed size the value read back had the padding in it (`term_bytes4`). Now the terminator is written
+  and the writer goes back to it.
+
 ## 0.6.0 (2026-12-09)
 
 The compiler backend generates the bytes and strings that a description makes and the input does not hold: the text

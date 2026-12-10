@@ -241,10 +241,9 @@ warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 2 more tests than the plain run (6 before the step that writes parse instances, 11 before the
-step that writes a terminator of more than one byte, which generates `str_pad_term_utf16` and `term_strz_utf16_v1` to
-`v4`): `instance_in_repeat_expr` and `instance_in_repeat_until` (a `seq` that needs a parse instance whose position
-depends on `_io.pos` or `_io.eof`).
+`--read-write` rejects as many tests as the plain run now (32; 6 before the step that writes parse instances, 11 before the
+step that writes a terminator of more than one byte, 2 more than plain before the step that writes the instances a
+`seq` needs, which generates `instance_in_repeat_expr` and `instance_in_repeat_until`).
 
 ### The step that writes parse instances (2026-12-10)
 
@@ -268,7 +267,14 @@ passed are canonical now (`fixed_struct`, `instance_std`, `instance_std_array`, 
 now does, so that N is larger than C (`instance_std` printed `wrote 7 of 0`): the value that is parsed from the output
 is the value of the input, and a second `Write` gives the same bytes, which is what `canonical` asks. No test fails.
 
-### The 43 canonical tests, by cause
+### The step that writes the instances a `seq` needs (2026-12-10)
+
+Same script and tests, one compiler at a time: passed 240 (240), canonical 45 (43), failed 0 (0), known difference 1 (1),
+not generated 32 (34), not translated 2 (2). The two tests that are generated now, `instance_in_repeat_expr` and
+`instance_in_repeat_until`, are canonical: `Write` writes the kept instance from its value at the position that `Parse`
+read it from, so N is larger than C (`wrote 20 of 16`, `wrote 16 of 10`), and a second `Write` gives the same bytes.
+
+### The canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of
 these tests but the eight of the last row and the eight of the row for parse instances `Write` produced as many bytes

@@ -12,12 +12,18 @@
   instances that overlap, and the bytes that a value does not read, give back what the input had in any order; one that
   `Parse` keeps (the `seq` needs it) is written from its value. New in `Kaitai.Writers`: `Seek_Zeroed`, which goes to a
   position beyond what was written and writes zeros between (proved, with tests); new in `Kaitai.Streams`: `Span`, the
-  bytes between two states of a stream, without a precondition (proved, with tests). A type whose `seq` needs an
-  instance that `Write` cannot write (an `io` other than the stream of the type, `_io.pos`, `_io.eof` or `_io.size` in a
+  bytes between two states of a stream, without a precondition (proved, with tests). An instance
+  that the `seq` needs and whose position depends on `_io.pos` or `_io.eof` (`instance_in_repeat_expr` and
+  `instance_in_repeat_until` of the test suite) is written where `Parse` read it: with the option `T` has the component
+  `X_At`, the position of the stream at that place, and `Write` goes there (`Seek_Zeroed`); the generated code without
+  the option is the same as before. An instance whose type has a parameter of the type that has the instance
+  (`enum_to_i_class_border_1`) is written; only a type that contains it through fields or instances is not. A type
+  whose `seq` needs an instance that `Write` cannot write (an `io` other than the stream of the type, `_io.size` in a
   type that keeps no stream, a type in a cycle or in the stream of one, a `size-eos` type, an instance whose type writes
   bytes that it does not read) is still rejected, with the reason (`compiler/rejected/write_seq_needs_instance_*`,
-  `write_kept_instance_filler`). New with the option: `x_write_inst`, `x_inst_nest`, `x_inst_order`, `x_inst_bits`,
-  `x_inst_names`, `x_inst_clash` and `x_inst_span` of `compiler/diff-formats`.
+  `write_kept_instance_filler`, `write_kept_instance_io`). New with the option: `x_write_inst`, `x_inst_nest`,
+  `x_inst_order`, `x_inst_bits`, `x_inst_names`, `x_inst_clash`, `x_inst_span`, `x_inst_pos` and `x_inst_param_back` of
+  `compiler/diff-formats`.
 
 - `scripts/diff-python.sh --write` compares `Write` with the Python target: Ada parses and writes every input it
   accepts, Ada and Python read the bytes back and must find the value of the input, and where the Python target can

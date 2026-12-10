@@ -26,7 +26,7 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
-The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of 2026-12-10 (suite 300 / 34, gallery 71 / 121, `compiler/diff-formats` 95 of 99; measured, see "With `--read-write`").
+The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of 2026-12-10 (suite 302 / 32, gallery 71 / 121, `compiler/diff-formats` 99 of 101; measured, see "With `--read-write`").
 
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
@@ -136,11 +136,11 @@ same (`generate` with both compilers, compared with comments and white space lef
 (`hello_world`, `params_def`, `opaque_external_type_02_child`) and `x_opaque_field` and `x_opaque_term` of
 `compiler/diff-formats` compiles and proves 9 of 9 without a message. All 289 parsers, with their `Write`, compile
 without a message and are proved without a message (285 of 285 in the survey, 4 of 4 in the second one). Of the 302
-formats that generate without the option, 6 were rejected with it (2 are now; see the step of 2026-12-10 below) (see below for the 5 of the last row of the table that are generated now):
+formats that generate without the option, 6 were rejected with it (none is now; see the steps of 2026-12-10 below) (see below for the 5 of the last row of the table that are generated now):
 
 | Count | Reason | Formats |
 |---|---|---|
-| 2 | `Write` of a type whose `seq` needs a parse instance whose position or size depends on `_io.pos` or `_io.eof` (the instance cannot be written before the `seq`; see the step of 2026-12-10 below) | instance_in_repeat_expr, instance_in_repeat_until |
+| 2 | `Write` of a type whose `seq` needs a parse instance whose position or size depends on `_io.pos` or `_io.eof` (the instance cannot be written before the `seq`; generated since the last step of 2026-12-10 below) | instance_in_repeat_expr, instance_in_repeat_until |
 | 5 | a terminator of more than one byte (generated since the step below) | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
 
 The step that writes a value cut with a size and a terminator or padding changed the generated files of 9 suite formats
@@ -193,3 +193,51 @@ proofs were done with the cache and `--level=1 --timeout=5`.
 
 What stays rejected, and why, is listed in the table above and in "Rejected" (`Write` of an instance that the `seq`
 needs with `_io.pos` or `_io.eof`, of an instance with `io:`, and of types that contain each other).
+
+### The instances that `--read-write` does not write, and the step that writes two more kinds (2026-12-10)
+
+Inventory with the compiler of 9e48e42 and `--read-write` over the 334 formats of the suite, the 192 of the gallery and
+the 99 of `compiler/diff-formats` (suite 300 generated / 34 rejected, gallery 71 / 121, `compiler/diff-formats` 95 / 4;
+without the option 302 / 32, 73 / 119, 99 / 0). A description is listed where a parse instance of it is rejected by
+`Write` (where the `seq` needs the instance) or generated and not written (the instance is not in the output, and the
+comparison with the Python target leaves it out). Instances that the backend rejects without the option too (a type
+that depends on a value, an instance of a nested value, a cycle that no field can break: `riff`, `wav`, `zip`, `ds_store`,
+`systemd_journal` of the gallery, `expr_2`, `io_local_var`, `instance_in_sized`) are not in the table; no description of
+the three sets reaches the rejections that `Write` alone has for an instance with `process`, whose type depends on a
+value, or that is cut from bytes at a terminator or padding.
+
+| Class | Descriptions | Instances | Which | After this step |
+|---|---|---|---|---|
+| (a) the `seq` needs an instance with `_io.pos` or `_io.eof` in its `pos` (rejected) | 5 | 5 | `instance_in_repeat_expr`, `instance_in_repeat_until`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor` | 4 written (`X_At`); `x_kept` stays rejected for its `io: _root._io` |
+| (b) an `io` other than the stream of the type (not written) | 5 | 13 | `instance_io_user` (`entry.name`), `hccap` of the gallery (`eapol`), `x_inst_beyond` (2), `x_instances` (`head`), `x_io_window` (8) | not written |
+| (c1) the type of the instance reaches the type that has it only through a parameter (not written) | 2 | 2 | `enum_to_i_class_border_1`, `enum_to_i_class_border_2` (`checker`) | written |
+| (c2) the type of the instance contains itself, or is part of a cycle (not written) | 5 | 6 | `cast_to_top` (`header`), `lvm2` of the gallery (`metadata`), `x_cycle_inst` (`far`, `whole`), `x_cycle_inst_a` and `x_cycle_inst_b` (`far`) | not written |
+
+Class (c2), `cast_to_top`: the instance has the type of the description at `pos: 1`, so every input of 2 bytes or more has
+an instance that has an instance at the same position again, without end; the Python target raises `RecursionError` in
+`_fetch_instances` for inputs of 2 and 3 bytes and `EndOfStreamError` for 1 byte (run on the generated Python class).
+Written with a depth limit `Write` would fail for all of them, so there is nothing to compare; the other types of the
+class are written in several parts (the package `Deferred`) and the writer of an instance would have to be built for them.
+Class (b) needs, for an instance of a window of a field of an ancestor (`_root.strings._io` from `entry`, the case of
+`instance_io_user` and of most of `x_io_window`), the output position of that window, which only the type that owns the
+field knows, and a writer for it that `Write_Instances` of the nested type is not given; the instances with the window
+of an own field (`hccap`, `win._io` of `x_inst_beyond`) lack only the offset of the window in the stream of the type. Neither
+was built or measured.
+
+After the step: suite generated with `--read-write` 302 of 334 (300 before), gallery 71 of 192 (71), `compiler/diff-formats`
+99 of 101 (95 of 99 before; `x_kept_valid`, `x_kept_valid_cursor`, `x_inst_pos` and `x_inst_param_back` are generated, and
+`x_kept` and `x_cycle_cut` are rejected). Compared with the compiler of 9e48e42, the generated files of the formats are the same
+(comments and white space left out) except those of `enum_to_i_class_border_1` (4 files: the two that the compilation of
+`enum_to_i_class_border_1` writes, and the same two that the compilation of `enum_to_i_class_border_2`, which imports it,
+writes) and the four newly generated formats; without the option all 1046 files are byte for byte the same.
+
+Checked on the final tree, all with `--level=1 --timeout=5` and the cache: `survey.sh --prove --read-write` over the four
+suite tests that changed (`instance_in_repeat_expr`, `instance_in_repeat_until`, `enum_to_i_class_border_1` and `_2`)
+compiles and proves 4 of 4 without messages; over `compiler/diff-formats` 99 of 99 (101 formats, 2 rejected) and the later
+`x_inst_pos_nest` 1 of 1; `survey.sh --prove` without the option over `compiler/diff-formats` 102 of 102. The
+`diff-python.sh --write --inputs 40` run over all 436 formats (385 dump programs, 15785 inputs) gives write ok 10831,
+known 269 (before 10631 and 260), different 0 in all five checks; the new known entries are `instance-not-parsed` (9 more)
+and the `parsed` count rises from 10891 to 11100. The round trip of the suite gives passed 240, canonical 45 (43), failed
+0, known difference 1, not generated 32 (34), not translated 2; the two new canonical tests are `instance_in_repeat_expr`
+and `instance_in_repeat_until`, which write 20 of 16 and 16 of 10 bytes (the instances reach beyond the `seq`).
+

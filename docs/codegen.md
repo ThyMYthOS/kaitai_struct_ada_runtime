@@ -1046,8 +1046,13 @@ the kept value, and `Belongs_To` what it refers to.
   kept values, and can be used in `Parse`.
 - `Write` writes the instance at its position, from its value, before the
   instances that `Parse` does not keep (see "Parse instances" under Writing).
-  Where it cannot (an `io` other than the stream of the type, a position that
-  depends on `_io.pos` or on `_io.size` in a type that keeps no stream, a type
+  With `--read-write`, an instance whose position depends on `_io.pos` or
+  `_io.eof` (itself, or through an instance or a value instance that it needs)
+  has the component `X_At` in `T`, the position of the stream where `Parse` read
+  it (`Kaitai.Streams.Pos` of the copy, after the move), and `Write` writes it
+  there; the component is not generated without the option. Where `Write`
+  cannot write the instance (an `io` other than the stream of the type, a
+  position that depends on `_io.size` in a type that keeps no stream, a type
   with bit fields that is not the top-level type, a type in a cycle of types, a
   type of the instance that writes bytes that it does not read), the type is
   rejected with `--read-write`: what was written would not agree with the
@@ -2759,6 +2764,38 @@ not read would replace the bytes that another instance reads, so the type is rej
 (`compiler/rejected/write_kept_instance_filler.ksy`); the kept instances of the suite are integers, strings and
 repetitions of integers, and none is rejected.
 
+*Where an instance that the `seq` needs lies.* Its `pos` is evaluated as for any instance, from the values of the type, and
+the instance is written there. Where `pos` depends on `_io.pos` or `_io.eof`, itself or through the instances and value
+instances that it needs (`instance_in_repeat_expr`, `instance_in_repeat_until`, `x_kept_valid`), the position is that of
+the stream where an expression of the `seq` first needed the instance (the start of a field, after the first element of a
+`repeat-until`), which `Write_Instances`, after all of the fields, cannot know: `Write_Seq` and `Write_Instances` are two
+procedures, so a position that `Write_Seq` takes at that place would have to be an `out` parameter of every `Write_Seq`
+and of every caller of it. So `Parse` keeps the position: the component `X_At` (a `Kaitai.Types.Length`, 0 where the
+instance is not read) is set from `Kaitai.Streams.Pos` of the copy of the stream that reads the instance, after the move
+to the position, and `Write` moves to `X_At` (`Seek_Zeroed`) and writes the value. The component exists only with
+`--read-write`, and only for such an instance; without the option the generated code is the same as before. The stream is
+the one that `Parse` was given, so the position counts from the start of the stream of the type, as `pos` does (inside a
+`size` from the start of the window). An alternative that was built and measured, and is not in the compiler: `Parse` keeps the bytes of the instance too (`X_Span`, the slice that the read passed over,
+`Kaitai.Streams.Span`) and `Write` writes them, as for an instance that `Parse` does not keep, which would allow a kept
+instance whose type writes bytes that it does not read (now rejected, `write_kept_instance_filler`). It costs more in
+every measure and does not prove cleanly:
+
+| | `T'Size` (bits) without the option, `X_At`, `X_At` and `X_Span` | instructions of `Parse` (same three) | instructions of `Write` (`X_At`, both) | lines, `X_At` | lines, both | checks, `X_At` | checks, both | seconds, `X_At` | seconds, both |
+|---|---|---|---|---|---|---|---|---|---|
+| `x_inst_pos` | 1200 / 2120 / 3144 | 663 / 701 / 764 | 1002 / 1336 | 257 + 515 | 279 + 531 | 187 | 210 (2 not proved) | 75 | 177 |
+| `x_kept_valid` | 208 / 272 / 400 | 196 / 209 / 209 | 178 / 198 | 78 + 172 | 80 + 174 | 46 | 48 (2 not proved) | 12 | 41 |
+| `instance_in_repeat_expr` | 416 / 480 / 608 | 140 / 148 / 158 | 329 / 371 | 115 + 304 | 117 + 306 | 67 | 70 | 12 | 12 |
+
+Cachegrind on x86-64, `-O2`, checks left out, a loop of 20000 `Parse` and `Write`, as above; the proof with the
+settings of the repository, an empty cache, `-j2`; `T'Size` is that of the record, which the 64-bit components also
+align. With both components the postcondition of `Parse` (the slice `X_Span` lies in the buffer) is not proved for an
+instance that is read in the first turn of a `repeat-until` loop (`x_kept_valid`, `x_inst_pos`: two checks that the
+provers do not show in 5 seconds; a loop invariant that mentions the component would be needed). A value that a
+later step changes (W3) can be written at `X_At` by `Write` as it is; with the bytes it could not, which is the reason
+that is stated for the other kept instances. A step that changes what lies before an instance with `_io.pos` has to
+change `X_At` too, since the position is that of the input: `Write` writes where `Parse` read; this is out of scope of
+what is built, and a later step has to decide it (the position of a value that was not parsed has no `X_At`).
+
 The consequence for W3/W4, which are not built: a value that was not parsed but built by a later step has no input bytes.
 An instance of it would have to be built from its value, with the order and the filler problem above, and is not
 possible with this design; such a step has to say what an instance is for a value that was not parsed.
@@ -2779,8 +2816,9 @@ reads as nothing, for an instance that reads nothing) writes nothing, and a repe
 the writer.
 
 *Not written*, and rejected where the `seq` needs them: an `io` other than the stream of the type, a position that
-depends on `_io.pos`, `_io.eof`, or on `_io.size` in a type that keeps no stream, a type that contains itself or is part
-of a cycle of types, an instance of the type that has it, one with `process`, a type that depends on a value, a type
+depends on `_io.size` in a type that keeps no stream, a type that contains itself or is part of a cycle of types, an
+instance of the type that has it (through the types of fields and of instances; a parameter of the type that has the
+instance is no way, since no `Write` of the instance writes it: `enum_to_i_class_border_1`), one with `process`, a type that depends on a value, a type
 that is cut from bytes at a terminator or padding, and a type that is used in the stream of a type of a cycle, or as the
 rest of a stream (`size-eos`), where the writer cannot know where the stream starts and ends when the instances are
 written (types of a cycle are written in several parts, and the extent of a `size-eos` field is not known to the
@@ -2795,7 +2833,7 @@ test (a field, a value instance, a parameter and a parse instance in turn, with 
 of `Parse` and `Write`: `w`, `target`, `buffer`, `this`, `back`, `sub`, `outcome`, `position`, `element`, `number`,
 `result`, `l`, ...) generated 336 with and 280 with `--read-write` (the others have a parse instance that the `seq`
 needs, which was rejected) and compiled without a message, so there was nothing to repair for the code without the
-option. With the first version of the instances a parse instance `w` made a procedure `W` that `Write` called as
+option. The component `X_At` of a kept instance (see above) is a name that the generated code derives, with the option, for an instance of which `Parse` keeps the position: a member of the type that has the name (a field `ready_at` next to an instance `ready`: `x_inst_pos`) gets the suffix `_Field`; the names of the other members are as they were (`x_inst_names` generates the same code as before). With the first version of the instances a parse instance `w` made a procedure `W` that `Write` called as
 `W (This, Buffer, ...)`, which is the writer parameter, and the code did not compile; that is fixed.
 
 **Cost and alternatives.** Four ways to write the instances were built and measured, on the generated code of `x_write_inst`, `x_inst_nest`,

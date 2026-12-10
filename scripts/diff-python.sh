@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Differential test: the Ada parsers against the Python parsers of the same compiler.
 #
-#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--write] [--formats DIR] [NAME ...]
+#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--write] [--set] [--formats DIR] [NAME ...]
 #
 # For every format of kaitai_struct_tests that the Ada backend generates
 # (formats/<name>.ksy, or only the NAMEs given), and for the formats of our own in
@@ -55,6 +55,20 @@
 # value (canonical).  Known differences of the writers are in KNOWN_WRITE_DIFFERENCES below.  The results are in the
 # section "Write" of results.md and in DIR/diffs-write; a difference makes the exit status 1 as before.
 #
+# --set (it includes --write) sets the fields that have setters (docs/codegen.md, Changing a value).  For every input
+# that the Ada parser accepts, for each of the first eight fields of the top-level type that have a setter, for the
+# values the old one, 0, 1, old + 1, old - 1, the greatest and numbers of labels of the enumeration: Ada copies the
+# parsed value, sets the field and runs Check; where it holds, Ada dumps the value (what was set) and writes it.  Python
+# assigns the same values to the same attributes, runs _check and writes.  The checks are
+#   write       where Check holds, Write does not fail
+#   reread      the Ada dump of the bytes that were written equals the dump of the value that was set (the soundness of Check)
+#   input       outside the field set and the instances, the dump of the bytes equals the dump of the input
+#   py-reread   the Python dump of the bytes of Ada equals the Ada dump
+#   py-check    Check holds where the _check of the Python target holds (not for enumerations and floats)
+#   py-bytes    where both write, the bytes are equal
+# Known differences are in KNOWN_SET_DIFFERENCES.  The results are in the section "Setters" of results.md and in
+# DIR/diffs-set; a difference makes the exit status 1 as before.
+#
 # A format with an opaque type (`ks-opaque-types`) is compared with the description of that name read as a type of the
 # format: the dump walks its members, and both targets are given the generated parser of it (`hello_world.ksy` of the
 # tests for `type: hello_world`, or a description of that name in the directory of our own formats).
@@ -90,6 +104,7 @@ jobs=2
 inputs=200
 reuse=0
 write=0
+set=0
 extra=$here/compiler/diff-formats
 names=()
 
@@ -101,6 +116,7 @@ while [ $# -gt 0 ]; do
       --no-fail) no_fail=1; shift ;;
       --reuse) reuse=1; shift ;;
       --write) write=1; shift ;;
+      --set) write=1; set=1; shift ;;
       --formats) extra=$2; shift 2 ;;
       -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
       -*) echo "unknown option $1" >&2; exit 2 ;;
@@ -149,6 +165,15 @@ KNOWN_DIFFERENCES=(
 # write), `output-shorter` (what Ada wrote is shorter than the input) or `instance-fails` (the dump of the input fails
 # at a member in both targets: the seq parses, a parse instance does not) or `ada-longer` (the first difference is
 # that the Ada bytes go on after the end of the Python bytes).  Keep the list short and specific.
+# Differences between the Ada setters and the Python target that are intended: `id@@check@@format regex@@detail regex@@reason`
+# (`check` is one of the checks of `--set`, `py-check` or `py-bytes` for the comparisons with the Python target).
+# Besides, a `py-check` where Check fails and `_check` holds is counted as known with the id `ada-stricter`, without an
+# entry: Check states the relations of the fields that were set (`if`, `size`) that the `_check` of the Python target does
+# not compare; the other direction (Check holds, `_check` fails) is a difference.
+KNOWN_SET_DIFFERENCES=(
+   "root-eof-after-set@@reread@@x_io_value@@^line [0-9]+: r\\.root_eof = [01] / r\\.root_eof = [01]  \\[set [a-z_0-9]+ = -?[0-9]+\\]\$@@an instance of the root with _io.eof: the dump of the value that was set was taken over the input, the dump of what was written over the shorter output, which ends where the value ends (the same as root-eof-after-cut of --write)"
+)
+
 KNOWN_WRITE_DIFFERENCES=(
    "pad-term-only-byte@@py-bytes@@bytes_pad_term|bytes_pad_term_empty|process_bytes_pad_term|process_struct_pad_term|str_pad_term|str_pad_term_empty|struct_pad_term|x_terminators|x_cut_bytes@@^same value, other bytes: offset [0-9]+: Ada (40|7c), Python 00\$@@a field with a size and a terminator but no padding byte: Ada fills the rest of the field after the terminator with the terminator byte, the Python target with 0 (the generated code calls write_bytes_limit (buf, size, term, 0)); both parse to the same value, as the bytes after the terminator are not read (docs/codegen.md, Writing)@@"
    "instances-not-written@@py-bytes@@.*@@^same value, other bytes: length: Ada [0-9]+, Python [0-9]+ \\(the beginning is equal\\)\$@@.*@@Write does not write parse instances (docs/codegen.md, Writing); the Python target writes them at their position, after the end of the seq, so its output is longer and begins with what Ada wrote@@has-not-written"
@@ -267,7 +292,7 @@ classpath=$(echo "$classpath" | sed "s#[^:]*kaitai-struct-compiler_2.13.jar#$sta
 if [ "$reuse" -eq 0 ]; then
    rm -rf "$out/gen" "$out/py" "$out/pyrw" "$out/dump" "$out/inputs" "$out/status"
 fi
-rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj" "$out/written" "$out/written-py" "$out/diffs-write"
+rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj" "$out/written" "$out/written-py" "$out/diffs-write" "$out/set" "$out/diffs-set"
 mkdir -p "$out/gen" "$out/py" "$out/dump" "$out/inputs" "$out/status" "$out/log" "$out/run"
 
 # ---------------------------------------------------- 1. the parsers
@@ -336,7 +361,7 @@ gen_one() {
    printf '%s\n%s\n' "$data" "$ksy" > "$out/gen/$n/.source"
 }
 export -f gen_one
-export ksc out KST_DIR reuse extra write
+export ksc out KST_DIR reuse extra write set
 printf '%s\n' "${names[@]}" | xargs -P "$jobs" -I{} bash -c 'gen_one {}'
 
 generated=()
@@ -351,7 +376,7 @@ step "generating the dump programs"
 dumped=()
 if [ ${#generated[@]} -gt 0 ]; then
    if [ "$reuse" -eq 0 ] || [ ! -d "$out/dump/${generated[0]}" ]; then
-      ADA_DIFF_WRITE=$write java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
+      ADA_DIFF_WRITE=$write ADA_DIFF_SET=$set java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
          "$KST_DIR/formats:$extra" "$KST_DIR/formats/ks_path" "$out/dump" "${generated[@]}" > "$out/log/adadiff.log" 2>&1 \
          || { tail -20 "$out/log/adadiff.log"; exit 1; }
    fi
@@ -651,10 +676,12 @@ printf '%s\n' "${dumped[@]}" > "$out/dumped.txt"
 printf '%s\n' "${built[@]}" > "$out/built.txt"
 printf '%s\n' "${KNOWN_DIFFERENCES[@]}" > "$out/known.txt"
 printf '%s\n' ${KNOWN_WRITE_DIFFERENCES[@]+"${KNOWN_WRITE_DIFFERENCES[@]}"} > "$out/knownw.txt"
-"$py" -I - "$out" "$jobs" "$py" "$write" <<'PY'
+printf '%s\n' ${KNOWN_SET_DIFFERENCES[@]+"${KNOWN_SET_DIFFERENCES[@]}"} > "$out/knowns.txt"
+"$py" -I - "$out" "$jobs" "$py" "$write" "$set" <<'PY'
 import collections, concurrent.futures, os, re, shutil, subprocess, sys
 
 out, jobs, py, write = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4] == "1"
+set_mode = sys.argv[5] == "1"
 
 
 def lines(name):
@@ -749,7 +776,75 @@ def process(n):
     files = sorted(os.listdir(d))
     ada = run_side(lambda fs: [os.path.join(out, "bin", "dump_" + n)] + fs, files, d)
     pyr = run_side(lambda fs: [py, os.path.join(out, "dump", n, "dump_" + n + ".py"), os.path.join(out, "py", n)] + fs, files, d)
-    return n, files, ada, pyr, (process_write(n, files, d, ada, pyr) if write else None)
+    wr = process_write(n, files, d, ada, pyr) if write else None
+    if set_mode:
+        wr["set"] = process_set(n, files, d)
+    return n, files, ada, pyr, wr
+
+
+def process_set(n, files, d):
+    """The runs of `--set`: the Ada program parses every input, and for every field of the top-level type that has a
+    setter and some values it sets, checks and (where `Check` holds) dumps and writes; the Python target assigns the same
+    values to the same fields of the parsed object, checks (`_check`) and writes. The Ada and Python dumps run on the
+    bytes that Ada wrote. -> {combination: dict}, where a combination is `file#N`"""
+    exe = os.path.join(out, "bin", "dump_" + n)
+    sd = os.path.join(out, "set", n)
+    os.makedirs(sd, exist_ok=True)
+    ada = {}
+    for f in files:
+        rc, so, se = run([exe, "--set", f], d, 60)
+        sec = parse(so)
+        if f in sec or any(k.startswith(f + "#") for k in sec):
+            ada[f] = sec
+        else:
+            ada[f] = {f: ("NORESULT", [], f"rc={rc} " + (se.strip().splitlines() or [""])[-1][:100])}
+    combos = {}
+    spec = []
+    for f in files:
+        for key, (kind, ls, why) in ada[f].items():
+            if key == f:
+                combos[key] = dict(file=f, parse=ls[0] if ls else "", kind=kind, why=why)
+                continue
+            c = dict(file=f, kind=kind, why=why, field="", ftype="", value="", result="", dump=None, dfail="")
+            k = key[len(f) + 1:]
+            for l in ls:
+                if l.startswith("FIELD "):
+                    c["field"], c["ftype"] = l[6:].split(" ")
+                elif l.startswith("VALUE "):
+                    c["value"] = l[6:]
+                elif l.startswith("RESULT "):
+                    c["result"] = l[7:]
+            if "DUMPBEGIN" in ls and "DUMPEND" in ls:
+                body = ls[ls.index("DUMPBEGIN") + 1:ls.index("DUMPEND")]
+                if body and body[0].startswith("FAILED "):
+                    c["dfail"] = body[0]
+                else:
+                    c["dump"] = body
+            combos[key] = c
+            spec.append("\t".join([f, k, c["field"], c["ftype"], c["value"]]))
+    wdir = os.path.join(out, "set", n, "written")
+    os.makedirs(wdir, exist_ok=True)
+    wnames = []
+    for key, c in combos.items():
+        if c.get("result", "").startswith("WRITTEN "):
+            fn = key.replace("#", "_") + ".bin"
+            with open(os.path.join(wdir, fn), "wb") as fh:
+                fh.write(bytes.fromhex(c["result"][8:]))
+            c["written"] = fn
+            wnames.append(fn)
+    exe_args = [exe, "--seq"]
+    pydump = [py, os.path.join(out, "dump", n, "dump_" + n + ".py"), os.path.join(out, "py", n), "--seq"]
+    adad = run_side(lambda fs: exe_args + fs, wnames, wdir) if wnames else {}
+    pyd = run_side(lambda fs: pydump + fs, wnames, wdir) if wnames else {}
+    pys = {}
+    rej = os.path.join(out, "pyrw", n, ".rejected")
+    if spec and not os.path.exists(rej) and os.path.isdir(os.path.join(out, "pyrw", n)):
+        sp = os.path.join(sd, "spec.tsv")
+        with open(sp, "w") as fh:
+            fh.write("\n".join(spec) + "\n")
+        rc, so, se = run([py, os.path.join(out, "dump", n, "write_" + n + ".py"), os.path.join(out, "pyrw", n), "--set", sp], d, 300)
+        pys = parse(so)
+    return dict(combos=combos, adad=adad, pyd=pyd, pys=pys)
 
 
 def process_write(n, files, d, ada, pyr):
@@ -1297,7 +1392,186 @@ if write:
     for key, g in wgroups.items():
         print(f"  WRITE DIFF {key[0]}: {g['check']}: {g['detail'][:140]} ({len(g['files'])} inputs)")
 
-open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed) + write_bad))
+# ------------------------------------------------------------------ Setters (--set)
+
+set_bad = 0
+if set_mode:
+    known_s = [l.split("@@", 4) for l in lines("knowns.txt") if l.count("@@") >= 4]
+    SCHECKS = ["write", "reread", "input", "py-reread", "py-check", "py-bytes"]
+    stot = {c: collections.Counter() for c in SCHECKS}
+    sform = {}
+    sgroups = collections.OrderedDict()
+    sknown = collections.Counter()
+    scount = collections.Counter()
+
+    def known_set_id(n, check, detail):
+        for kid, kcheck, kfmt, kdet, why in known_s:
+            if kcheck == check and re.fullmatch(kfmt, n) and re.search(kdet, detail):
+                return kid
+        return None
+
+    def member_of(line):
+        m = re.match(r"r\.([^.\[ ]+)", line)
+        return m.group(1) if m else None
+
+    for n in work:
+        sr = wresults[n]["set"]
+        wr = wresults[n]
+        files, ada, pyr = results[n]
+        seqf = set(lines(os.path.join("dump", n, "seqfields.txt")))
+        st = collections.Counter()
+        for key, c in sr["combos"].items():
+            if "field" not in c:
+                if c["kind"] != "OK":
+                    st["no result"] += 1
+                    stot["write"]["different"] += 1
+                    sgroups.setdefault((n, "write", "Ada: " + c["why"][:80]), {"files": [], "detail": "Ada set program: " + c["why"][:100], "check": "write"})["files"].append(key)
+                else:
+                    st["not parsed"] += 1
+                continue
+            f = c["file"]
+            st["combinations"] += 1
+            res = {}
+            holds = c["result"] != "NOCHECK"
+            if c["kind"] != "OK":
+                res["write"] = ("diff", "Ada: " + c["kind"] + " " + c["why"][:100])
+            elif not holds:
+                st["check fails"] += 1
+            else:
+                st["check holds"] += 1
+                if not c["result"].startswith("WRITTEN "):
+                    res["write"] = ("diff", "Check holds and Write fails: " + c["result"])
+                else:
+                    res["write"] = ("ok", "")
+                    st["written"] += 1
+                    data = open(os.path.join(out, "inputs", n, f), "rb").read()
+                    a_seq = wr["adas_in"].get(f, ada[f])
+                    rd = sr["adad"].get(c["written"])
+                    if c["dump"] is None:
+                        res["reread"] = ("skip", "the dump of the value that was set fails: " + c["dfail"][:60])
+                    elif rd is None or rd[0] != "OK":
+                        res["reread"] = ("diff", "Ada dump of the written bytes: " + (rd[0] + " " + rd[2] if rd else "none")[:100])
+                    else:
+                        res["reread"] = ("ok", "") if c["dump"] == rd[1] else ("diff", first_diff_lines(c["dump"], rd[1]) + f"  [set {c['field']} = {c['value']}]")
+                    # what was not set is as in the input: the dumps equal outside the field and the instances
+                    if a_seq[0] != "OK" or rd is None or rd[0] != "OK":
+                        res["input"] = ("skip", "a dump fails")
+                    else:
+                        def keep(ls):
+                            return sorted(l for l in ls if member_of(l) in seqf and member_of(l) != c["field"])
+                        res["input"] = ("ok", "") if keep(a_seq[1]) == keep(rd[1]) else ("diff", first_diff_lines(keep(a_seq[1]), keep(rd[1])) + f"  [set {c['field']} = {c['value']}]")
+                    pd = sr["pyd"].get(c["written"])
+                    p_seq = wr["pys_in"].get(f, pyr[f])
+                    if rd is None or rd[0] != "OK":
+                        res["py-reread"] = ("skip", "no Ada reread")
+                    elif a_seq[0] != "OK" or p_seq[0] != "OK" or a_seq[1] != p_seq[1]:
+                        res["py-reread"] = ("skip", "the parsers do not agree on the input")
+                    elif pd is None or pd[0] != "OK":
+                        res["py-reread"] = ("diff", "Python cannot read what Ada wrote: " + (pd[0] + " " + pd[2] if pd else "none")[:100])
+                    else:
+                        res["py-reread"] = ("ok", "") if rd[1] == pd[1] else ("diff", first_diff_lines(rd[1], pd[1]))
+            # the Python target: the same assignment, `_check`, `_write`
+            if c["ftype"] == "other":
+                res["py-check"] = ("skip", "an enumeration or a float: the Python target has other forms")
+                res["py-bytes"] = ("skip", "an enumeration or a float")
+            elif not sr["pys"]:
+                res["py-check"] = ("skip", "no read-write classes of the Python target")
+                res["py-bytes"] = ("skip", "no read-write classes of the Python target")
+            else:
+                k = key[len(f) + 1:]
+                r = sr["pys"].get(key)
+                pl = r[1][0] if r and r[1] else ""
+                if r is None or r[0] != "OK":
+                    res["py-check"] = ("diff", "Python: no result")
+                    res["py-bytes"] = ("skip", "no Python result")
+                elif pl.startswith("NOPARSE"):
+                    res["py-check"] = ("skip", "Python does not parse the input")
+                    res["py-bytes"] = ("skip", "Python does not parse the input")
+                elif pl.startswith(("SETFAIL", "FETCHFAIL")):
+                    res["py-check"] = ("skip", "Python: " + re.sub(r"\d+", "N", pl)[:60])
+                    res["py-bytes"] = ("skip", "Python: " + re.sub(r"\d+", "N", pl)[:60])
+                else:
+                    pholds = not pl.startswith("CHECKFAIL")
+                    if pholds == holds:
+                        res["py-check"] = ("ok", "")
+                    elif pholds and not holds:
+                        res["py-check"] = ("stricter", "")
+                    else:
+                        res["py-check"] = ("diff", f"set {c['field']} = {c['value']}: Ada Check {'holds' if holds else 'fails'}, Python _check " + ("holds" if pholds else "fails: " + re.sub(r"\d+", "N", pl)[:80]))
+                    if holds and res.get("write", ("", ""))[0] == "ok" and pl.startswith("WRITTEN "):
+                        pb = bytes.fromhex(pl[8:])
+                        ab = bytes.fromhex(c["result"][8:])
+                        res["py-bytes"] = ("ok", "") if pb == ab else ("diff", first_diff_bytes(ab, pb) + f"  [set {c['field']} = {c['value']}]")
+                    else:
+                        res["py-bytes"] = ("skip", "not both written")
+            for ck, (status, detail) in res.items():
+                if status == "diff":
+                    kid = known_set_id(n, ck, detail)
+                    if kid is not None:
+                        stot[ck]["known"] += 1
+                        sknown[(kid, n)] += 1
+                        continue
+                    stot[ck]["different"] += 1
+                    st[ck + " different"] += 1
+                    g = sgroups.setdefault((n, ck, re.sub(r"\d+", "N", detail)[:100]), {"files": [], "detail": detail, "check": ck})
+                    g["files"].append(key)
+                elif status == "skip":
+                    stot[ck]["skipped"] += 1
+                elif status == "stricter":
+                    stot[ck]["known"] += 1
+                    sknown[("ada-stricter", n)] += 1
+                else:
+                    stot[ck]["ok"] += 1
+        sform[n] = st
+
+    for key, g in sgroups.items():
+        d = os.path.join(out, "diffs-set", key[0])
+        os.makedirs(d, exist_ok=True)
+        c = wresults[key[0]]["set"]["combos"].get(g["files"][0], {})
+        if c.get("file"):
+            shutil.copy(os.path.join(out, "inputs", key[0], c["file"]), os.path.join(d, g["files"][0].replace("#", "_") + ".in"))
+
+    set_bad = sum(len(g["files"]) for g in sgroups.values())
+    with open(os.path.join(out, "results.md"), "a") as f:
+        f.write("\n## Setters\n\n")
+        f.write("For every input that the Ada parser accepts, for each of the first 8 fields of the top-level type that have a "
+                "setter, for the values the old one, 0, 1, old + 1, old - 1, the greatest and numbers of labels of the "
+                "enumeration: Ada parses, sets, runs `Check`; where it holds, it dumps the value, writes it and the dumps of "
+                "the bytes are read again. Checks: `write` (Check holds, so Write must succeed), `reread` (the Ada dump of "
+                "the bytes written equals the dump of what was set), `input` (outside the field set and the instances the "
+                "dump equals that of the input), `py-reread` (the Python dump of the bytes of Ada equals the Ada dump), "
+                "`py-check` (Ada `Check` and Python `_check` agree) and `py-bytes` (both write the same bytes).\n\n")
+        tot = collections.Counter()
+        for n in work:
+            tot.update(sform[n])
+        f.write(f"{len(work)} formats, {tot['combinations']} combinations; Check holds {tot['check holds']}, fails {tot['check fails']}; "
+                f"written {tot['written']}.\n\n")
+        f.write("| Check | ok | known | different | skipped |\n|---|---|---|---|---|\n")
+        for ck in SCHECKS:
+            t = stot[ck]
+            f.write(f"| {ck} | {t['ok']} | {t['known']} | {t['different']} | {t['skipped']} |\n")
+        f.write("\n### Formats\n\n| Format | Combinations | Check holds | Check fails | Written | different |\n|---|---|---|---|---|---|\n")
+        for n in work:
+            s_ = sform[n]
+            if s_["combinations"]:
+                f.write(f"| {n} | {s_['combinations']} | {s_['check holds']} | {s_['check fails']} | {s_['written']} | {sum(s_[ck + ' different'] for ck in SCHECKS)} |\n")
+        f.write("\n### Differences of the setters\n\n")
+        if not sgroups:
+            f.write("None.\n")
+        for key, g in sgroups.items():
+            f.write(f"#### {key[0]}: {g['check']}: {g['detail']}\n\n- combinations: {len(g['files'])} ({', '.join(g['files'][:4])}), kept in `diffs-set/{key[0]}/`\n\n")
+    print()
+    tot = collections.Counter()
+    for n in work:
+        tot.update(sform[n])
+    print(f"set: combinations {tot['combinations']}, Check holds {tot['check holds']}, fails {tot['check fails']}, written {tot['written']}")
+    for ck in SCHECKS:
+        t = stot[ck]
+        print(f"  {ck:10} ok {t['ok']:6}  known {t['known']:5}  different {t['different']:5}  skipped {t['skipped']:6}")
+    for key, g in sgroups.items():
+        print(f"  SET DIFF {key[0]}: {g['check']}: {g['detail'][:160]} ({len(g['files'])} combinations)")
+
+open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed) + write_bad + set_bad))
 PY
 echo "results: $out/results.md"
 

@@ -103,6 +103,7 @@ object AdaDiff {
         if (gen.pyWriteText.nonEmpty) {
           write(s"write_$name.py", gen.pyWriteText)
           write("notwritten.txt", gen.notWritten.mkString("", "\n", if (gen.notWritten.isEmpty) "" else "\n"))
+          write("seqfields.txt", gen.seqFields.mkString("", "\n", "\n"))
         }
       } catch {
         case e: AdaDiffSkip => write("skipped", e.getMessage.replace('\n', ' ') + "\n")
@@ -128,11 +129,15 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
   var pyText = ""
   /** The Python program that parses, checks and writes (only with `ADA_DIFF_WRITE`) */
   var pyWriteText = ""
+  /** The names of the fields of the top-level type (`seq`), for `--set`: the other members of the dump are instances */
+  def seqFields: List[String] = top.seq.map(a => idStr(a.id))
   /** The names of the members whose values `Write` does not give back (only with `ADA_DIFF_WRITE`) */
   var notWritten = List[String]()
 
   /** Set by the script with `--write`: the Ada program has a mode that writes the parsed value, and a Python program writes it too */
   private val writeMode: Boolean = sys.env.get("ADA_DIFF_WRITE").exists(v => v.nonEmpty && v != "0")
+  /** Set by the script with `--set`: the Ada program has a mode that sets the fields with setters, checks and writes (needs `writeMode`) */
+  private val setMode: Boolean = writeMode && sys.env.get("ADA_DIFF_SET").exists(v => v.nonEmpty && v != "0")
 
   // ------------------------------------------------------------- type table
 
@@ -712,6 +717,106 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     ).map(l => "               " + l)
   }
 
+  /**
+    * The mode of the Ada program that sets: parse the file and, for every field of the top-level type that has a setter
+    * (the first 8), for the values the old one, 0, 1, the old one plus 1 and minus 1, the greatest and numbers of labels
+    * of the enumeration: copy the value, set the field, run `Check`; where it holds, dump the value (the dump of what was
+    * set) and write it. Every combination is a section `@@ FILE#N` with the lines `FIELD`, `VALUE`, `RESULT`
+    * (`NOCHECK`, `WRITEFAIL <status>` or `WRITTEN <hex>`) and, between `DUMPBEGIN` and `DUMPEND`, the dump.
+    */
+  private def setBlock(parseArgs: String, topPkg: String, topId: Any): List[String] = {
+    val (writeChild, writeDepth) = cc.writeOfTop(top)
+    writeChild.foreach(c => withs += c)
+    val writeName = writeChild.map(_ + ".Write").getOrElse(topPkg + ".Write")
+    val depthArg = if (writeDepth) ", " + topPkg + ".Max_Depth" else ""
+    val buf = if (cc.hasBelongs(top)) ", Buffer.all" else ""
+    val infos = cc.setterInfos(top).take(8)
+    val procs = infos.zipWithIndex.flatMap { case (i, k) =>
+      val it = i.itemType
+      val isBool = it == "Boolean"
+      val shown = if (isBool) "(if V then \"1\" else \"0\")" else s"Im ($it'Image (V))"
+      val kind = if (isBool) "bool" else if (i.compareWithPython) "int" else "other"
+      List(
+        s"procedure Do_$k (V : $it) is",
+        s"   R2 : $topPkg.T := R;",
+        "begin",
+        "   Count := Count + 1;",
+        "   Ada.Text_IO.Put_Line (\"@@ \" & File & \"#\" & Img (Kaitai.Types.Length (Count)));",
+        s"   Ada.Text_IO.Put_Line (\"FIELD ${idStr(i.id)} $kind\");",
+        s"   Ada.Text_IO.Put_Line (\"VALUE \" & $shown);",
+        s"   $topPkg.${i.proc} (R2$buf, V);",
+        s"   if not $topPkg.Check (R2) then",
+        "      Ada.Text_IO.Put_Line (\"RESULT NOCHECK\");",
+        "   else",
+        "      Output := U.Null_Unbounded_String;",
+        "      Failed := False;",
+        "      Why := U.Null_Unbounded_String;") ++
+        windows.toList.map(w => s"      Window_$w := $topPkg.$w (R2);") ++ List(
+        s"      Dump_$topId (Buffer.all, R2, \"r\");",
+        "      Ada.Text_IO.Put_Line (\"DUMPBEGIN\");",
+        "      if Failed then",
+        "         Ada.Text_IO.Put_Line (\"FAILED \" & U.To_String (Why));",
+        "      else",
+        "         Ada.Text_IO.Put (U.To_String (Output));",
+        "      end if;",
+        "      Ada.Text_IO.Put_Line (\"DUMPEND\");",
+        "      declare",
+        "         Capacity : constant Kaitai.Types.Length := 2 * Size + 16;",
+        "         Target   : Buffer_Access := new Kaitai.Types.Bytes (1 .. Capacity);",
+        "         W        : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target.all);",
+        "      begin",
+        s"         $writeName (R2$buf, Target.all, W$depthArg);",
+        "         if not Kaitai.Writers.OK (W) then",
+        "            Ada.Text_IO.Put_Line (\"RESULT WRITEFAIL \" & Kaitai.Types.Status_Kind'Image (Kaitai.Writers.Status (W)));",
+        "         else",
+        "            Ada.Text_IO.Put (\"RESULT WRITTEN \");",
+        "            for I in 1 .. Kaitai.Types.Size (Kaitai.Writers.Written (W)) loop",
+        "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) / 16)));",
+        "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) mod 16)));",
+        "            end loop;",
+        "            Ada.Text_IO.New_Line;",
+        "         end if;",
+        "         Free (Target);",
+        "      end;",
+        "   end if;",
+        s"end Do_$k;",
+        "")
+    }
+    def lit(i: cc.SetterInfo, n: BigInt): String = s"${i.itemType} ($n)"
+    val calls = infos.zipWithIndex.flatMap { case (i, k) =>
+      val it = i.itemType
+      val isBool = it == "Boolean"
+      val old = s"$topPkg.${i.accessor} (R)"
+      val body: List[String] =
+        if (isBool) List(s"Old : constant Boolean := $old;", "begin", s"Do_$k (Old);", s"Do_$k (not Old);")
+        else {
+          val fixed = (List(BigInt(0), BigInt(1), i.hi) ++ i.enumNumbers.take(4)).distinct.filter(n => n >= i.lo && n <= i.hi)
+          List(s"Old : constant $it := $old;", "begin", s"Do_$k (Old);") ++
+            fixed.map(n => s"Do_$k (${lit(i, n)});") ++
+            List(s"if Old < ${lit(i, i.hi)} then Do_$k (Old + 1); end if;", s"if Old > ${lit(i, i.lo)} then Do_$k (Old - 1); end if;")
+        }
+      val guard = i.hasName.map(h => s"if $topPkg.$h (R) then").toList
+      guard ++ List("declare") ++ body.map("   " + _) ++ List("end;") ++ (if (guard.isEmpty) Nil else List("end if;"))
+    }
+    val all = List(
+      "declare",
+      "   S : Kaitai.Streams.Stream := Kaitai.Streams.Open (Buffer.all);",
+      s"   R : $topPkg.T;",
+      "   Count : Natural := 0;",
+      "   function Im (S : String) return String is (if S (S'First) = ' ' then S (S'First + 1 .. S'Last) else S);",
+      "") ++ procs.map(l => if (l.isEmpty) l else "   " + l) ++ List(
+      "begin",
+      s"   $topPkg.Parse (R, Buffer.all, S$parseArgs);",
+      s"   if not $topPkg.Valid (R) then",
+      "      Ada.Text_IO.Put_Line (\"NOPARSE \" & Kaitai.Types.Status_Kind'Image (Kaitai.Streams.Status (S)));",
+      "   else",
+      "      Ada.Text_IO.Put_Line (\"PARSED\");") ++ calls.map("      " + _) ++ List(
+      "   end if;",
+      "end;"
+    )
+    all.map(l => if (l.isEmpty) l else "               " + l)
+  }
+
   /** All identifiers that an expression names (members, attributes of other types, calls, enumerations) */
   private def namesIn(e: Ast.expr): Set[String] = e match {
     case Ast.expr.Name(Ast.identifier(n)) => Set(n)
@@ -796,6 +901,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     p("   use type Kaitai.Types.U64;")
     p("   use type Kaitai.Types.S64;")
     p("   use type Kaitai.Types.Status_Kind;")
+    if (setMode) List("U16", "U32", "S8", "S16", "S32").foreach(t => p(s"   use type Kaitai.Types.$t;"))
     p("")
     p("   package U renames Ada.Strings.Unbounded;")
     p("   type Buffer_Access is access Kaitai.Types.Bytes;")
@@ -805,7 +911,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     if (writeMode) {
       p("   Write_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--write\";")
       p("   --  the members that Write does not give back (parse instances and what depends on them) are not dumped")
-      p("   Seq_Only : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--seq\";")
+      p("   Set_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--set\";")
+      p("   Seq_Only : constant Boolean := Set_Mode or else (Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--seq\");")
     }
     p("   Output : U.Unbounded_String;")
     p("   Failed : Boolean := False;")
@@ -930,7 +1037,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     p("")
     adaProcs.foreach { case (_, ls) => ls.foreach(l => p(if (l.isEmpty) "" else "   " + l)) }
     p("begin")
-    p(if (writeMode) "   for A in (if Write_Mode or else Seq_Only then 2 else 1) .. Ada.Command_Line.Argument_Count loop" else "   for A in 1 .. Ada.Command_Line.Argument_Count loop")
+    p(if (writeMode) "   for A in (if Write_Mode or else Set_Mode or else Seq_Only then 2 else 1) .. Ada.Command_Line.Argument_Count loop" else "   for A in 1 .. Ada.Command_Line.Argument_Count loop")
     p("      declare")
     p("         File : constant String := Ada.Command_Line.Argument (A);")
     p("         Size : Kaitai.Types.Length;")
@@ -951,6 +1058,10 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     if (writeMode) {
       p("            if Write_Mode then")
       writeBlock(parseArgs, topPkg).foreach(p)
+      if (setMode) {
+        p("            elsif Set_Mode then")
+        setBlock(parseArgs, topPkg, topId).foreach(p)
+      }
       p("            else")
     }
     p("            declare")
@@ -1103,7 +1214,37 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
       w("        what = type(e).__name__ + ': ' + str(e).replace('\\n', ' ')[:200]")
       w("        return ('NOPARSE ' if step == 'parse' else step.upper() + 'FAIL ') + what")
       w("")
+      w("def set_one(f, field, kind, value):")
+      w("    # what `--set` does: parse, assign the field, check and write")
+      w("    with open(f, 'rb') as fh:")
+      w("        data = fh.read()")
+      w("    step = 'parse'")
+      w("    try:")
+      w(s"        r = ${top.name.head}.${pyClassName(top)}.from_bytes(data)")
+      w("        r._read()")
+      w("        step = 'fetch'")
+      w("        r._fetch_instances()")
+      w("        step = 'set'")
+      w("        setattr(r, field, bool(int(value)) if kind == 'bool' else int(value))")
+      w("        step = 'check'")
+      w("        r._check()")
+      w("        step = 'write'")
+      w("        target = Target(bytearray(len(data)))")
+      w("        io = KaitaiStream(target)")
+      w("        r._write(io)")
+      w("        return 'WRITTEN ' + bytes(target.getvalue()[:max(target.hi, io.pos())]).hex()")
+      w("    except Exception as e:")
+      w("        what = type(e).__name__ + ': ' + str(e).replace('\\n', ' ')[:200]")
+      w("        return ('NOPARSE ' if step == 'parse' else step.upper() + 'FAIL ') + what")
+      w("")
       w("def main():")
+      w("    if sys.argv[2:3] == ['--set']:")
+      w("        # the combinations that the Ada program made: a file with the lines `file TAB number TAB field TAB kind TAB value`")
+      w("        for line in open(sys.argv[3]).read().splitlines():")
+      w("            f, k, field, kind, value = line.split('\\t')")
+      w("            print('@@ ' + f + '#' + k)")
+      w("            print(set_one(f, field, kind, value))")
+      w("        return")
       w("    for f in sys.argv[2:]:")
       w("        res = one(f)")
       w("        print('@@ ' + f)")

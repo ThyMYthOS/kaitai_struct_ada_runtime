@@ -478,3 +478,35 @@ The test of the tool is the same as for the parsers: change the generated
 byte, and the run reports `ada-reread`, `py-reread`, `idempotent` and
 `py-bytes` for the format; a program that raises or gives no result is
 `different` with the reason, and not `ok`.
+
+### Comparing the setters with the Python target
+
+```
+scripts/diff-python.sh --set                      # as --write, and the fields that have setters are set, checked and written
+scripts/diff-python.sh --set --inputs 400 x_set_flat x_set_if x_set_size
+```
+
+`--set` includes `--write`. For every input that Ada parses, for each of the first eight fields of the top-level
+type that have a setter (docs/codegen.md, Changing a value), the Ada dump program takes the values the old one, 0, 1, the old
+one plus 1 and minus 1, the greatest the setter accepts (the largest value of the type, or of the width of a bit
+field), and up to four numbers of labels of the enumeration, and for each value: copies the parsed value, calls the
+setter, calls `Check`. Where `Check` holds it dumps the value (what was set) and writes it. Fields below the top-level
+type, and the setters of a type that is not the top-level type, are not set by the script; a field that is only there
+under an `if` is set where it is there. Python takes the same combinations: it assigns the attribute, calls `_check` and
+writes. The checks, with the outcomes of `--write`:
+
+| Check | What is compared |
+|---|---|
+| `write` | where `Check` holds, `Write` must not fail (a failure would be a value that `Check` accepts and `Write` cannot write) |
+| `reread` | Ada parses the bytes it wrote and dumps them; the dump equals the dump of the value that was set. Where `Check` holds and the value does not read back as it was set, that is the unsoundness that `Check` must not have |
+| `input` | outside the field that was set and the instances, the dump of the bytes equals the dump of the input: setting one field changed no other |
+| `py-reread` | Python parses the bytes that Ada wrote; its dump equals the Ada dump |
+| `py-check` | `Check` holds exactly where the `_check` of the Python target holds (skipped for enumerations and floats, which the Python target holds in other forms, and where it cannot parse the input) |
+| `py-bytes` | where both hold and write, the bytes are equal |
+
+A difference can be given a reason in `KNOWN_SET_DIFFERENCES` in the script, as for the writers; the only entry is
+`root-eof-after-set` (an instance with `_io.eof` of the root takes another value over the shorter output, as
+`root-eof-after-cut` of `--write`). A `py-check` where `Check` fails and `_check` of the Python target holds is
+counted as known with the id `ada-stricter`, without an entry: `Check` states relations of the fields that were set
+(the presence of a field that has an `if`, the size of bytes and strings) that the Python `_check` does not compare;
+where `Check` holds and `_check` fails, the difference is reported. The numbers of the runs are in `compiler/SURVEY.md`.

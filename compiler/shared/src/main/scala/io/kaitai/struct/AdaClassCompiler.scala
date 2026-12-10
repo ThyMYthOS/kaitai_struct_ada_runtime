@@ -528,6 +528,29 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   /**
+    * The type `target` is reached from `from` through the types of fields and of parse instances: a parameter of a
+    * type holds a value that the caller gives, which no `Write` of `from` writes, so it is not a way.
+    */
+  private def reachesByContent(from: ClassSpec, target: ClassSpec): Boolean = {
+    val seen = ListBuffer[ClassSpec]()
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserType => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    def kids(c: ClassSpec): List[ClassSpec] =
+      c.seq.flatMap(a => ofType(a.dataType)) ++ c.instances.values.toList.flatMap {
+        case p: ParseInstanceSpec => ofType(p.dataType)
+        case _ => Nil
+      }
+    def go(c: ClassSpec): Boolean =
+      kids(c).exists { u =>
+        (u eq target) || (!seen.exists(_ eq u) && { seen += u; go(u) })
+      }
+    go(from)
+  }
+
+  /**
     * `Parse` of the type calls itself or the `Parse` of a type of its group, and needs a variant. A type that contains
     * itself only in an instance that `Parse` does not read (`cast_to_top`) has the recursion in the procedure of the
     * instance, which `Parse` does not call.
@@ -4546,7 +4569,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     else if (shareUnsafe.contains(cs.nameAsStr))
       Some("its type is used in the stream of a type that contains itself or is part of a cycle of types, or as the rest of a stream (`size-eos`), where the writer cannot write the instances after the fields of the stream")
     else if (p.dataType match {
-        case ut: UserType => ut.classSpec.exists(u => (u eq cs) || reaches(u, cs))
+        case ut: UserType => ut.classSpec.exists(u => (u eq cs) || reachesByContent(u, cs))
         case _ => false
       }) Some("its type contains the type that has the instance (`Write` of the instance would call itself)")
     else if (p.pos.exists(mentionsIoPos) || kept && dependsOnIoPos(cs, p)) Some("its position depends on `_io.pos` or `_io.eof`")

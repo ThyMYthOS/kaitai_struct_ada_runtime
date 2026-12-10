@@ -1,0 +1,20 @@
+# error: it has an `io` other than the stream of its type
+# options: --read-write
+#
+# The size of `data` is the value of the parse instance `len`, which `Parse` keeps since the `seq` needs it. It is read
+# from the stream `_root._io` (the whole input), which `Write` does not write instances into: an instance with an `io`
+# is not written, and if it were left out, the output would hold the bytes of `data` with a size that no byte gives, so
+# the type is rejected instead.
+meta:
+  id: write_kept_instance_io
+  endian: le
+seq:
+  - id: head
+    type: u1
+  - id: data
+    size: len
+instances:
+  len:
+    io: _root._io
+    pos: 0
+    type: u1

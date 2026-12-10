@@ -89,6 +89,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     cs.params.foreach(p => memberNames(p.id, p.dataType, false))
     cs.seq.foreach(a => memberNames(a.id, a.dataType, false))
     cs.instances.foreach { case (id, i) => memberNames(id, i.dataType, true) }
+    // the position at which `Parse` read a parse instance that the `seq` needs, for `Write`
+    if (config.readWrite)
+      cs.instances.foreach {
+        case (id, p: ParseInstanceSpec) =>
+          if (try keptAt(cs, p) catch { case _: AdaUnsupported => false }) out += (base(idRaw(id)) + "_at").toLowerCase
+        case _ =>
+      }
     cs.types.keys.foreach(t => out += (base(t) + "_type").toLowerCase)
     refsOf(cs).foreach(r => out += r.adaName.toLowerCase)
     if (isRecursive(cs)) out += "depth"
@@ -2222,6 +2229,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private val flagged = mutable.Set[String]()
 
   /**
+    * `Parse` keeps the position where it read the parse instance (the component `X_At`), because `Write` cannot work
+    * it out: it depends on `_io.pos` or `_io.eof`, the position or end of the stream where an expression of the `seq` first
+    * needed the instance.
+    */
+  private def keptAt(cs: ClassSpec, p: ParseInstanceSpec): Boolean = config.readWrite && dependsOnIoPos(cs, p)
+
+  /**
     * The statements that read the parse instance into `This`, at the position of `S`: from a copy of `S`, which is
     * joined to `S` afterwards, so that `S` stays where it is and fails if the instance cannot be read.
     */
@@ -2239,7 +2253,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val reads =
       if (p.cond.repeat != NoRepeat) sliceReadStatements(cs, p, p.dataType, AdaTranslator.fixedElement(p.dataType).get, p.cond.repeat, rcl)
       else readValue(p.dataType, target, rcl) ++ p.valid.toList.flatMap(v => validate(v, p.dataType, target, rcl))
-    val body = List(init) ++ seek ++ reads ++ List(s"${KS}Join (S, $l);")
+    val at = if (keptAt(cs, p)) List(s"This.${nm}_At := ${KS}Pos ($l);") else Nil
+    val body = List(init) ++ seek ++ at ++ reads ++ List(s"${KS}Join (S, $l);")
     if (flag) List(s"if not This.${hasNm(bs)} then") ++ ind(body ++ List(s"This.${hasNm(bs)} := ${KS}OK (S);")) ++ List("end if;")
     else body
   }
@@ -2315,6 +2330,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val bs = base(idRaw(p.id))
     val k = idRaw(p.id)
     val dt = p.dataType
+    if (keptAt(cs, p)) o.comps += s"${nm}_At : ${KT}Length := 0;"
     if (p.cond.repeat != NoRepeat) {
       // elements of a fixed size: the slice of the buffer that holds them, and the accessors of a repeated field
       if (namesField(cs, attrExprs(p), p))
@@ -4572,8 +4588,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case ut: UserType => ut.classSpec.exists(u => (u eq cs) || reachesByContent(u, cs))
         case _ => false
       }) Some("its type contains the type that has the instance (`Write` of the instance would call itself)")
-    else if (p.pos.exists(mentionsIoPos) || kept && dependsOnIoPos(cs, p)) Some("its position depends on `_io.pos` or `_io.eof`")
-    else if (p.pos.exists(mentionsIo) && !hasIo(cs)) Some("its position uses `_io.size`, and the type keeps no stream")
+    else if (p.pos.exists(mentionsIoPos) && !kept) Some("its position depends on `_io.pos` or `_io.eof`")
+    else if (p.pos.exists(mentionsIo) && !hasIo(cs) && !(kept && keptAt(cs, p))) Some("its position uses `_io.size`, and the type keeps no stream")
     else None
   }
 
@@ -4593,16 +4609,23 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val kept = isKept(cs, p)
     val rcw = writeCtx(cs, o.wscope2, p.path)
     val rcPos = rcw.copy(s = "This.Io")
-    val posT = T(p.pos.get, rcPos, "Pos")
-    if (posT.code.contains("Streams.Pos (") || posT.code.contains("Is_EOF ("))
-      throw new AdaUnsupported(s"`Write` of the parse instance `$k` whose `pos` uses `_io.pos` or `_io.eof`")
+    val atKept = kept && keptAt(cs, p)
     val repeated = p.cond.repeat != NoRepeat
-    // an instance that can read nothing is not looked at by the other targets where `pos` is beyond the data: it
-    // lies at the end of the stream (`Seek_Or_End` of its procedure)
-    val clamp = !kept && (repeated || mayReadNothing(dt)) && !posObserved(p)
-    val posCode =
-      if (clamp) s"${KT}Length'Min (${sizeCode(posT)}, ${KS}Size (This.Io))" else sizeCode(posT)
-    val seek = guarded(posT.guards, List(s"${KW}Seek_Zeroed (Target, W, $posCode);"), rcw)
+    // an instance that `Parse` keeps with the position where it read it is written there; any other lies where its
+    // `pos` says
+    val seek: List[String] =
+      if (atKept) List(s"${KW}Seek_Zeroed (Target, W, This.${nm}_At);")
+      else {
+        val posT = T(p.pos.get, rcPos, "Pos")
+        if (posT.code.contains("Streams.Pos (") || posT.code.contains("Is_EOF ("))
+          throw new AdaUnsupported(s"`Write` of the parse instance `$k` whose `pos` uses `_io.pos` or `_io.eof`")
+        // an instance that can read nothing is not looked at by the other targets where `pos` is beyond the data: it
+        // lies at the end of the stream (`Seek_Or_End` of its procedure)
+        val clamp = !kept && (repeated || mayReadNothing(dt)) && !posObserved(p)
+        val posCode =
+          if (clamp) s"${KT}Length'Min (${sizeCode(posT)}, ${KS}Size (This.Io))" else sizeCode(posT)
+        guarded(posT.guards, List(s"${KW}Seek_Zeroed (Target, W, $posCode);"), rcw)
+      }
     val cond = if (p.cond.ifExpr.isDefined) s" and then ${hasNm(bs)} (This)" else ""
     val outcome = o.wscope2.fresh("Outcome")
     val body: List[String] =

@@ -2514,6 +2514,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val stepCounts = mutable.Map[String, Int]()
     val bodyAfter = ListBuffer[String]()
     val write = ListBuffer[String]()
+    /** The statements of `Write_Instances` of a type whose instances are written after the `seq` of the stream, and its variables */
+    val writeInst = ListBuffer[String]()
+    val wscope2 = new Scope
     /** Where `Write` is put together in the package `Deferred`: the place in `write` before which the statements go, and the statements */
     val cuts = ListBuffer[(Int, List[String])]()
     /** Fields cut from bytes with a `size` whose type is written in `Deferred`: the name of the field and the statements that open its writer */
@@ -3530,7 +3533,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       val params = "This : " + oq + "T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer" +
         (if (writeHasDepth(cs)) "; Depth : Natural" else "")
       val pre = s"${oq}Valid (This) and then ${if (belongsOk) oq + "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target)"
-      val spec = ind(writeDoc(belongsOk, writeHasDepth(cs), composedWrite) ++ List(
+      val spec = ind(writeDoc(belongsOk, writeHasDepth(cs), composedWrite, instanceNote(cs)) ++ List(
         s"procedure $wname ($params)", "with", s"  Pre  => $pre,",
         s"  Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)" + writeVariant.replace("\n     ", "\n  ") + ";", ""))
       val stmts = if (composedWrite) writeComposition else o.write.toList
@@ -3587,12 +3590,19 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     specB ++= o.pub
     val writeSpec = ListBuffer[String]()
     if (config.readWrite && !composedWrite && !childWrite) {
-      writeSpec ++= ind(writeDoc(belongsOk, writeHasDepth(cs), false))
-      writeSpec += s"   procedure Write ($writeParams)"
-      writeSpec += "   with"
-      writeSpec += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
-      writeSpec += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)$writeVariant;"
-      writeSpec += ""
+      def opSpec(name: String, doc: List[String], extra: String = ""): Unit = {
+        writeSpec ++= ind(doc)
+        writeSpec += s"   procedure $name ($writeParams$extra)"
+        writeSpec += "   with"
+        writeSpec += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
+        writeSpec += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)$writeVariant;"
+        writeSpec += ""
+      }
+      if (bearing(cs)) {
+        opSpec("Write_Seq", writeSeqDoc(belongsOk))
+        opSpec("Write_Instances", writeInstancesDoc(belongsOk))
+      }
+      opSpec("Write", writeDoc(belongsOk, writeHasDepth(cs), false, instanceNote(cs)))
     }
     if (!afterWrite) specB ++= writeSpec
     writeSegments.zipWithIndex.foreach { case (_, i) =>
@@ -3662,7 +3672,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // ---- Parse body
     val bodyParse = genParseBody(cs, o, sc, parseParams)
     // the functions that make values, which this type uses, and what `Valid` says of the sizes of the fields that they take
-    val madeText = (o.privFuncs ++ o.steps ++ o.bodyBefore ++ bodyParse ++ o.bodyAfter ++ o.write ++ writeSegments.flatten ++ o.windows.flatMap(_._2)).mkString("\n")
+    val madeText = (o.privFuncs ++ o.steps ++ o.bodyBefore ++ bodyParse ++ o.bodyAfter ++ o.write ++ o.writeInst ++ writeSegments.flatten ++ o.windows.flatMap(_._2)).mkString("\n")
     val madeUsed = madeFns.values.filter(f => ("\\b" + f.name + "\\b").r.findFirstIn(madeText).isDefined).toList
     if (madeUsed.nonEmpty) specB.insertAll(madeAt, ind(madeUsed.flatMap(_.spec)))
     val boundedTerms = sizeBounded.getOrElse(cs.nameAsStr, mutable.LinkedHashSet[String]()).toList.flatMap { n =>
@@ -3724,12 +3734,38 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case (n, true) if !("\\b" + n + "\\b").r.findFirstIn(text).isDefined => n
       }
       val warn = unused.map(n => s"pragma Warnings (Off, $n);")
-      bodyB += s"procedure Write ($writeParams) is"
-      bodyB ++= ind(o.wscope.decls.toList ++ warn)
-      bodyB += "begin"
-      bodyB ++= ind(if (o.write.isEmpty) List("null;") else o.write.toList)
-      bodyB += "end Write;"
-      bodyB += ""
+      if (bearing(cs)) {
+        bodyB += s"procedure Write_Seq ($writeParams) is"
+        bodyB ++= ind(o.wscope.decls.toList ++ warn)
+        bodyB += "begin"
+        bodyB ++= ind(if (o.write.isEmpty) List("null;") else o.write.toList)
+        bodyB += "end Write_Seq;"
+        bodyB += ""
+        val textI = o.writeInst.mkString("\n")
+        val warnI = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true).collect {
+          case (n, true) if !("\\b" + n + "\\b").r.findFirstIn(textI).isDefined => s"pragma Warnings (Off, $n);"
+        }
+        bodyB += s"procedure Write_Instances ($writeParams) is"
+        bodyB ++= ind(o.wscope2.decls.toList ++ warnI)
+        bodyB += "begin"
+        bodyB ++= ind(if (o.writeInst.isEmpty) List("null;") else o.writeInst.toList)
+        bodyB += "end Write_Instances;"
+        bodyB += ""
+        val args = (if (belongsOk) "Buffer, " else "") + "Target, W"
+        bodyB += s"procedure Write ($writeParams) is"
+        bodyB += "begin"
+        bodyB += s"   Write_Seq (This, $args);"
+        bodyB += s"   Write_Instances (This, $args);"
+        bodyB += "end Write;"
+        bodyB += ""
+      } else {
+        bodyB += s"procedure Write ($writeParams) is"
+        bodyB ++= ind(o.wscope.decls.toList ++ warn)
+        bodyB += "begin"
+        bodyB ++= ind(if (o.write.isEmpty) List("null;") else o.write.toList)
+        bodyB += "end Write;"
+        bodyB += ""
+      }
     }
     writeSegments.zipWithIndex.foreach { case (stmts, i) =>
       val text = stmts.mkString("\n")
@@ -3864,13 +3900,39 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       tag("param", "W", "Where to write in Target. Afterwards it is behind the bytes of the field, or it has failed") ++
       tag("param", "Sub", "The writer over the bytes of the field")
 
-  private def writeDoc(belongsOk: Boolean, depth: Boolean = false, composed: Boolean = false): List[String] = {
+  /** What the comment of `Write` says of the parse instances of the type */
+  private def instanceNote(cs: ClassSpec): String =
+    if (bearing(cs)) "a parse instance with a position is written at its position, after all of the fields of the stream that the value lies in, with the bytes of Buffer that it covers"
+    else if (cs.instances.values.exists(_.isInstanceOf[ParseInstanceSpec])) "a parse instance that is not written (see the section Writing of docs/codegen.md) is not in the output"
+    else ""
+
+  /** The comment of `Write_Seq` of a type whose instances are written after the fields of the stream */
+  private def writeSeqDoc(belongsOk: Boolean): List[String] =
+    render(List(
+      P("Writes the fields of This to Target, at the position of W, and leaves W behind them. The parse instances of This, and of the values in the same stream as This, are not written: Write_Instances writes them, after all of the fields that lie in the stream, since an instance replaces what is at its position. Write of This calls both, and Write of a type that has This as a field calls this procedure for This and Write_Instances after its own fields, so call Write, not this procedure."),
+      Gap)) ++
+      tag("param", "This", "The value to write. It must be valid") ++
+      (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged") else Nil) ++
+      tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
+      tag("param", "W", "Where to write in Target. Afterwards it is behind the fields written, or it has failed")
+
+  /** The comment of `Write_Instances` of a type whose instances are written after the fields of the stream */
+  private def writeInstancesDoc(belongsOk: Boolean): List[String] =
+    render(List(
+      P("Writes the parse instances of This, and of the values that lie in the same stream as This, each at its position in the window of W, and leaves W where it was. Zeros fill the bytes between what was written and a position beyond it, and an instance replaces what is written at its position, so this must come after the fields of the whole stream: Write_Seq of This and of every value after it in the stream. An instance that Parse does not keep is parsed again from Buffer, and the bytes of Buffer that it covers are written, all of them, also those that its value does not read; if it cannot be parsed again, W has failed afterwards. An instance that Parse keeps is written from its value. Write of This calls Write_Seq and then this procedure, so call Write, not this procedure."),
+      Gap)) ++
+      tag("param", "This", "The value whose instances to write. It must be valid") ++
+      (if (belongsOk) tag("param", "Buffer", "The buffer that This was parsed from, unchanged") else Nil) ++
+      tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
+      tag("param", "W", "Where the stream of This is written, as it was for Write_Seq. Afterwards it is where it was, or it has failed")
+
+  private def writeDoc(belongsOk: Boolean, depth: Boolean = false, composed: Boolean = false, instances: String = ""): List[String] = {
     val items = List(
       P("Writes This to Target, at the position of W, and leaves W behind what it wrote."),
       Gap,
       P("It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards, Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target that holds what has been written through W."),
       Gap,
-      P("Parsing what was written gives the same value again, with the same fields and slices of the same contents. The output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the padding byte, and instances with a position are not written.")
+      P("Parsing what was written gives the same value again, with the same fields and slices of the same contents. The output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the padding byte." + (if (instances.isEmpty) "" else s" Also, $instances."))
     )
     render(items :+ Gap) ++
       tag("param", "This", "The value to write. It must be valid") ++
@@ -4119,7 +4181,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   /** The call of `Write` of the type of a field kept as `target` */
-  private def writeCall(callee: ClassSpec, target: String, writer: String): String = {
+  private def writeCall(callee: ClassSpec, target: String, writer: String, op: String = "Write"): String = {
     // an opaque type has no `Write`: the bytes that it was parsed from are written again
     if (callee.meta.isOpaque) {
       val sp = writeSpan.getOrElse(throw new AdaUnsupported(
@@ -4131,7 +4193,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val d = writeDepthArg(provider.nowClass, callee, writeCosted)
     if (deferredWrite(callee) && classFile(callee) == classFile(provider.nowClass))
       throw new AdaUnsupported(s"`--read-write` for a field of the type ${callee.nameAsStr}, which is written late since the types contain each other, where its type is chosen by a value or cut from bytes")
-    val name = if (deferredWrite(callee)) writeCalleeName(callee, false) else qualOf(callee) + "Write"
+    val name = if (deferredWrite(callee)) writeCalleeName(callee, false) else qualOf(callee) + op
     s"$name ($target, ${buf}Target, $writer${d.map(", " + _).mkString});"
   }
 
@@ -4201,6 +4263,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   private def writeValue(dt: DataType, target: String, rc: RC): List[String] = withPath(rc.path) {
     dt match {
+      // the instances of the values that lie in the stream of the type, written after all of its `seq`
+      case ut: UserTypeInstream if wmode == 2 =>
+        val c = ut.classSpec.get
+        if (bearing(c)) List(writeCall(c, target, "W", "Write_Instances")) else Nil
+      case _ if wmode == 2 => Nil
+      case ut: UserTypeInstream if wmode == 1 && bearing(ut.classSpec.get) =>
+        List(writeCall(ut.classSpec.get, target, "W", "Write_Seq"))
       case _: IntType | _: EnumType | _: FloatType | _: BooleanType => writeInt(dt, target, rc)
       case bt: BytesType => writeBytes(bt, target, rc)
       case StrFromBytesType(bt, _, _) => writeBytes(bt, target, rc)
@@ -4224,6 +4293,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private def genWriteAttr(cs: ClassSpec, a: AttrSpec, first: Boolean, o: Out, rc: RC): Unit = {
     val nm = plain(idRaw(a.id))
     val bs = base(idRaw(a.id))
+    // a type of another description that writes instances cannot be written where the instances would be replaced by the
+    // fields that follow in the stream: its own compilation cannot know that use
+    ((if (!capable(cs) || shareUnsafe.contains(cs.nameAsStr)) streamCallees(a) else Nil) ++ eosCallees(a))
+      .filter(c => classFile(c) != classFile(cs) && bearing(c)).headOption.foreach { c =>
+        throw new AdaUnsupported(s"`--read-write` for a field of the type `${c.nameAsStr}` of another description, which writes parse instances, in a type that is written late or as the rest of a stream (`size-eos`): the instances would be written before the fields that follow in the stream")
+      }
     def wrapIf(stmts: List[String]): List[String] =
       if (!hasCond(a)) stmts else List(s"if This.${hasNm(bs)} then") ++ ind(stmts) ++ List("end if;")
     val selfField = a.cond.repeat == NoRepeat && (a.dataType match { case u: UserType => u.classSpec.exists(_ eq cs); case _ => false })
@@ -4275,6 +4350,288 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     if (o.write.exists(_.contains("Unavailable_Stream"))) throw new AdaUnsupported("`_io` in an expression of a field that is written")
   }
 
+  /**
+    * What the statements of `Write` that are being generated are for: 0 the whole value, 1 the fields of a type whose
+    * instances are written after the fields of its stream (`Write_Seq`), 2 those instances of the values that lie in the
+    * stream of the type (`Write_Instances`).
+    */
+  private var wmode = 0
+
+  /** The types that a field is written with in the stream of its own type: the writer of the type is the writer of the field */
+  private def streamCallees(a: AttrLikeSpec): List[ClassSpec] = {
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserTypeInstream => ut.classSpec.toList.filterNot(_.meta.isOpaque)
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    if (AdaTranslator.hasProcess(a.dataType)) Nil else ofType(a.dataType)
+  }
+
+  /** The types of a field that is written as the rest of the stream of its type (`size-eos`) */
+  private def eosCallees(a: AttrLikeSpec): List[ClassSpec] = {
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserTypeFromBytes =>
+        ut.bytes match {
+          case BytesEosType(None, false, None, None) => ut.classSpec.toList.filterNot(_.meta.isOpaque)
+          case _ => Nil
+        }
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    if (AdaTranslator.hasProcess(a.dataType)) Nil else ofType(a.dataType)
+  }
+
+  /** `Write` of the field is made by the operations that handle types that contain each other (`genWriteLate`) */
+  private def lateRoute(cs: ClassSpec, a: AttrSpec): Boolean = {
+    val selfField = a.cond.repeat == NoRepeat && (a.dataType match { case u: UserType => u.classSpec.exists(_ eq cs); case _ => false })
+    val processed = AdaTranslator.hasProcess(a.dataType) && !(a.cond.repeat != NoRepeat && isLate(cs, a))
+    !processed && (selfField || deferredAttr(cs, a))
+  }
+
+  /** `Write` of the type is a procedure of its package that can be split into the fields and the instances */
+  private def capable(cs: ClassSpec): Boolean =
+    !cs.meta.isOpaque && !deferredWrite(cs) && !isRecursive(cs) && !cs.seq.exists(a => lateRoute(cs, a))
+
+  /**
+    * The types of a description whose instances `Write` does not write because the stream of the type goes on after the
+    * value, where the writer of the type is not one that writes the instances after all of the fields of the stream: the
+    * type of a field of a type that is written late or contains itself, the type of a field that is written as the rest
+    * of the stream (`size-eos`: the positions count from the start of the field, and the writer does not know the
+    * extent of it), and the types in the stream of such a type. A type of another description is not marked, as its
+    * own compilation cannot know its uses; its uses are checked where they are made.
+    */
+  private lazy val shareUnsafe: Set[String] = {
+    val out = mutable.Set[String]()
+    def mark(o: ClassSpec, c: ClassSpec): Boolean = classFile(o) == classFile(c) && out.add(c.nameAsStr)
+    allClasses.foreach { o =>
+      o.seq.foreach { a =>
+        eosCallees(a).foreach(c => mark(o, c))
+        if (!capable(o)) streamCallees(a).foreach(c => mark(o, c))
+      }
+    }
+    var changed = true
+    while (changed) {
+      changed = false
+      allClasses.filter(o => out.contains(o.nameAsStr)).foreach { o =>
+        o.seq.foreach(a => streamCallees(a).foreach(c => if (mark(o, c)) changed = true))
+      }
+    }
+    out.toSet
+  }
+
+  /** The parse instances of the type that `Write` writes */
+  private def writtenInstances(cs: ClassSpec): List[ParseInstanceSpec] =
+    cs.instances.values.collect { case p: ParseInstanceSpec if instanceNotWritten(cs, p).isEmpty => p }.toList
+
+  /**
+    * A value of the type can write bytes that it does not read (the bytes after the terminator of a string with a size,
+    * the rest of a window that the value inside does not use, bits that no field reads). Written from its value, such
+    * an instance that lies over the bytes that another instance reads would replace them, and the output would parse to
+    * another value. A parse instance that `Parse` does not keep is written from the bytes of the input instead, which
+    * cannot disagree; one that `Parse` keeps is written from its value, and so only where its type is not one of these.
+    */
+  private def typeFiller(dt: DataType): Boolean = dt match {
+    case EnumType(_, _, _: BitsType) | _: BitsType | _: BitsType1 => true
+    case _: IntType | _: EnumType | _: FloatType | _: BooleanType => false
+    case BytesLimitType(_, term, _, _, _) => term.isDefined
+    case BytesEosType(term, _, _, _) => term.isDefined
+    case _: BytesType => false
+    case StrFromBytesType(bt, _, _) => typeFiller(bt)
+    case ut: UserTypeInstream => !plainType(ut.classSpec.get)
+    case _ => true
+  }
+
+  private val plainMemo = mutable.Map[String, Boolean]()
+
+  /** Nothing that `Write` of the type writes is a byte that the value does not read, and it writes no instances */
+  private def plainType(cs: ClassSpec): Boolean = plainMemo.get(cs.nameAsStr) match {
+    case Some(v) => v
+    case None =>
+      plainMemo(cs.nameAsStr) = false
+      val v = !cs.meta.isOpaque && !cs.instances.values.exists(_.isInstanceOf[ParseInstanceSpec]) &&
+        cs.seq.forall(a => !AdaTranslator.hasProcess(a.dataType) && !typeFillerAttr(a.dataType))
+      plainMemo(cs.nameAsStr) = v
+      v
+  }
+
+  private def typeFillerAttr(dt: DataType): Boolean = dt match {
+    case st: SwitchType => st.cases.values.exists(typeFillerAttr)
+    case _ => typeFiller(dt)
+  }
+
+  private val bearingMemo = mutable.Map[String, Boolean]()
+
+  /**
+    * `Write` of the type writes instances after all the fields of the stream that it is written into: it has parse
+    * instances that it writes, or it has a field, in its own stream, of a type that is so. Its operations are then
+    * `Write_Seq`, `Write_Instances` and `Write`.
+    */
+  private def bearing(cs: ClassSpec): Boolean = config.readWrite && bearingMemo.getOrElseUpdate(cs.nameAsStr,
+    capable(cs) && !shareUnsafe.contains(cs.nameAsStr) &&
+      (writtenInstances(cs).nonEmpty || cs.seq.exists(a => streamCallees(a).exists(bearing))))
+
+  /**
+    * The statements of `Write_Instances` for a field whose type, in the stream of its type, has instances to write: the
+    * values of the field are gone over as for `Write`, and each calls `Write_Instances` of its type.
+    */
+  private def genWriteInstancesOf(cs: ClassSpec, a: AttrSpec, o: Out, rc: RC): Unit = {
+    val nm = plain(idRaw(a.id))
+    val bs = base(idRaw(a.id))
+    val stmts: List[String] = a.cond.repeat match {
+      case NoRepeat =>
+        a.dataType match {
+          case st: SwitchType => writeSwitch(cs, a, st, nm, bs, rc)
+          case dt => writeValue(dt, s"This.$nm", rc)
+        }
+      case _ => writeRepeat(cs, a, nm, bs, rc)
+    }
+    if (stmts.nonEmpty) o.writeInst ++= (if (hasCond(a)) List(s"if This.${hasNm(bs)} then") ++ ind(stmts) ++ List("end if;") else stmts)
+    if (o.writeInst.exists(_.contains("Unavailable_Stream"))) throw new AdaUnsupported("`_io` in an expression of a field that is written")
+  }
+
+  /**
+    * `Write` of the parse instances of a type, after the fields of the stream: each is written at its `pos`, in the
+    * writer of the type (the stream of the type, as `Parse` read it), and the writer goes back to where it was. The
+    * value of an instance that `Parse` keeps is written from `This`; any other is parsed again from `Buffer`, as its
+    * procedure does, and the bytes of `Buffer` that the parse passed over are written, so that the output holds the
+    * bytes of the input at that position whatever the value does not read. If that parse fails, so does the writer. The
+    * bytes between what was written and the position are zeros (`Kaitai.Writers.Seek_Zeroed`); an instance that
+    * overlaps what was written replaces it. They are the statements of `Write_Instances`, after those that write the
+    * instances of the values in the stream of the type.
+    */
+  private def genWriteInstances(cs: ClassSpec, o: Out): Unit = {
+    val insts = cs.instances.values.collect { case p: ParseInstanceSpec => p }.toList
+    // a parse instance that the `seq` needs has to be written, for what is written to agree with what was computed from it
+    insts.foreach { p =>
+      if (isKept(cs, p)) instanceNotWritten(cs, p).foreach { why =>
+        fail(p.path, s"`Write` of a type whose `seq` needs the parse instance `${idRaw(p.id)}`: $why, so it is not written, and what is written would not agree with the count, size or condition that was computed from it")
+      }
+    }
+    val written = writtenInstances(cs)
+    if (written.isEmpty) return
+    // the value of an instance that `Parse` keeps cannot be written from the bytes of the input, and where it can write
+    // bytes that it does not read, it would replace the bytes that another instance reads
+    written.filter(p => isKept(cs, p) && typeFillerAttr(p.dataType)).foreach { p =>
+      fail(p.path, s"`Write` of the parse instance `${idRaw(p.id)}`, which the `seq` needs: its type writes bytes that it does not read (padding, bytes after a terminator, the rest of a window, unused bits), which could replace the bytes that another instance reads")
+    }
+    val back = o.wscope2.fresh("Back")
+    o.wscope2.decls += s"$back : ${KT}Length;"
+    wmode = 0
+    // the instances that are written from their values come first, and then those that are written from the input
+    val (keptInsts, spanInsts) = written.partition(p => isKept(cs, p))
+    // after each instance the proof is told what the postcondition says, so that it does not have to find it in all of the
+    // statements before it (as `Parse` does with `S_Entry`)
+    val entry = o.wscope2.fresh("W_Entry")
+    val own = (keptInsts ++ spanInsts).flatMap { p =>
+      val st = guard(p.path)(writeInstance(cs, p, o, back))
+      if (st.isEmpty) st
+      else st :+ s"pragma Assert (${KW}Is_Valid (W, Target) and then ${KW}Same_Window ($entry, W));"
+    }
+    if (own.nonEmpty) {
+      o.wscope2.decls ++= List("pragma Assertion_Policy (Ghost => Ignore, Assert => Ignore);", s"$entry : constant ${KW}Writer := W with Ghost;")
+      val before = o.writeInst.toList
+      o.writeInst.clear()
+      o.writeInst ++= List(s"$back := ${KW}Pos (W);") ++ before ++ own ++ List(s"${KW}Seek (W, $back);")
+    }
+  }
+
+  /**
+    * Why `Write` does not write the parse instance, where it is a kind of instance that it does not write yet; empty
+    * if it does. The values of such instances are not in the output, as before `Write` wrote instances at all.
+    */
+  def instanceNotWritten(cs: ClassSpec, p: ParseInstanceSpec): Option[String] = {
+    val kept = isKept(cs, p)
+    if (p.io.isDefined) Some("it has an `io` other than the stream of its type")
+    else if (!capable(cs) || isLate(cs, p) || isConverted(cs, p)) Some("its type contains itself or is part of a cycle of types")
+    else if (shareUnsafe.contains(cs.nameAsStr))
+      Some("its type is used in the stream of a type that contains itself or is part of a cycle of types, or as the rest of a stream (`size-eos`), where the writer cannot write the instances after the fields of the stream")
+    else if (p.dataType match {
+        case ut: UserType => ut.classSpec.exists(u => (u eq cs) || reaches(u, cs))
+        case _ => false
+      }) Some("its type contains the type that has the instance (`Write` of the instance would call itself)")
+    else if (p.pos.exists(mentionsIoPos) || kept && dependsOnIoPos(cs, p)) Some("its position depends on `_io.pos` or `_io.eof`")
+    else if (p.pos.exists(mentionsIo) && !hasIo(cs)) Some("its position uses `_io.size`, and the type keeps no stream")
+    else None
+  }
+
+  private def writeInstance(cs: ClassSpec, p: ParseInstanceSpec, o: Out, back: String): List[String] = {
+    val nm = plain(idRaw(p.id))
+    val bs = base(idRaw(p.id))
+    val k = idRaw(p.id)
+    val dt = p.dataType
+    if (p.pos.isEmpty) throw new AdaUnsupported(s"parse instance `$k` without `pos`")
+    if (AdaTranslator.hasProcess(dt)) throw new AdaUnsupported(s"`Write` of the parse instance `$k` with `process`")
+    dt match {
+      case _: SwitchType => throw new AdaUnsupported(s"`Write` of the parse instance `$k`, whose type depends on a value")
+      case ut: UserTypeFromBytes if cutKept(ut.bytes) =>
+        throw new AdaUnsupported(s"`Write` of the parse instance `$k`, a type that is cut from bytes at a terminator or padding: the bytes of the cut are not kept")
+      case _ =>
+    }
+    val kept = isKept(cs, p)
+    val rcw = writeCtx(cs, o.wscope2, p.path)
+    val rcPos = rcw.copy(s = "This.Io")
+    val posT = T(p.pos.get, rcPos, "Pos")
+    if (posT.code.contains("Streams.Pos (") || posT.code.contains("Is_EOF ("))
+      throw new AdaUnsupported(s"`Write` of the parse instance `$k` whose `pos` uses `_io.pos` or `_io.eof`")
+    val repeated = p.cond.repeat != NoRepeat
+    // an instance that can read nothing is not looked at by the other targets where `pos` is beyond the data: it
+    // lies at the end of the stream (`Seek_Or_End` of its procedure)
+    val clamp = !kept && (repeated || mayReadNothing(dt)) && !posObserved(p)
+    val posCode =
+      if (clamp) s"${KT}Length'Min (${sizeCode(posT)}, ${KS}Size (This.Io))" else sizeCode(posT)
+    val seek = guarded(posT.guards, List(s"${KW}Seek_Zeroed (Target, W, $posCode);"), rcw)
+    val cond = if (p.cond.ifExpr.isDefined) s" and then ${hasNm(bs)} (This)" else ""
+    val outcome = o.wscope2.fresh("Outcome")
+    val body: List[String] =
+      if (kept) {
+        val value =
+          if (repeated) List(s"${KW}Write_Bytes (Target, W, Buffer (This.$nm.First .. This.$nm.Last));")
+          else writeValue(dt, s"This.$nm", rcw)
+        seek ++ value
+      } else if (repeated) {
+        o.wscope2.decls += s"$outcome : ${KT}Status_Kind;"
+        opTypes += "Status_Kind"
+        return List(s"if ${KW}OK (W)$cond then") ++ ind(writeRepeat(cs, p, nm, bs, rcw, None, Some((outcome, seek)))) ++ List("end if;")
+      } else {
+        // the bytes of the input that the parse of the instance passes over, written where the instance lies
+        val ir = instReads.getOrElse((cs.nameAsStr, k), throw new AdaUnsupported(s"`Write` of the parse instance `$k`"))
+        val (resT, _) = storedType(dt, p.path)
+        opTypes += "Status_Kind"
+        val nested = dt match {
+          case ut: UserTypeInstream if bearing(ut.classSpec.get) => List(writeCall(ut.classSpec.get, "Result", "W", "Write_Instances"))
+          case _ => Nil
+        }
+        List("declare", s"   L : ${KS}Stream := This.Io;", s"   Inst_Start : ${KS}Stream;", s"   Inst_Span : ${KT}Slice;", s"   Result : $resT;") ++
+          ind(ir.decls) ++ (if (nested.isEmpty) List("   pragma Warnings (Off, Result);") else Nil) ++ List("begin") ++
+          ind((if (nested.isEmpty) List("""pragma Warnings (Off, "unused assignment");""") else Nil) ++
+            ir.seek ++ List("Inst_Start := L;") ++ ir.reads ++
+            (if (nested.isEmpty) List("""pragma Warnings (On, "unused assignment");""") else Nil)) ++
+          ind(List(s"if ${KS}Status (L) = ${KT}Success then") ++ ind(nested ++ seek ++ List(
+            s"Inst_Span := ${KS}Span (Buffer, Inst_Start, L);",
+            s"${KW}Write_Bytes (Target, W, Buffer (Inst_Span.First .. Inst_Span.Last));")) ++
+            List("else", s"   ${KW}Fail (W, ${KS}Status (L));", "end if;")) ++ List("end;")
+      }
+    List(s"if ${KW}OK (W)$cond then") ++ ind(body) ++ List("end if;")
+  }
+
+  /** What the procedure of a parse instance does to read it: the move to its position, the reads, and the variables */
+  private case class InstRead(seek: List[String], reads: List[String], decls: List[String])
+
+  private val instReads = mutable.Map[(String, String), InstRead]()
+
+  /** The parameters and variables of the operations that write, which a member of the type of the same name would hide */
+  private def writeLocalClash(n: String): Boolean = {
+    val l = n.toLowerCase
+    Set("this", "buffer", "target", "w", "depth", "position", "element", "number", "read_at", "write_at", "cut", "cut_tmp", "cut_start").contains(l) ||
+      l.matches("(sub|back|outcome|inst_result|inst_start|inst_span|inst_had|w_entry)(_[0-9]+)?")
+  }
+
+  /** The name of a subprogram of the type that the statements of `Write` call: qualified by the package where a variable of `Write` has the name */
+  private def selfCall(cs: ClassSpec, n: String): String = if (writeLocalClash(n)) packageOf(cs) + "." + n else n
+
+  /** A branch of a `case` has a statement: a variant of which `Write_Instances` writes nothing has `null` */
+  private def nullIfEmpty(stmts: List[String]): List[String] = if (stmts.isEmpty) List("null;") else stmts
+
   private def writeSwitch(cs: ClassSpec, a: AttrSpec, st: SwitchType, nm: String, bs: String, rc: RC): List[String] = {
     val cases = st.cases.toList
     val elseCase = cases.find(_._1 == SwitchType.ELSE_CONST)
@@ -4288,7 +4645,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     } else {
       val variants = switchVariants(st)
       val branches = variants.flatMap { case (dt, n) =>
-        List(s"when ${bs}_Is_$n =>") ++ ind(writeValue(dt, s"This.$nm.$n", rc))
+        List(s"when ${bs}_Is_$n =>") ++ ind(nullIfEmpty(writeValue(dt, s"This.$nm.$n", rc)))
       }
       List(s"case This.$nm.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
     }
@@ -4316,7 +4673,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     switchChoose(st, T(st.on, rc, "On"), rc, branches)
   }
 
-  private def writeRepeat(cs: ClassSpec, a: AttrSpec, nm: String, bs: String, rc: RC, dtOverride: Option[DataType] = None): List[String] = {
+  private def writeRepeat(cs: ClassSpec, a: AttrLikeSpec, nm: String, bs: String, rc: RC, dtOverride: Option[DataType] = None, inst: Option[(String, List[String])] = None): List[String] = {
     val dt = dtOverride.getOrElse(a.dataType)
     if (AdaTranslator.fixedElement(dt).isDefined)
       return List(s"${KW}Write_Bytes (Target, W, Buffer (This.$nm.First .. This.$nm.Last));")
@@ -4337,11 +4694,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case ut: UserTypeFromBytes if ut.process.isEmpty && cutKept(ut.bytes) => Some(ut.bytes)
       case _ => None
     }
+    val savedMode = wmode
+    // the elements of a parse instance are written as a whole from the input; only the instances of their values are written
+    if (inst.isDefined) wmode = 2
     val body = try {
       switchOf match {
         case Some(st) =>
           val branches = switchVariants(st).flatMap { case (vt, n) =>
-            List(s"when ${bs}_Is_$n =>") ++ ind(writeValue(vt, s"Element.Value.$n", rc))
+            List(s"when ${bs}_Is_$n =>") ++ ind(nullIfEmpty(writeValue(vt, s"Element.Value.$n", rc)))
           }
           List("case Element.Value.Kind is") ++ ind(branches ++ List(s"when ${bs}_Is_None =>", "   null;")) ++ List("end case;")
         case None =>
@@ -4356,13 +4716,15 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             }
           } finally { writeCosted = false; writeCut = None; writeSpan = None }
       }
-    } finally tr.indexCode = None
+    } finally { tr.indexCode = None; wmode = savedMode }
+    // the instances of the elements are written only where the elements lie in the stream of the type
+    if (wmode == 2 && body.isEmpty) return Nil
     // the number is kept only where what is written needs it
     val usesIndex = indexed && body.exists(_.contains("Number"))
     val cur = s"${bs}_Cursor"
     val write =
       if (isSlice) body
-      else List(s"if ${elPkg}Valid (Element) then") ++ ind(body) ++ List("else", "   --  The buffer is not what was parsed",
+      else List(s"if ${elPkg}Valid (Element) then") ++ ind(nullIfEmpty(body)) ++ List("else", "   --  The buffer is not what was parsed",
         s"   ${KW}Fail (W, ${KT}Validation_Expr);", "end if;")
     // As in Parse: an element that neither read nor wrote anything ends the loop, since all that follow do the same.
     val idle = a.cond.repeat.isInstanceOf[RepeatExpr] && mayBeEmpty(dt) && !indexed
@@ -4379,15 +4741,32 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val cutAfter = cutBt.toList.flatMap { bt =>
       List("   Cut_Tmp := Cut_Start;") ++ ind(readBytes(bt, "Cut", rc.copy(s = "Cut_Tmp"), defaultTarget = true))
     }
-    List("declare", s"   Position : $cur := ${bs}_First (This);", s"   Element  : $elT;") ++
-      (if (usesIndex) List(s"   Number   : ${KT}Length;") else Nil) ++ idleDecls ++ cutDecls ++ List("begin") ++
-      ind(List(
+    val loop = List(
         "while Has_Element (Position) loop",
         "   pragma Loop_Invariant (Belongs_To (Position, Buffer));",
         s"   pragma Loop_Invariant (${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Loop_Entry, W));",
         "   pragma Loop_Variant (Decreases => Remaining (Position));") ++ idleBefore ++ cutBefore ++ List(
         ) ++ (if (usesIndex) List("   Number := Position.Index;") else Nil) ++ List(
-        "   Next (This, Buffer, Position, Element);") ++ cutAfter ++ ind(write) ++ idleExit ++ List("end loop;")) ++ List("end;")
+        "   Next (This, Buffer, Position, Element);") ++ cutAfter ++ ind(write) ++ idleExit ++ List("end loop;")
+    // the elements of a parse instance: its procedure gives the cursor, or the reason why the elements cannot be read
+    val (init, run) = inst match {
+      case None => (s" := ${bs}_First (This)", loop)
+      case Some((outcome, seek)) =>
+        // a repetition without elements writes nothing, and does not move the output to its position; one with
+        // elements writes the bytes that they occupy in the input, after the instances of the elements
+        ("", List(s"${selfCall(cs, nm)} (This, Buffer, Position, $outcome);", s"if $outcome = ${KT}Success then") ++
+          ind(List("Inst_Had := Has_Element (Position);", "Inst_Start := Position.Io;") ++ loop ++
+            List("if Inst_Had then") ++ ind(seek ++ List(
+              s"Inst_Span := ${KS}Span (Buffer, Inst_Start, Position.Io);",
+              s"${KW}Write_Bytes (Target, W, Buffer (Inst_Span.First .. Inst_Span.Last));")) ++ List("end if;")) ++
+          List("else", s"   ${KW}Fail (W, $outcome);", "end if;"))
+    }
+    val instDecls =
+      if (inst.isEmpty) Nil else List(s"   Inst_Start : ${KS}Stream;", s"   Inst_Span  : ${KT}Slice;", "   Inst_Had   : Boolean;")
+    List("declare", s"   Position : $cur$init;", s"   Element  : $elT;") ++ instDecls ++
+      (if (usesIndex) List(s"   Number   : ${KT}Length;") else Nil) ++ idleDecls ++ cutDecls ++
+      (if (inst.isDefined && !write.exists(_.contains("Element"))) List("   pragma Warnings (Off, Element);") else Nil) ++ List("begin") ++
+      ind(run) ++ List("end;")
   }
 
   private def genMembers(cs: ClassSpec, o: Out, sc: Scope): Unit = {
@@ -4396,9 +4775,6 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     keptParams(cs).foreach { p => guard(p.path)(genParamMember(p, cs, o, rc)) }
     wholeParams(cs).foreach { case (p, c) => genWholeParamMember(p, c, o) }
     certain.clear(); flagged.clear(); plan = Plan()
-    if (config.readWrite) keptOf(cs).headOption.foreach { p =>
-      fail(p.path, s"`Write` of a type whose `seq` needs the parse instance `${idRaw(p.id)}`: the instance is not written (instances with a position are not), so what is written would not agree with the count, size or condition that was computed from it")
-    }
     // sequence
     cs.seq.zipWithIndex.foreach { case (a, i) =>
       val rcA = rc.copy(path = a.path)
@@ -4410,7 +4786,17 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       // a generator that does not place the reads would let an expression use an instance that was never read
       if (plan.pre.nonEmpty && preTaken != 1 || plan.loop.nonEmpty && !loopTaken)
         fail(a.path, s"the field `${idRaw(a.id)}` needs a parse instance, and this kind of field has no place to read it")
-      if (config.readWrite) guard(a.path)(genWriteAttr(cs, a, i == 0, o, writeCtx(cs, o.wscope, a.path)))
+      if (config.readWrite) {
+        val two = bearing(cs)
+        wmode = if (two) 1 else 0
+        try guard(a.path)(genWriteAttr(cs, a, i == 0, o, writeCtx(cs, o.wscope, a.path)))
+        finally wmode = 0
+        if (two && streamCallees(a).exists(bearing)) {
+          wmode = 2
+          try guard(a.path)(genWriteInstancesOf(cs, a, o, writeCtx(cs, o.wscope2, a.path)))
+          finally wmode = 0
+        }
+      }
     }
     // instances
     curSeqIdx = Int.MaxValue
@@ -4424,6 +4810,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     plan = Plan()
     provider.nowClass = cs
+    if (config.readWrite) genWriteInstances(cs, o)
   }
 
   private def accessor(
@@ -7097,6 +7484,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val bodyStmts = seek ++ reads ++ List(s"Outcome := ${KS}Status (L);")
     val text = bodyStmts.mkString("\n")
     val unref = if (text.contains("This")) Nil else List("pragma Warnings (Off, This);")
+    instReads((cs.nameAsStr, k)) = InstRead(seek, reads, sc.decls.toList ++ bit)
     o.bodyAfter ++= List(s"$spec is") ++ ind(List(init) ++ sc.decls.toList ++ bit ++ unref) ++ List("begin") ++ ind(bodyStmts) ++ List(s"end $nm;", "")
   }
 

@@ -115,7 +115,7 @@ is
          --  Parsing what was written gives the same value again, with the same fields and slices of the same contents.
          --  The output is the input again, except for what a parsed value does not keep: bytes that no field uses and
          --  skipped bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte,
-         --  padding as the padding byte, and instances with a position are not written.
+         --  padding as the padding byte.
          --
          --  @param This The value to write. It must be valid
          --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
@@ -197,7 +197,7 @@ is
          --  Parsing what was written gives the same value again, with the same fields and slices of the same contents.
          --  The output is the input again, except for what a parsed value does not keep: bytes that no field uses and
          --  skipped bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte,
-         --  padding as the padding byte, and instances with a position are not written.
+         --  padding as the padding byte.
          --
          --  @param This The value to write. It must be valid
          --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
@@ -310,7 +310,7 @@ is
       --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
       --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
-      --  the padding byte, and instances with a position are not written.
+      --  the padding byte.
       --
       --  @param This The value to write. It must be valid
       --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
@@ -444,7 +444,7 @@ is
       --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
       --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
-      --  the padding byte, and instances with a position are not written.
+      --  the padding byte.
       --
       --  @param This The value to write. It must be valid
       --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
@@ -590,7 +590,7 @@ is
       --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
       --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
-      --  the padding byte, and instances with a position are not written.
+      --  the padding byte.
       --
       --  @param This The value to write. It must be valid
       --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
@@ -856,6 +856,41 @@ is
    function Total (This : T) return Kaitai.Types.S64
    with Pre => Valid (This) and then Has_Total (This);
 
+   --  Writes the fields of This to Target, at the position of W, and leaves W behind them. The parse instances of This,
+   --  and of the values in the same stream as This, are not written: Write_Instances writes them, after all of the
+   --  fields that lie in the stream, since an instance replaces what is at its position. Write of This calls both, and
+   --  Write of a type that has This as a field calls this procedure for This and Write_Instances after its own fields,
+   --  so call Write, not this procedure.
+   --
+   --  @param This The value to write. It must be valid
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+   --  @param W Where to write in Target. Afterwards it is behind the fields written, or it has failed
+   procedure Write_Seq
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+   with
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   --  Writes the parse instances of This, and of the values that lie in the same stream as This, each at its position
+   --  in the window of W, and leaves W where it was. Zeros fill the bytes between what was written and a position
+   --  beyond it, and an instance replaces what is written at its position, so this must come after the fields of the
+   --  whole stream: Write_Seq of This and of every value after it in the stream. An instance that Parse does not keep
+   --  is parsed again from Buffer, and the bytes of Buffer that it covers are written, all of them, also those that its
+   --  value does not read; if it cannot be parsed again, W has failed afterwards. An instance that Parse keeps is
+   --  written from its value. Write of This calls Write_Seq and then this procedure, so call Write, not this procedure.
+   --
+   --  @param This The value whose instances to write. It must be valid
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+   --  @param W Where the stream of This is written, as it was for Write_Seq. Afterwards it is where it was, or it has
+   --  failed
+   procedure Write_Instances
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+   with
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
    --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
@@ -867,7 +902,8 @@ is
    --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
    --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
-   --  padding byte, and instances with a position are not written.
+   --  padding byte. Also, a parse instance with a position is written at its position, after all of the fields of the
+   --  stream that the value lies in, with the bytes of Buffer that it covers.
    --
    --  @param This The value to write. It must be valid
    --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it

@@ -199,7 +199,7 @@ is
    --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
    --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
-   --  padding byte, and instances with a position are not written.
+   --  padding byte.
    --
    --  @param This The value to write. It must be valid
    --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it

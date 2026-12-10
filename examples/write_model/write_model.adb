@@ -347,7 +347,7 @@ is
       Outcome := Kaitai.Streams.Status (L);
    end First_Entry;
 
-   procedure Write
+   procedure Write_Seq
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    is
       Sub : Kaitai.Writers.Writer;
@@ -402,6 +402,58 @@ is
       Log_Type.Write (This.Log, Buffer, Target, Sub);
       Kaitai.Writers.Join (W, Sub);
       Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.Samples.First .. This.Samples.Last));
+   end Write_Seq;
+
+   procedure Write_Instances
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+   is
+      Back    : Kaitai.Types.Length;
+      pragma Assertion_Policy (Ghost => Ignore, Assert => Ignore);
+      W_Entry : constant Kaitai.Writers.Writer := W
+      with Ghost;
+   begin
+      Back := Kaitai.Writers.Pos (W);
+      if Kaitai.Writers.OK (W) then
+         declare
+            L          : Kaitai.Streams.Stream := This.Io;
+            Inst_Start : Kaitai.Streams.Stream;
+            Inst_Span  : Kaitai.Types.Slice;
+            Result     : Entry_Type.T;
+            pragma Warnings (Off, Result);
+         begin
+            pragma Warnings (Off, "unused assignment");
+            if Header_Type.Valid (This.Header) then
+               Kaitai.Streams.Seek
+                 (L, Kaitai.Types.To_Size (5 + Kaitai.Types.S64 (Header_Type.Len_Name (This.Header))));
+            else
+               Kaitai.Streams.Fail (L, Kaitai.Types.Arithmetic_Error);
+            end if;
+            Inst_Start := L;
+            Entry_Type.Parse (Result, Buffer, L, 0);
+            pragma Warnings (On, "unused assignment");
+            if Kaitai.Streams.Status (L) = Kaitai.Types.Success then
+               if Header_Type.Valid (This.Header) then
+                  Kaitai.Writers.Seek_Zeroed
+                    (Target, W, Kaitai.Types.To_Size (5 + Kaitai.Types.S64 (Header_Type.Len_Name (This.Header))));
+               else
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Arithmetic_Error);
+               end if;
+               Inst_Span := Kaitai.Streams.Span (Buffer, Inst_Start, L);
+               Kaitai.Writers.Write_Bytes (Target, W, Buffer (Inst_Span.First .. Inst_Span.Last));
+            else
+               Kaitai.Writers.Fail (W, Kaitai.Streams.Status (L));
+            end if;
+         end;
+      end if;
+      pragma Assert (Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W_Entry, W));
+      Kaitai.Writers.Seek (W, Back);
+   end Write_Instances;
+
+   procedure Write
+     (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+   begin
+      Write_Seq (This, Buffer, Target, W);
+      Write_Instances (This, Buffer, Target, W);
    end Write;
 
 end Write_Model;

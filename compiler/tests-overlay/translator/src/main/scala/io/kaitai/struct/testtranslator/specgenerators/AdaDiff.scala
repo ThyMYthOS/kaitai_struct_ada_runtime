@@ -731,18 +731,18 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
   }
 
   /**
-    * The names of the members whose values the dump shows but `Write` does not give back: the parse instances (not
-    * written) and the value instances that name them or another such member, directly or through other value
-    * instances (over-approximated by name over all the types of the description). The programs have a mode `--seq` in
-    * which they do not dump these members at all (and so cannot fail at them), for the comparison of what `Write` gave
-    * back with what was parsed.
+    * The names of the members whose values the dump shows but `Write` does not give back: the parse instances that it
+    * does not write (`instanceNotWritten`) and the value instances that name them or another such member, directly or
+    * through other value instances (over-approximated by name over all the types of the description). The programs
+    * have a mode `--seq` in which they do not dump these members at all (and so cannot fail at them), for the
+    * comparison of what `Write` gave back with what was parsed.
     */
   private lazy val notWrittenNames: List[String] = {
     val allBuf = ListBuffer[ClassSpec]()
     provider.allClasses.forEachRec(c => allBuf += c)
     val all = allBuf.toList
     val tainted = mutable.LinkedHashSet[String]()
-    all.foreach(_.instances.values.foreach { case p: ParseInstanceSpec => tainted += idStr(p.id); case _ => })
+    all.foreach(c => c.instances.values.foreach { case p: ParseInstanceSpec if cc.instanceNotWritten(c, p).isDefined => tainted += idStr(p.id); case _ => })
     var changed = true
     while (changed) {
       changed = false

@@ -146,17 +146,23 @@ KNOWN_DIFFERENCES=(
 # bytes of one of the two do not parse to the value of the input, which no entry should match; for a dump: the two
 # lines); the test is empty
 # `has-not-written` (the format has parse instances, or value instances that depend on them, which `Write` does not
-# write) or `output-shorter` (what Ada wrote is shorter than the input).  Keep the list short and specific.
+# write), `output-shorter` (what Ada wrote is shorter than the input) or `instance-fails` (the dump of the input fails
+# at a member in both targets: the seq parses, a parse instance does not) or `ada-longer` (the first difference is
+# that the Ada bytes go on after the end of the Python bytes).  Keep the list short and specific.
 KNOWN_WRITE_DIFFERENCES=(
    "pad-term-only-byte@@py-bytes@@bytes_pad_term|bytes_pad_term_empty|process_bytes_pad_term|process_struct_pad_term|str_pad_term|str_pad_term_empty|struct_pad_term|x_terminators|x_cut_bytes@@^same value, other bytes: offset [0-9]+: Ada (40|7c), Python 00\$@@a field with a size and a terminator but no padding byte: Ada fills the rest of the field after the terminator with the terminator byte, the Python target with 0 (the generated code calls write_bytes_limit (buf, size, term, 0)); both parse to the same value, as the bytes after the terminator are not read (docs/codegen.md, Writing)@@"
    "instances-not-written@@py-bytes@@.*@@^same value, other bytes: length: Ada [0-9]+, Python [0-9]+ \\(the beginning is equal\\)\$@@.*@@Write does not write parse instances (docs/codegen.md, Writing); the Python target writes them at their position, after the end of the seq, so its output is longer and begins with what Ada wrote@@has-not-written"
    "instances-not-written-dump-fails@@py-bytes@@x_cast@@^value not compared, the dump of the input fails, other bytes: length: Ada [0-9]+, Python [0-9]+ \\(the beginning is equal\\)\$@@.*@@as instances-not-written; the value is not compared because the Ada dump of the input itself fails at a cast to a case that the value is not (undefined r.first_a, as in x_cast_wrong), so only the length and the beginning of the bytes are checked@@has-not-written"
+   "instance-not-parsed@@write@@.*@@^write failed: [A-Z_]+\$@@.*@@the input parses, a parse instance does not (a position or size beyond the data, a failing valid): Write fails with the reason of the instance, as the Python target does, where _fetch_instances raises (docs/codegen.md, Writing); the dump of the input fails at a member in both targets@@instance-fails"
+   "python-window-over-instance@@py-bytes@@x_write_inst|x_inst_rep|x_inst_nest|x_inst_order|x_inst_clash|x_inst_span@@^(ANOTHER VALUE in the bytes of Python|Python cannot read its own bytes)@@.*@@an instance of a stream overlaps the bytes of a field of that stream that has a size, and the value inside reads fewer of them: the Python target writes the substream into its parent after the instances, so the bytes that the value does not read (zeros) replace the bytes of the instance, and the Python target writes the instances of a nested value right after the fields of that value, so the fields of the parent that follow replace them; its output is another value then; where an instance writes bytes that it does not read (the bytes after the terminator of a string with a size) over the bytes of an instance that follows in the order of the names, its output is another value too; Ada writes every instance after all of the seq, from the bytes of the input that the instance occupies, so every instance keeps its bytes and the values stay (docs/codegen.md, Writing)@@"
+   "instance-bytes-of-input@@py-bytes@@x_inst_order|x_inst_clash|x_inst_span@@^same value, other bytes: offset [0-9]+: Ada [0-9a-f]{2}, Python 00\$@@.*@@a parse instance whose value does not read all the bytes that it covers (the bytes after the terminator of a string with a size, the rest of a window): Ada writes the bytes of the input there, the Python target writes zeros; the value is the same (docs/codegen.md, Writing)@@"
+   "instance-reaches-position@@py-bytes@@.*@@^same value, other bytes: length: Ada [0-9]+, Python [0-9]+\$@@.*@@a parse instance that writes nothing (a size of 0, a type without fields) at a position beyond the end of what was written: Write goes to its position and the bytes between are zeros, the Python target writes nothing there and its output ends earlier; both parse to the same value (docs/codegen.md, Writing)@@ada-longer"
    "process-unused-rest@@py-bytes@@x_cycle_process|x_cycle_write_cut|x_rep_process@@^same value, other bytes: offset [0-9]+: Ada [0-9a-f]{2}, Python (00|55|9e)\$@@.*@@bytes of a window with process that the value does not read: Ada writes the bytes it kept from the input, the Python target writes zeros (BytesIO (bytes (size))) and applies the process to them, so 00, 0x55 for xor (0x55) and 0x9e for xor (0x9e); both outputs parse to the value of the input@@"
    "nan-quiet@@py-bytes@@floating_points@@^same value, other bytes: offset [0-9]+: Ada 9e, Python de\$@@.*@@a signalling not-a-number: Ada writes the bits it read, the Python float conversion of the target sets the quiet bit; both are not-a-number, which is what the dump compares@@"
    "root-eof-after-cut@@ada-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@an instance of the root with _io.eof: the input has bytes after the value, Write does not write them, and in the shorter output the root stream is at its end@@output-shorter"
    "root-eof-after-cut-py@@py-reread@@x_io_value@@^line [0-9]+: r\\.root_eof = 0 / r\\.root_eof = 1\$@@.*@@as root-eof-after-cut, read by the Python parser@@output-shorter"
    "cut-unused-rest@@py-bytes@@x_opaque_term|x_cut_term|x_cut_eos|x_cut_nested|x_cut_rep|x_cut_switch|x_cut_size@@^same value, other bytes: offset [0-9]+: Ada [0-9a-f]{2}, Python 00\$@@a type cut from bytes at a terminator, or with a size or size-eos and padding, that does not read all of the cut (here the type reads one or two bytes): Ada writes the bytes of the cut that it kept from the input, the Python target keeps the size of the cut and writes zeros for the rest (where the terminator is 0 its check fails instead, x_cut_zero); both outputs parse to the value of the input (docs/codegen.md, Writing)@@"
-   "python-timeout@@py-bytes@@nav_parent@@^Python writer: NORESULT rc=124 timeout@@.*@@the Python target does not finish on these inputs, as it does not for the parse of them in the normal run (class Python timeout or memory)@@"
+   "python-timeout@@py-bytes@@nav_parent|instance_std_array@@^Python writer: NORESULT rc=124 timeout@@.*@@the Python target does not finish on these inputs, as it does not for the parse of them in the normal run (class Python timeout or memory)@@"
 )
 
 # ---------------------------------------------------------------- tools
@@ -1064,13 +1070,19 @@ if write:
         p = os.path.join(out, "dump", n, "notwritten.txt")
         return os.path.exists(p) and os.path.getsize(p) > 0
 
-    def known_write_id(n, check, detail, shorter=False):
+    def known_write_id(n, check, detail, shorter=False, inst_fails=False):
         for kid, kcheck, kfmt, kdet, why, test in known_w:
             if kcheck == check and re.fullmatch(kfmt, n) and re.search(kdet, detail):
                 if test == "has-not-written" and not has_not_written(n):
                     continue
                 if test == "output-shorter" and not shorter:
                     continue
+                if test == "instance-fails" and not inst_fails:
+                    continue
+                if test == "ada-longer":
+                    m = re.search(r"length: Ada ([0-9]+), Python ([0-9]+)", detail)
+                    if not m or int(m.group(1)) <= int(m.group(2)):
+                        continue
                 return kid
         return None
 
@@ -1186,7 +1198,9 @@ if write:
                         res["py-bytes"] = ("skip", "Python cannot write: " + re.sub(r"\d+", "N", pl)[:70])
             for c, (status, detail) in res.items():
                 if status == "diff":
-                    kid = known_write_id(n, c, detail, wbytes is not None and len(wbytes) < len(data))
+                    # the input parses, but a parse instance does not: the dumps of both targets fail at a member
+                    inst_fails = a[0] == "FAILED" and not a[2].startswith("parse ") and p[0] == "FAILED"
+                    kid = known_write_id(n, c, detail, wbytes is not None and len(wbytes) < len(data), inst_fails)
                     if kid is not None:
                         wtot[c]["known"] += 1
                         wknown[kid] += 1

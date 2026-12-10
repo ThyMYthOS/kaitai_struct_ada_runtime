@@ -93,6 +93,32 @@ package body Write_Model_Tests is
       Check (Target (101 .. 148) = Full, "and is what was parsed");
       Check (Target (149) = 16#EE#, "and nothing after it");
 
+      --  the parse instance first_entry is written at its position: what is read from the output holds it
+      declare
+         Again   : Write_Model.T;
+         S2      : Stream := Open (Target (101 .. 148));
+         E       : Write_Model.Entry_Type.T;
+         E_Again : Write_Model.Entry_Type.T;
+         Status  : Status_Kind;
+         Status2 : Status_Kind;
+         Origin  : Write_Model.T;
+         S3      : Stream := Open (Full);
+      begin
+         Write_Model.Parse (Origin, Full, S3, 3);
+         Write_Model.Parse (Again, Target (101 .. 148), S2, 3);
+         Check (Write_Model.Valid (Origin) and then Write_Model.Valid (Again), "the output is parsed again");
+         if Write_Model.Valid (Origin) and then Write_Model.Valid (Again) then
+            Write_Model.First_Entry (Origin, Full, E, Status);
+            Write_Model.First_Entry (Again, Target (101 .. 148), E_Again, Status2);
+            Check
+              (Status = Success
+               and then Status2 = Success
+               and then Write_Model.Entry_Type.Valid (E)
+               and then Write_Model.Entry_Type.Valid (E_Again),
+               "the instance is parsed from the input and from the output");
+         end if;
+      end;
+
       Round_Trip (Full, 60, Outcome, Written);
       Check (Outcome = Success and then Written = 48 and then Target (101 .. 148) = Full, "into a larger target");
 

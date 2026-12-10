@@ -59,7 +59,9 @@
 # that the Ada parser accepts, for each of the first eight fields of the top-level type that have a setter, for the
 # values the old one, 0, 1, old + 1, old - 1, the greatest and numbers of labels of the enumeration: Ada copies the
 # parsed value, sets the field and runs Check; where it holds, Ada dumps the value (what was set) and writes it.  Python
-# assigns the same values to the same attributes, runs _check and writes.  The checks are
+# assigns the same values to the same attributes, runs _check and writes.  The fields of the values nested in the
+# top-level type are set too, as `a.b.c` (through the setter of each level from the inside out, to depth three, four
+# fields of each type and sixteen in all); Python runs the _check of every object on the path.  The checks are
 #   write       where Check holds, Write does not fail
 #   reread      the Ada dump of the bytes that were written equals the dump of the value that was set (the soundness of Check)
 #   input       outside the field set and the instances, the dump of the bytes equals the dump of the input
@@ -172,6 +174,8 @@ KNOWN_DIFFERENCES=(
 # not compare; the other direction (Check holds, `_check` fails) is a difference.
 KNOWN_SET_DIFFERENCES=(
    "root-eof-after-set@@reread@@x_io_value@@^line [0-9]+: r\\.root_eof = [01] / r\\.root_eof = [01]  \\[set [a-z_0-9]+ = -?[0-9]+\\]\$@@an instance of the root with _io.eof: the dump of the value that was set was taken over the input, the dump of what was written over the shorter output, which ends where the value ends (the same as root-eof-after-cut of --write)"
+   "cut-unused-rest-set@@py-bytes@@x_cut_nested@@^offset [0-9]+: Ada [0-9a-f]{2}, Python 00  \\[set [a-z_0-9.]+ = -?[0-9]+\\]\$@@a type cut from bytes at a terminator that does not read all of the cut keeps the rest of the cut in Ada and writes zeros in the Python target, as with cut-unused-rest of --write; the field that was set is not in the cut"
+   "window-beyond-target@@write@@buffered_struct@@^Check holds and Write fails: WRITEFAIL CAPACITY_EXCEEDED\$@@a field with the size of a type of fixed length is only checked to be large enough for the type, so the size can be larger than the room that the harness gives the written bytes (twice the input and 16): Write fails for lack of room, which is its documented result"
 )
 
 KNOWN_WRITE_DIFFERENCES=(
@@ -809,7 +813,9 @@ def process_set(n, files, d):
             k = key[len(f) + 1:]
             for l in ls:
                 if l.startswith("FIELD "):
-                    c["field"], c["ftype"] = l[6:].split(" ")
+                    parts = l[6:].split(" ")
+                    c["field"], c["ftype"] = parts[0], parts[1]
+                    c["derived"] = [d for d in (parts[2] if len(parts) > 2 else "").split(",") if d]
                 elif l.startswith("VALUE "):
                     c["value"] = l[6:]
                 elif l.startswith("RESULT "):
@@ -1458,6 +1464,13 @@ if set_mode:
                         res["input"] = ("skip", "a dump fails")
                     else:
                         def keep(ls):
+                            # a field below the top level is a path `a.b`: the lines of the value that was set are left out,
+                            # not the whole member `a`
+                            if "." in c["field"]:
+                                below = re.compile(r"r\." + re.escape(c["field"]) + r"(?![A-Za-z0-9_])")
+                                # and the lines of the instances of the values on the way down, which read what was set
+                                dv = [re.compile(r"r\." + re.escape(d) + r"(?![A-Za-z0-9_])") for d in c.get("derived", [])]
+                                return sorted(l for l in ls if member_of(l) in seqf and not below.match(l) and not any(p.match(l) for p in dv))
                             return sorted(l for l in ls if member_of(l) in seqf and member_of(l) != c["field"])
                         res["input"] = ("ok", "") if keep(a_seq[1]) == keep(rd[1]) else ("diff", first_diff_lines(keep(a_seq[1]), keep(rd[1])) + f"  [set {c['field']} = {c['value']}]")
                     pd = sr["pyd"].get(c["written"])

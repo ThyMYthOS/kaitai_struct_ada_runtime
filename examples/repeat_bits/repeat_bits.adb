@@ -113,6 +113,11 @@ is
       Element := Result;
    end Get_Flags;
 
+   procedure Set_Tail (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+   begin
+      This.Tail := Item;
+   end Set_Tail;
+
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

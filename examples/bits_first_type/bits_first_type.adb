@@ -45,6 +45,11 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Flags (This : in out T; Item : Flags_Type_Type.T) is
+      begin
+         This.Flags := Item;
+      end Set_Flags;
+
       procedure Set_Level (This : in out T; Item : Kaitai.Types.U64) is
       begin
          This.Level := Item;
@@ -70,6 +75,11 @@ is
       Kaitai.Streams.Read_U1 (Buffer, S, This.Tail);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Set_Head (This : in out T; Item : Header_Type.T) is
+   begin
+      This.Head := Item;
+   end Set_Head;
 
    procedure Set_Tail (This : in out T; Item : Kaitai.Types.U8) is
    begin

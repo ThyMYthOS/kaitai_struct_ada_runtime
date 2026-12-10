@@ -38,6 +38,11 @@ is
       This.A := Item;
    end Set_A;
 
+   procedure Set_C (This : in out T; Item : Child_Type.T) is
+   begin
+      This.C := Item;
+   end Set_C;
+
    procedure Set_D (This : in out T; Item : Kaitai.Types.U8) is
    begin
       This.D := Item;

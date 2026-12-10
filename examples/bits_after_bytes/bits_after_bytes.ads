@@ -158,8 +158,9 @@ is
       --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
-      --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
-      --  restricted by the description, so it holds wherever Valid holds.
+      --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+      --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the
+      --  Check of the values nested in it.
       --
       --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
       --  requires it, and so does everything that relies on a value reading back as it was set.
@@ -198,6 +199,22 @@ is
       --  Field `size`, an unsigned integer of 1 byte
       function Size (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
+
+      --  Sets field `flags`, a `flags_type`, to a value of its type. The other fields keep their values. Item is valid;
+      --  it is taken as it is. `Check` says whether the value that was put in is one that Parse could give with the
+      --  other fields as they are (its own `Check` and what the other fields say of it).
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Flags (This : in out T; Item : Flags_Type_Type.T)
+      with
+        Inline,
+        Pre  => Valid (This) and then Flags_Type_Type.Valid (Item),
+        Post =>
+          Valid (This)
+          and then Flags_Type_Type."=" (Flags (This), Item)
+          and then Level (This) = Level (This'Old)
+          and then Size (This) = Size (This'Old);
 
       --  Sets field `level`, a bit field of 4 bits. The other fields keep their values.
       --
@@ -259,10 +276,10 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags) and then Flags_Type_Type.Check (This.Flags));
+      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags));
 
       function Check (This : T) return Boolean
-      is (Valid (This));
+      is (Valid (This) and then Flags_Type_Type.Check (This.Flags));
 
       function Flags (This : T) return Flags_Type_Type.T
       is (This.Flags);
@@ -282,8 +299,9 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
-   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
-   --  restricted by the description, so it holds wherever Valid holds.
+   --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+   --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the Check
+   --  of the values nested in it.
    --
    --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
    --  requires it, and so does everything that relies on a value reading back as it was set.
@@ -335,6 +353,22 @@ is
        and then Header_Type."=" (Head (This), Head (This'Old))
        and then Tail (This) = Tail (This'Old);
 
+   --  Sets field `head`, a `header`, to a value of its type. The other fields keep their values. Item is valid; it is
+   --  taken as it is. `Check` says whether the value that was put in is one that Parse could give with the other fields
+   --  as they are (its own `Check` and what the other fields say of it).
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_Head (This : in out T; Item : Header_Type.T)
+   with
+     Inline,
+     Pre  => Valid (This) and then Header_Type.Valid (Item),
+     Post =>
+       Valid (This)
+       and then Header_Type."=" (Head (This), Item)
+       and then Tag (This) = Tag (This'Old)
+       and then Tail (This) = Tail (This'Old);
+
    --  Sets field `tail`, an unsigned integer of 1 byte. The other fields keep their values.
    --
    --  @param This The value to change. It must be valid; it still is afterwards
@@ -381,10 +415,10 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Header_Type.Valid (This.Head) and then Header_Type.Check (This.Head));
+   is (This.Is_Valid and then Header_Type.Valid (This.Head));
 
    function Check (This : T) return Boolean
-   is (Valid (This));
+   is (Valid (This) and then Header_Type.Check (This.Head));
 
    function Tag (This : T) return Kaitai.Types.U8
    is (This.Tag);

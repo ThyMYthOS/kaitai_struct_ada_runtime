@@ -130,8 +130,9 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
-   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
-   --  restricted by the description, so it holds wherever Valid holds.
+   --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+   --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the Check
+   --  of the values nested in it.
    --
    --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
    --  requires it, and so does everything that relies on a value reading back as it was set.
@@ -187,6 +188,22 @@ is
        and then Child_Type."=" (C (This), C (This'Old))
        and then D (This) = D (This'Old);
 
+   --  Sets field `c`, a `child`, to a value of its type. The other fields keep their values. Item is valid; it is taken
+   --  as it is. `Check` says whether the value that was put in is one that Parse could give with the other fields as
+   --  they are (its own `Check` and what the other fields say of it).
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_C (This : in out T; Item : Child_Type.T)
+   with
+     Inline,
+     Pre  => Valid (This) and then Child_Type.Valid (Item),
+     Post =>
+       Valid (This)
+       and then Child_Type."=" (C (This), Item)
+       and then A (This) = A (This'Old)
+       and then D (This) = D (This'Old);
+
    --  Sets field `d`, an unsigned integer of 1 byte. The other fields keep their values.
    --
    --  @param This The value to change. It must be valid; it still is afterwards
@@ -233,10 +250,10 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Child_Type.Valid (This.C) and then Child_Type.Check (This.C));
+   is (This.Is_Valid and then Child_Type.Valid (This.C));
 
    function Check (This : T) return Boolean
-   is (Valid (This));
+   is (Valid (This) and then Child_Type.Check (This.C));
 
    function A (This : T) return Kaitai.Types.U64
    is (This.A);

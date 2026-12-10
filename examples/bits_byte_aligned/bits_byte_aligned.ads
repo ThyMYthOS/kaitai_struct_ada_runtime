@@ -138,8 +138,9 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
-   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
-   --  restricted by the description, so it holds wherever Valid holds.
+   --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+   --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the Check
+   --  of the values nested in it.
    --
    --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
    --  requires it, and so does everything that relies on a value reading back as it was set.
@@ -496,13 +497,13 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Foo_Type.Valid (This.Byte_3) and then Foo_Type.Check (This.Byte_3));
+   is (This.Is_Valid and then Foo_Type.Valid (This.Byte_3));
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Types.Within (This.Byte_2, Buffer) and then Kaitai.Types.Within (This.Bytes_Term, Buffer));
 
    function Check (This : T) return Boolean
-   is (Valid (This));
+   is (Valid (This) and then Foo_Type.Check (This.Byte_3));
 
    function One (This : T) return Kaitai.Types.U64
    is (This.One);

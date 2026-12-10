@@ -427,8 +427,9 @@ is
       --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
 
-      --  True if This is a value that Parse could have given: Valid holds, and the `valid` of every field that has a
-      --  setter holds.
+      --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+      --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the
+      --  Check of the values nested in it.
       --
       --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
       --  requires it, and so does everything that relies on a value reading back as it was set.

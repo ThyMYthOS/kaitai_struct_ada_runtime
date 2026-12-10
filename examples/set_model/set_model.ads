@@ -68,6 +68,117 @@ is
          when Mode_Idle => 1,
          when Mode_Run  => 2);
 
+   --  The type `limits` of the description (`set_model::limits`)
+   --
+   --  A value of another type, changed by its own setters and put back as a whole.
+   package Limits_Type is
+
+      --  A parsed `set_model::limits`. A variable that Parse has not filled is not valid (see Valid). It has no
+      --  pointers and can be copied and kept freely.
+      type T is private;
+
+      --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
+      function Valid (This : T) return Boolean;
+
+      --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+      --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the
+      --  Check of the values nested in it.
+      --
+      --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+      --  requires it, and so does everything that relies on a value reading back as it was set.
+      function Check (This : T) return Boolean;
+
+      --  Parses one `set_model::limits` at the position of S and leaves S behind it.
+      --
+      --  It does not raise an exception. If the data are not accepted (for example they end too early, or a fixed
+      --  content or a `valid` of the description does not hold), S has failed afterwards, Kaitai.Streams.Status (S) is
+      --  the reason and This is not valid. If S had failed before the call, nothing is read and This is not valid.
+      --
+      --  @param This The result. Valid if and only if S has not failed
+      --  @param Buffer The data. S must be a stream on it (Kaitai.Streams.Is_Valid (S, Buffer))
+      --  @param S Where to read. Afterwards it is at the position behind the value, or it has failed
+      procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream)
+      with
+        Pre  => Kaitai.Streams.Is_Valid (S, Buffer),
+        Post =>
+          Kaitai.Streams.Is_Valid (S, Buffer)
+          and then Kaitai.Streams.Advanced (S'Old, S)
+          and then Valid (This) = Kaitai.Streams.OK (S)
+          and then (if Valid (This) then Check (This));
+
+      --  Field `lo`, an unsigned integer of 1 byte
+      function Lo (This : T) return Kaitai.Types.U8
+      with Pre => Valid (This);
+
+      --  Field `hi`, an unsigned integer of 1 byte
+      function Hi (This : T) return Kaitai.Types.U8
+      with Pre => Valid (This);
+
+      --  Sets field `lo`, an unsigned integer of 1 byte. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Lo (This : in out T; Item : Kaitai.Types.U8)
+      with
+        Inline,
+        Pre  => Valid (This),
+        Post => Valid (This) and then Lo (This) = Item and then Hi (This) = Hi (This'Old);
+
+      --  Sets field `hi`, an unsigned integer of 1 byte. The other fields keep their values. `Check` says whether the
+      --  new value is one that the description accepts (`valid`).
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Hi (This : in out T; Item : Kaitai.Types.U8)
+      with
+        Inline,
+        Pre  => Valid (This),
+        Post => Valid (This) and then Hi (This) = Item and then Lo (This) = Lo (This'Old);
+
+      --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
+      --
+      --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression
+      --  of a size is not defined, or the buffer is no longer what was parsed), W has failed afterwards,
+      --  Kaitai.Writers.Status (W) is the reason (Capacity_Exceeded for lack of room) and Target may hold some of the
+      --  bytes. If W had failed before the call, nothing is written. Kaitai.Writers.Written (W) is the part of Target
+      --  that holds what has been written through W.
+      --
+      --  Parsing what was written gives the same value again, with the same fields and slices of the same contents. The
+      --  output is the input again, except for what a parsed value does not keep: bytes that no field uses and skipped
+      --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
+      --  the padding byte.
+      --
+      --  @param This The value to write. It must be valid and satisfy Check
+      --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
+      --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
+      --  written, or it has failed
+      procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
+      with
+        Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
+        Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   private
+
+      type T is record
+         Is_Valid : Boolean := False;
+         Lo       : Kaitai.Types.U8 := 0;
+         Hi       : Kaitai.Types.U8 := 0;
+      end record;
+
+      function Valid (This : T) return Boolean
+      is (This.Is_Valid);
+
+      function Check (This : T) return Boolean
+      is (Valid (This) and then (Kaitai.Types.S64 (This.Hi) <= 100));
+
+      function Lo (This : T) return Kaitai.Types.U8
+      is (This.Lo);
+
+      function Hi (This : T) return Kaitai.Types.U8
+      is (This.Hi);
+
+   end Limits_Type;
+
    --  A parsed `set_model`. A variable that Parse has not filled is not valid (see Valid). It has no pointers and can
    --  be copied and kept freely; it refers to the buffer it was parsed from, which must not change while it is used.
    type T is private;
@@ -75,8 +186,9 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
-   --  True if This is a value that Parse could have given: Valid holds, and the `valid` of every field that has a
-   --  setter holds.
+   --  True if This is a value that Parse could have given: Valid holds, and everything that Check states holds: the
+   --  `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the Check
+   --  of the values nested in it.
    --
    --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
    --  requires it, and so does everything that relies on a value reading back as it was set.
@@ -151,6 +263,10 @@ is
    function Name (This : T) return Kaitai.Types.Slice
    with Pre => Valid (This);
 
+   --  Field `lim`, a `limits`
+   function Lim (This : T) return Limits_Type.T
+   with Pre => Valid (This), Post => Limits_Type.Valid (Lim'Result);
+
    --  Sets field `version`, an unsigned integer of 1 byte. The other fields keep their values. `Check` says whether the
    --  new value is one that the description accepts (`valid`).
    --
@@ -172,7 +288,8 @@ is
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `mode` to the integer that is in the data. It need not be the number of a label of the enumeration.
    --  The other fields keep their values. `Check` says whether the new value is one that the description accepts
@@ -196,7 +313,8 @@ is
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `mode` to a label of Mode_Enum. The other fields keep their values. `Check` says whether the new value
    --  is one that the description accepts (`valid`).
@@ -223,7 +341,8 @@ is
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `has_note`, an unsigned integer of 1 byte. The other fields keep their values.
    --
@@ -245,7 +364,8 @@ is
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `note`, an unsigned integer of 2 bytes, little endian. The other fields keep their values. Requires
    --  that it is there (Has_Note).
@@ -267,7 +387,8 @@ is
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `low`, a bit field of 4 bits. The other fields keep their values.
    --
@@ -289,7 +410,8 @@ is
        and then (if Has_Note (This) then Note (This) = Note (This'Old))
        and then High (This) = High (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `high`, a bit field of 4 bits. The other fields keep their values.
    --
@@ -311,7 +433,8 @@ is
        and then (if Has_Note (This) then Note (This) = Note (This'Old))
        and then Low (This) = Low (This'Old)
        and then Offset (This) = Offset (This'Old)
-       and then Kaitai.Types."=" (Name (This), Name (This'Old));
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
 
    --  Sets field `offset`, a signed integer of 2 bytes, little endian. The other fields keep their values.
    --
@@ -333,6 +456,32 @@ is
        and then (if Has_Note (This) then Note (This) = Note (This'Old))
        and then Low (This) = Low (This'Old)
        and then High (This) = High (This'Old)
+       and then Kaitai.Types."=" (Name (This), Name (This'Old))
+       and then Limits_Type."=" (Lim (This), Lim (This'Old));
+
+   --  Sets field `lim`, a `limits`, to a value of its type. The other fields keep their values. Item is valid; it is
+   --  taken as it is. `Check` says whether the value that was put in is one that Parse could give with the other fields
+   --  as they are (its own `Check` and what the other fields say of it).
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Lim (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Limits_Type.T)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Limits_Type.Valid (Item),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Limits_Type."=" (Lim (This), Item)
+       and then Version (This) = Version (This'Old)
+       and then Mode_Value (This) = Mode_Value (This'Old)
+       and then Has_Note_Field (This) = Has_Note_Field (This'Old)
+       and then Has_Note (This) = Has_Note (This'Old)
+       and then (if Has_Note (This) then Note (This) = Note (This'Old))
+       and then Low (This) = Low (This'Old)
+       and then High (This) = High (This'Old)
+       and then Offset (This) = Offset (This'Old)
        and then Kaitai.Types."=" (Name (This), Name (This'Old));
 
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
@@ -376,16 +525,18 @@ private
       High           : Kaitai.Types.U64 := 0;
       Offset         : Kaitai.Types.S16 := 0;
       Name           : Kaitai.Types.Slice;
+      Lim            : Limits_Type.T;
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid and then Limits_Type.Valid (This.Lim));
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Types.Within (This.Name, Buffer));
 
    function Check (This : T) return Boolean
    is (Valid (This)
+       and then Limits_Type.Check (This.Lim)
        and then Has_Note (This) = (Kaitai.Types.S64 (This.Has_Note_Field) /= 0)
        and then (Kaitai.Types.S64 (This.Version) >= 1 and then Kaitai.Types.S64 (This.Version) <= 3)
        and then (Is_Mode_Enum (Kaitai.Types.S64 (This.Mode))));
@@ -419,5 +570,8 @@ private
 
    function Name (This : T) return Kaitai.Types.Slice
    is (This.Name);
+
+   function Lim (This : T) return Limits_Type.T
+   is (This.Lim);
 
 end Set_Model;

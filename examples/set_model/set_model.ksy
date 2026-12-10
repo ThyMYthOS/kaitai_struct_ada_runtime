@@ -33,6 +33,18 @@ seq:
     type: str
     size: 4
     encoding: ASCII
+  - id: lim
+    type: limits
+types:
+  limits:
+    doc: A value of another type, changed by its own setters and put back as a whole.
+    seq:
+      - id: lo
+        type: u1
+      - id: hi
+        type: u1
+        valid:
+          max: 100
 enums:
   mode:
     1: idle

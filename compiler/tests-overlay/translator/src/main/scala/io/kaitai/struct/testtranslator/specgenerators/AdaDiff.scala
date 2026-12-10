@@ -730,9 +730,50 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     val writeName = writeChild.map(_ + ".Write").getOrElse(topPkg + ".Write")
     val depthArg = if (writeDepth) ", " + topPkg + ".Max_Depth" else ""
     val buf = if (cc.hasBelongs(top)) ", Buffer.all" else ""
-    val infos = cc.setterInfos(top).take(8)
-    val procs = infos.zipWithIndex.flatMap { case (i, k) =>
+    // the fields that are set: the first 8 of the top-level type, and those of the values nested in it, through the
+    // setter of each level (the value is taken with its accessor, changed, and put back), to depth 3, at most 4 fields
+    // of each type and 16 in all
+    type Step = (ClassSpec, cc.SetterInfo)
+    def nestedPaths(cs: ClassSpec, prefix: List[Step], depth: Int): List[List[Step]] =
+      cc.setterInfos(cs).flatMap { i =>
+        i.child match {
+          case Some(c) => if (depth < 3) nestedPaths(c, prefix :+ ((cs, i)), depth + 1) else Nil
+          case None => Nil
+        }
+      } ++ (if (prefix.isEmpty) Nil else cc.setterInfos(cs).filter(_.child.isEmpty).take(4).map(i => prefix :+ ((cs, i))))
+    val direct: List[List[Step]] = cc.setterInfos(top).filter(_.child.isEmpty).take(8).map(i => List((top, i)))
+    val paths: List[List[Step]] = direct ++ nestedPaths(top, Nil, 1).take(16)
+    def bufArg(c: ClassSpec): String = if (cc.hasBelongs(c)) ", Buffer.all" else ""
+    // the Ada expression of the value that the steps reach, starting from the variable `from`
+    def reach(from: String, steps: List[Step]): String =
+      steps.foldLeft(from) { case (acc, (c, i)) => s"${pkgOf(c)}.${i.accessor} ($acc${i.child.map(bufArg).getOrElse("")})" }
+    def hasGuards(steps: List[Step]): List[String] =
+      steps.zipWithIndex.flatMap { case ((c, i), n) => i.hasName.map(h => s"${pkgOf(c)}.$h (${reach("R", steps.take(n))})") }
+    val procs = paths.zipWithIndex.flatMap { case (path, k) =>
+      val i = path.last._2
+      val leafPkg = pkgOf(path.last._1)
       val it = i.itemType
+      val nest = path.dropRight(1)
+      // the value, changed by the setter of its type, is put back by the setter of the type that holds it, from the inside out
+      val vars = nest.indices.map(n => s"Held_${n + 1}").toList
+      val varDecls = nest.zipWithIndex.map { case ((c, si), n) =>
+        val child = si.child.get
+        val from = if (n == 0) "R2" else vars(n - 1)
+        s"${vars(n)} : ${pkgOf(child)}.T := ${pkgOf(c)}.${si.accessor} ($from${bufArg(child)});"
+      }
+      val holder = if (nest.isEmpty) "R2" else vars.last
+      val setCalls = List(s"$leafPkg.${i.proc} ($holder${bufArg(path.last._1)}, V);") ++
+        nest.zipWithIndex.reverse.map { case ((c, si), n) =>
+          val outer = if (n == 0) "R2" else vars(n - 1)
+          s"${pkgOf(c)}.${si.proc} ($outer${bufArg(c)}, ${vars(n)});"
+        }
+      val setStmts = if (nest.isEmpty) setCalls else List("declare") ++ varDecls.map("   " + _) ++ List("begin") ++ setCalls.map("   " + _) ++ List("end;")
+      val fieldName = path.map(st => idStr(st._2.id)).mkString(".")
+      // the instances of the values on the way down read what is set: their lines of the dump are not those of the input
+      val derived = path.indices.drop(1).flatMap { k =>
+        val pre = path.take(k).map(st => idStr(st._2.id)).mkString(".")
+        path(k)._1.instances.keys.toList.map(id => s"$pre.${idStr(id)}")
+      }.mkString(",")
       val isBool = it == "Boolean"
       val shown = if (isBool) "(if V then \"1\" else \"0\")" else s"Im ($it'Image (V))"
       val kind = if (isBool) "bool" else if (i.compareWithPython) "int" else "other"
@@ -742,9 +783,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
         "begin",
         "   Count := Count + 1;",
         "   Ada.Text_IO.Put_Line (\"@@ \" & File & \"#\" & Img (Kaitai.Types.Length (Count)));",
-        s"   Ada.Text_IO.Put_Line (\"FIELD ${idStr(i.id)} $kind\");",
-        s"   Ada.Text_IO.Put_Line (\"VALUE \" & $shown);",
-        s"   $topPkg.${i.proc} (R2$buf, V);",
+        s"   Ada.Text_IO.Put_Line (\"FIELD $fieldName $kind $derived\");",
+        s"   Ada.Text_IO.Put_Line (\"VALUE \" & $shown);") ++ setStmts.map("   " + _) ++ List(
         s"   if not $topPkg.Check (R2) then",
         "      Ada.Text_IO.Put_Line (\"RESULT NOCHECK\");",
         "   else",
@@ -783,10 +823,11 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
         "")
     }
     def lit(i: cc.SetterInfo, n: BigInt): String = s"${i.itemType} ($n)"
-    val calls = infos.zipWithIndex.flatMap { case (i, k) =>
+    val calls = paths.zipWithIndex.flatMap { case (path, k) =>
+      val i = path.last._2
       val it = i.itemType
       val isBool = it == "Boolean"
-      val old = s"$topPkg.${i.accessor} (R)"
+      val old = s"${pkgOf(path.last._1)}.${i.accessor} (${reach("R", path.dropRight(1))})"
       val body: List[String] =
         if (isBool) List(s"Old : constant Boolean := $old;", "begin", s"Do_$k (Old);", s"Do_$k (not Old);")
         else {
@@ -795,7 +836,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
             fixed.map(n => s"Do_$k (${lit(i, n)});") ++
             List(s"if Old < ${lit(i, i.hi)} then Do_$k (Old + 1); end if;", s"if Old > ${lit(i, i.lo)} then Do_$k (Old - 1); end if;")
         }
-      val guard = i.hasName.map(h => s"if $topPkg.$h (R) then").toList
+      val gs = hasGuards(path)
+      val guard = if (gs.isEmpty) Nil else List(s"if ${gs.mkString(" and then ")} then")
       guard ++ List("declare") ++ body.map("   " + _) ++ List("end;") ++ (if (guard.isEmpty) Nil else List("end if;"))
     }
     val all = List(
@@ -1225,9 +1267,17 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
       w("        step = 'fetch'")
       w("        r._fetch_instances()")
       w("        step = 'set'")
-      w("        setattr(r, field, bool(int(value)) if kind == 'bool' else int(value))")
+      w("        obj = r")
+      w("        objs = [r]")
+      w("        names = field.split('.')")
+      w("        for part in names[:-1]:")
+      w("            obj = getattr(obj, part)")
+      w("            objs.append(obj)")
+      w("        setattr(obj, names[-1], bool(int(value)) if kind == 'bool' else int(value))")
       w("        step = 'check'")
-      w("        r._check()")
+      w("        # the target checks each object on its own: the one that was changed and those that hold it")
+      w("        for o in reversed(objs):")
+      w("            o._check()")
       w("        step = 'write'")
       w("        target = Target(bytearray(len(data)))")
       w("        io = KaitaiStream(target)")

@@ -37,6 +37,8 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.U8;
+   use type Kaitai.Types.U32;
    use type Kaitai.Types.U64;
    use type Kaitai.Types.Length;
 
@@ -46,6 +48,13 @@ is
 
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
+
+   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+   --  restricted by the description, so it holds wherever Valid holds.
+   --
+   --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+   --  requires it, and so does everything that relies on a value reading back as it was set.
+   function Check (This : T) return Boolean;
 
    --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from. The
    --  operations below that take a buffer require it, for This or for a position taken from This; give them that same
@@ -73,9 +82,11 @@ is
        Kaitai.Streams.Is_Valid (S, Buffer)
        and then Kaitai.Streams.Advanced (S'Old, S)
        and then Valid (This) = Kaitai.Streams.OK (S)
-       and then Belongs_To (This, Buffer);
+       and then Belongs_To (This, Buffer)
+       and then (if Valid (This) then Check (This));
 
-   --  Field `qty`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has repetition `nibbles`.
+   --  Field `qty`, an unsigned integer of 4 bytes, little endian. It has no setter: it is read by `repeat-expr` of
+   --  `nibbles`, which Check does not state.
    function Qty (This : T) return Kaitai.Types.U32
    with Pre => Valid (This);
 
@@ -134,7 +145,7 @@ is
      (This : T; Buffer : Kaitai.Types.Bytes; Index : Kaitai.Types.Length; Element : out Nibbles_Element)
    with Pre => Valid (This) and then Belongs_To (This, Buffer) and then Index < Nibbles_Count (This);
 
-   --  Field `tail`, an unsigned integer of 1 byte. It has no setter: the type has repetition `nibbles`.
+   --  Field `tail`, an unsigned integer of 1 byte
    function Tail (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
 
@@ -188,6 +199,23 @@ is
    procedure Get_Flags (This : T; Buffer : Kaitai.Types.Bytes; Index : Kaitai.Types.Length; Element : out Boolean)
    with Pre => Valid (This) and then Belongs_To (This, Buffer) and then Index < Flags_Count (This);
 
+   --  Sets field `tail`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Tail (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Tail (This) = Item
+       and then Qty (This) = Qty (This'Old)
+       and then Nibbles_Count (This) = Nibbles_Count (This'Old)
+       and then Flags_Count (This) = Flags_Count (This'Old);
+
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
    --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
@@ -201,7 +229,7 @@ is
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
    --  padding byte.
    --
-   --  @param This The value to write. It must be valid
+   --  @param This The value to write. It must be valid and satisfy Check
    --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
    --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
    --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
@@ -209,7 +237,11 @@ is
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    with
-     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Pre  =>
+       Valid (This)
+       and then Check (This)
+       and then Belongs_To (This, Buffer)
+       and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
@@ -239,6 +271,9 @@ private
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Streams.Is_Valid (This.Nibbles_Io, Buffer) and then Kaitai.Streams.Is_Valid (This.Flags_Io, Buffer));
+
+   function Check (This : T) return Boolean
+   is (Valid (This));
 
    function Qty (This : T) return Kaitai.Types.U32
    is (This.Qty);

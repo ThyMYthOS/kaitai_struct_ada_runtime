@@ -362,8 +362,8 @@ is
        and then Valid (This) = Kaitai.Streams.OK (S)
        and then Belongs_To (This, Buffer);
 
-   --  Field `num_items`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has repetition
-   --  `kinds`.
+   --  Field `num_items`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has `switch-on`
+   --  field `items`.
    function Num_Items (This : T) return Kaitai.Types.U32
    with Pre => Valid (This);
 
@@ -473,12 +473,12 @@ is
      Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Index < Items_Count (This),
      Post => Belongs_To (Element, Buffer);
 
-   --  Field `mode`, an unsigned integer of 1 byte. It has no setter: the type has repetition `kinds`.
+   --  Field `mode`, an unsigned integer of 1 byte. It has no setter: the type has `switch-on` field `items`.
    function Mode (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
 
-   --  Field `num_extras`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has repetition
-   --  `kinds`.
+   --  Field `num_extras`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has `switch-on`
+   --  field `items`.
    function Num_Extras (This : T) return Kaitai.Types.U32
    with Pre => Valid (This);
 

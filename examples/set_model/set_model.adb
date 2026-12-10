@@ -8,6 +8,36 @@ is
 
    Magic_Expected : constant Kaitai.Types.Bytes := (16#53#, 16#4D#);
 
+   package body Limits_Type is
+
+      procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream) is
+      begin
+         Kaitai.Streams.Read_U1 (Buffer, S, This.Lo);
+         Kaitai.Streams.Read_U1 (Buffer, S, This.Hi);
+         if Kaitai.Types.S64 (This.Hi) > 100 then
+            Kaitai.Streams.Fail (S, Kaitai.Types.Validation_Greater_Than);
+         end if;
+         This.Is_Valid := Kaitai.Streams.OK (S);
+      end Parse;
+
+      procedure Set_Lo (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.Lo := Item;
+      end Set_Lo;
+
+      procedure Set_Hi (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.Hi := Item;
+      end Set_Hi;
+
+      procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, This.Lo);
+         Kaitai.Writers.Write_U1 (Target, W, This.Hi);
+      end Write;
+
+   end Limits_Type;
+
    procedure Parse (This : out T; Buffer : Kaitai.Types.Bytes; S : in out Kaitai.Streams.Stream) is
       pragma Assertion_Policy (Ghost => Ignore, Assert => Ignore);
       S_Entry : constant Kaitai.Streams.Stream := S
@@ -35,11 +65,12 @@ is
       Kaitai.Streams.Read_Bits_Int_Be (Buffer, S, 4, This.Low);
       Kaitai.Streams.Read_Bits_Int_Be (Buffer, S, 4, This.High);
       Kaitai.Streams.Read_S2le (Buffer, S, This.Offset);
-      pragma Assert (Kaitai.Streams.Advanced (S_Entry, S));
       Kaitai.Streams.Read_Bytes (S, 4, This.Name);
       if not Kaitai.Strings.Is_Valid (Buffer, This.Name, Kaitai.Strings.US_ASCII) then
          Kaitai.Streams.Fail (S, Kaitai.Types.Illegal_Sequence);
       end if;
+      Limits_Type.Parse (This.Lim, Buffer, S);
+      pragma Assert (Kaitai.Streams.Advanced (S_Entry, S));
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
 
@@ -83,6 +114,11 @@ is
       This.Offset := Item;
    end Set_Offset;
 
+   procedure Set_Lim (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Limits_Type.T) is
+   begin
+      This.Lim := Item;
+   end Set_Lim;
+
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin
@@ -97,6 +133,7 @@ is
       Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, This.High);
       Kaitai.Writers.Write_S2le (Target, W, This.Offset);
       Kaitai.Writers.Write_Bytes (Target, W, Buffer (This.Name.First .. This.Name.Last));
+      Limits_Type.Write (This.Lim, Target, W);
    end Write;
 
 end Set_Model;

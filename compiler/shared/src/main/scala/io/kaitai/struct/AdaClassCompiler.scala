@@ -3635,7 +3635,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
       (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") +
-      (if (hasSetters(cs)) "\n and then (if Valid (This) then Check (This))" else "") + (if (parseLoops(cs)) "," else ";")
+      (if (hasSetters(cs)) "\n and then (if Valid (This) then Check (This)" + w3Consumed(cs).map { n => opTypes += "Length"; s" and then ${KS}Pos (S) = ${KS}Pos (S'Old) + $n" }.getOrElse("") + ")" else "") + (if (parseLoops(cs)) "," else ";")
     if (parseLoops(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
@@ -4893,7 +4893,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       case _ => Nil
     }
     def argsOf(dt: DataType): List[Ast.expr] = dt match {
-      case ut: UserType => passedArgs(ut)
+      case ut: UserType => ut.args.toList // also those for parameters that are values of a type: a copy of the value is passed
       case st: SwitchType => st.cases.values.toList.flatMap(argsOf)
       case _ => Nil
     }
@@ -4936,6 +4936,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     roles.toList
   }
 
+  /** The key of a type in the memos: the compilation can hold several types of one name (the dump program compiles many descriptions) */
+  private def w3Key(cs: ClassSpec): String = System.identityHashCode(cs).toString + ":" + cs.nameAsStr
+
   private val w3ShapeMemo = mutable.Map[String, Option[String]]()
 
   /** True if a type that the fields of the type reach, at any depth, has parse instances: they read the stream by position, so they read any field */
@@ -4961,7 +4964,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   }
 
   /** Why the type gets no setters: what it has that the first version of `Check` does not cover. None: it gets them. */
-  private def w3Shape(cs: ClassSpec): Option[String] = w3ShapeMemo.getOrElseUpdate(cs.nameAsStr, {
+  private def w3Shape(cs: ClassSpec): Option[String] = w3ShapeMemo.getOrElseUpdate(w3Key(cs), {
     val reason: Option[String] =
       if (!config.readWrite) Some("no --read-write")
       else if (cs.meta.isOpaque) Some("opaque type")
@@ -4974,7 +4977,6 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         cs.seq.toList.flatMap { a =>
           if (isContents(a)) None
           else if (AdaTranslator.hasProcess(a.dataType)) Some(s"`process` on `${idRaw(a.id)}`")
-          else if (a.cond.repeat != NoRepeat) Some(s"repetition `${idRaw(a.id)}`")
           else a.dataType match {
             case _: SwitchType => Some(s"`switch-on` field `${idRaw(a.id)}`")
             case ut: UserType if ut.classSpec.exists(c => (c eq cs) || c.meta.isOpaque || isConverted(cs, a)) => Some(s"field `${idRaw(a.id)}` of a type that is late, opaque or the type itself")
@@ -5010,17 +5012,84 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The fields of the type that get a setter */
   private def w3Settable(cs: ClassSpec): List[AttrSpec] =
     if (w3Shape(cs).isDefined) Nil
-    else cs.seq.toList.filter { a => !isContents(a) && w3Kind(a.dataType).isDefined && w3Roles(cs, a).forall(w3Related(cs, _)) }
+    else cs.seq.toList.filter { a => !isContents(a) && a.cond.repeat == NoRepeat && (w3Kind(a.dataType).isDefined || w3NestedChild(cs, a).isDefined) && w3Roles(cs, a).forall(w3Related(cs, _)) }
+
+  /**
+    * The number of bytes that a value of the type writes, if it is the same for every value: the fields are numbers or
+    * bytes and strings of a literal size, or values of such types, none is conditional or repeated, and there are no bit
+    * fields. None otherwise.
+    */
+  private def w3FixedSize(cs: ClassSpec, depth: Int = 0): Option[Int] =
+    if (depth > 8 || cs.instances.values.exists(_.isInstanceOf[ParseInstanceSpec]) || cs.meta.isOpaque) None
+    else {
+      val sizes = cs.seq.toList.map { a =>
+        if (a.cond.repeat != NoRepeat || hasCond(a) || AdaTranslator.hasProcess(a.dataType)) None
+        else
+          a.dataType match {
+            case Int1Type(_) => Some(1)
+            case IntMultiType(_, w, _) => Some(w.width)
+            case FloatMultiType(w, _) => Some(w.width)
+            case et: EnumType => et.basedOn match {
+              case Int1Type(_) => Some(1)
+              case IntMultiType(_, w, _) => Some(w.width)
+              case _ => None
+            }
+            case BytesLimitType(Ast.expr.IntNum(n), None, false, None, None) if n.isValidInt && n >= 0 => Some(n.toInt)
+            case StrFromBytesType(BytesLimitType(Ast.expr.IntNum(n), None, false, None, None), _, _) if n.isValidInt && n >= 0 => Some(n.toInt)
+            case ut: UserTypeInstream if ut.args.isEmpty => ut.classSpec.flatMap(c => w3FixedSize(c, depth + 1))
+            case _ => None
+          }
+      }
+      if (sizes.forall(_.isDefined)) Some(sizes.flatten.sum) else None
+    }
+
+  /**
+    * The number of bytes that `Parse` of the type consumes, for a type that is cut from bytes of a plain size by another
+    * type: its `Check` says that the cut is large enough, and `Parse` of the other type can show it only if the type says
+    * how much it reads.
+    */
+  private def w3Consumed(cs: ClassSpec): Option[Int] =
+    if (!config.readWrite) None
+    else
+      w3FixedSize(cs).filter { _ =>
+        allClasses.exists(_.seq.exists(a => a.cond.repeat == NoRepeat && (a.dataType match {
+          case ut: UserTypeFromBytes => ut.classSpec.exists(_ eq cs) && (ut.bytes match { case BytesLimitType(_, None, false, None, None) => true; case _ => false })
+          case _ => false
+        })))
+      }
+
+  /**
+    * The child type of a field that holds a value of a type of the description that gets setters, if the field can be
+    * replaced as a whole (`Set_X (This, Item)`): one value of the type, with no arguments, which is read directly or cut
+    * out with a plain size (then the type must write the same number of bytes whatever it holds, since the bytes that it
+    * leaves in the cut are not kept).
+    */
+  private def w3NestedChild(cs: ClassSpec, a: AttrSpec): Option[ClassSpec] =
+    if (!config.readWrite || a.cond.repeat != NoRepeat) None
+    else
+      a.dataType match {
+        case ut: UserType =>
+          val ok = passedArgs(ut).isEmpty && (ut match {
+            case u: UserTypeFromBytes => u.process.isEmpty && (u.bytes match {
+              case BytesLimitType(_, None, false, None, None) => ut.classSpec.exists(c => w3FixedSize(c).isDefined)
+              case _ => false
+            })
+            case _ => true
+          })
+          ut.classSpec.filter(c => ok && !(c eq cs) && !c.meta.isOpaque && !foreignTypes.contains(c.nameAsStr) && keptParams(c).isEmpty && hasSetters(c))
+        case _ => None
+      }
 
   /** A role that `Check` states: the `if` of a field, as a relation of the flag that `Parse` kept to the condition */
   private def w3Related(cs: ClassSpec, role: String): Boolean = {
     def of(re: String, term: AttrSpec => Option[String]) =
       re.r.findFirstMatchIn(role).map(m => cs.seq.exists(b => idRaw(b.id) == m.group(1) && term(b).isDefined))
-    of("""`if` of `(.*)`""", b => w3IfTerm(cs, b)).orElse(of("""`size` of `(.*)`""", b => w3SizeTerm(cs, b))).getOrElse(false)
+    of("""`if` of `(.*)`""", b => w3IfTerm(cs, b)).orElse(of("""`size` of `(.*)`""", b => w3SizeTerm(cs, b)))
+      .orElse(of("""`valid` of `(.*)`""", b => if (w3Kind(b.dataType).isDefined) w3ValidTerm(cs, b, w3Rc(cs)) else None)).getOrElse(false)
   }
 
-  /** Translates an expression of the description for `Check`: its code, or None if `Check` cannot state it */
-  private def w3Translate(e: Ast.expr): Option[String] =
+  /** Translates an expression of the description for `Check`: the conditions under which it is defined and its code, or None if `Check` cannot state it. The conditions are put in front of a term as `guards and then term` */
+  private def w3TranslateG(cs: ClassSpec, e: Ast.expr): Option[(List[String], String)] =
     if (exprHasFloat(e)) None
     else
       try {
@@ -5031,57 +5100,66 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         tr.iterator = None
         tr.iteratorTyped = false
         tr.finiteKnown = Set()
-        val t = tr.translate(e)
-        if (t.usesBuffer || (t.code :: t.guards).exists(_.contains("Buffer")) || t.guards.nonEmpty) None else Some(t.code)
-      } catch { case _: AdaUnsupported => None }
+        val t = withNow(cs)(tr.translate(e))
+        if (t.usesBuffer || (t.code :: t.guards).exists(_.contains("Buffer"))) None else Some((t.guards, t.code))
+      } catch { case _: AdaUnsupported | _: io.kaitai.struct.precompile.FieldNotFoundError => None }
+
+  private def w3Guarded(guards: List[String], term: String): String = if (guards.isEmpty) term else s"(${conjoin(guards)} and then $term)"
 
   private val w3SizeMemo = mutable.Map[String, Option[String]]()
 
   /** The term of `Check` for the `size` of bytes or a string: the slice that `Parse` kept has the size that the expression gives now */
-  private def w3SizeTerm(cs: ClassSpec, b: AttrSpec): Option[String] = w3SizeMemo.getOrElseUpdate(cs.nameAsStr + "." + idRaw(b.id), {
+  private def w3SizeTerm(cs: ClassSpec, b: AttrSpec): Option[String] = w3SizeMemo.getOrElseUpdate(w3Key(cs) + "." + idRaw(b.id), {
     def plain(dt: DataType): Option[Ast.expr] = dt match {
       case BytesLimitType(size, None, _, None, None) => Some(size)
       case StrFromBytesType(bt, _, _) => plain(bt)
       case _ => None
     }
+    // a value of a type of the description in a cut of a plain size is written into a window of that size, and the bytes that
+    // it leaves are zeros: the window must have room for what the type writes, which is the same for every value
+    def windowOf(dt: DataType): Option[(Ast.expr, Int)] = dt match {
+      case ut: UserTypeFromBytes if ut.process.isEmpty && passedArgs(ut).isEmpty => ut.bytes match {
+        case BytesLimitType(size, None, false, None, None) => ut.classSpec.flatMap(c => w3FixedSize(c)).map(n => (size, n))
+        case _ => None
+      }
+      case _ => None
+    }
     if (b.cond.repeat != NoRepeat) None
     else
-      plain(b.dataType).flatMap(w3Translate).map { code =>
-        val t = s"${KT}S64 (${KT}Size (This.${this.plain(idRaw(b.id))})) = $code"
+      windowOf(b.dataType).map { case (size, n) =>
+        w3TranslateG(cs, size).map { case (gs, code) =>
+          val t = w3Guarded(gs, s"$code >= $n")
+          if (hasCond(b)) s"(if ${hasNm(base(idRaw(b.id)))} (This) then $t)" else t
+        }
+      }.getOrElse(plain(b.dataType).flatMap(w3TranslateG(cs, _)).map { case (gs, code) =>
+        val t = w3Guarded(gs, s"${KT}S64 (${KT}Size (This.${this.plain(idRaw(b.id))})) = $code")
         if (hasCond(b)) s"(if ${hasNm(base(idRaw(b.id)))} (This) then $t)" else t
-      }
+      })
   })
 
   private val w3IfMemo = mutable.Map[String, Option[String]]()
 
   /** The term of `Check` for the `if` of a field: the flag that `Parse` kept is what the condition says now */
-  private def w3IfTerm(cs: ClassSpec, b: AttrSpec): Option[String] = w3IfMemo.getOrElseUpdate(cs.nameAsStr + "." + idRaw(b.id), {
-    b.cond.ifExpr.flatMap { e =>
-      if (exprHasFloat(e)) None
-      else
-        try {
-          tr.buffer = Some("Buffer")
-          tr.io = Some("S")
-          tr.thisName = "This"
-          tr.knownValid = Set()
-          tr.iterator = None
-          tr.iteratorTyped = false
-          tr.finiteKnown = Set()
-          val t = tr.translate(e)
-          if (t.usesBuffer || (t.code :: t.guards).exists(_.contains("Buffer")) || t.guards.nonEmpty) None
-          else Some(s"${hasNm(base(idRaw(b.id)))} (This) = (${t.code})")
-        } catch { case _: AdaUnsupported => None }
+  private def w3IfTerm(cs: ClassSpec, b: AttrSpec): Option[String] = w3IfMemo.getOrElseUpdate(w3Key(cs) + "." + idRaw(b.id), {
+    b.cond.ifExpr.filter(_ => b.cond.repeat == NoRepeat).flatMap { e =>
+      w3TranslateG(cs, e).map { case (gs, code) => w3Guarded(gs, s"${hasNm(base(idRaw(b.id)))} (This) = ($code)") }
     }
   })
 
   private val hasSettersMemo = mutable.Map[String, Boolean]()
-  private def hasSetters(cs: ClassSpec): Boolean = config.readWrite && hasSettersMemo.getOrElseUpdate(cs.nameAsStr, w3SettableOf(cs).nonEmpty)
+  private def hasSetters(cs: ClassSpec): Boolean = config.readWrite && (hasSettersMemo.get(w3Key(cs)) match {
+    case Some(v) => v
+    case None =>
+      val v = w3SettableOf(cs).nonEmpty
+      hasSettersMemo(w3Key(cs)) = v
+      v
+  })
 
   /**
     * The test of the `valid` of a field as a Boolean expression of `This`, true where `Parse` accepts the value. None if
     * `Check` cannot say it: the expression reads bytes, has a float, or is not one that the translator can state here.
     */
-  private def w3ValidTerm(cs: ClassSpec, a: AttrSpec, rc: RC): Option[String] =
+  private def w3ValidTerm(cs: ClassSpec, a: AttrSpec, rc: RC): Option[String] = withNow(cs) {
     a.valid.flatMap { v =>
       val dt = a.dataType
       val target = s"This.${plain(idRaw(a.id))}"
@@ -5120,6 +5198,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case ValidationExpr(e) => pass(e)
       }
     }
+  }
 
   /** The context for the translation of an expression of `Check` */
   private def w3Rc(cs: ClassSpec): RC = RC("S", "", new Scope, cs.path)
@@ -5137,16 +5216,18 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * is signed, the numbers of the labels of the enumeration and whether it is there only under a condition.
     */
   case class SetterInfo(field: String, proc: String, accessor: String, itemType: String, hasName: Option[String],
-                        lo: BigInt, hi: BigInt, enumNumbers: List[BigInt], compareWithPython: Boolean, id: Identifier)
+                        lo: BigInt, hi: BigInt, enumNumbers: List[BigInt], compareWithPython: Boolean, id: Identifier,
+                        child: Option[ClassSpec] = None)
 
   /** The setters of the type (`Set_X` of the integer form), in the order of the description; none without `--read-write` */
   def setterInfos(cs: ClassSpec): List[SetterInfo] =
     if (!hasSetters(cs)) Nil
-    else w3SettableOf(cs).map { a =>
+    else withNow(cs)(w3SettableOf(cs).map { a =>
       val bs = base(idRaw(a.id))
       val dt = a.dataType
       val stored = storedType(dt, a.path)._1
-      val name = stored.stripPrefix(KT)
+      val nested = w3NestedChild(cs, a)
+      val name = if (nested.isDefined) "U8" else stored.stripPrefix(KT)
       val (lo, hi) =
         if (stored == "Boolean") (BigInt(0), BigInt(1))
         else {
@@ -5157,6 +5238,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         }
       val has = if (hasCond(a)) Some(hasNm(bs)) else None
       dt match {
+        case _ if nested.isDefined =>
+          SetterInfo(idRaw(a.id), s"Set_$bs", plain(idRaw(a.id)), stored, has, 0, 0, Nil, false, a.id, nested)
         case et: EnumType =>
           SetterInfo(idRaw(a.id), s"Set_${bs}_Value", s"${bs}_Value", stored, has, lo, hi, et.enumSpec.get.map.keys.toList.sorted, false, a.id)
         case _: FloatMultiType =>
@@ -5164,7 +5247,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case _ =>
           SetterInfo(idRaw(a.id), s"Set_$bs", plain(idRaw(a.id)), stored, has, lo, hi, Nil, true, a.id)
       }
-    }
+    })
 
   /** For every stored member of the type, the key (the name in the description) and the term that says it is as it was */
   private def w3Frame(cs: ClassSpec): List[(String, String)] = {
@@ -5183,11 +5266,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         val nm = plain(idRaw(a.id))
         val bs = base(idRaw(a.id))
         a.dataType match {
-          case _: IntType | _: EnumType | _: FloatMultiType =>
+          case _: IntType | _: EnumType | _: FloatMultiType if a.cond.repeat == NoRepeat =>
             opTypes += storedType(a.dataType, a.path)._1.stripPrefix(KT)
           case _ =>
         }
         val same = a.dataType match {
+          // a repetition: its count is stated, its elements are not (they are read from the buffer by the cursor that is kept)
+          case _ if a.cond.repeat != NoRepeat => opTypes += "Length"; s"${bs}_Count (This) = ${bs}_Count (This'Old)"
           case _: EnumType => s"${bs}_Value (This) = ${bs}_Value (This'Old)"
           case _: FloatMultiType => s"${bs}_Bits (This) = ${bs}_Bits (This'Old)"
           case _: BytesType | _: StrType => s"""${KT}"=" ($nm (This), $nm (This'Old))"""
@@ -5212,6 +5297,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     cs.seq.foreach { b =>
       if (b.cond.ifExpr.exists(e => sets.exists(a => namesField(cs, List(e), a)))) w3IfTerm(cs, b).foreach(t => o.checkTerms += t)
       if (sets.exists(a => w3Roles(cs, a).exists(_ == s"`size` of `${idRaw(b.id)}`"))) w3SizeTerm(cs, b).foreach { t => opTypes += "S64"; o.checkTerms += t }
+      // the `valid` of a field that has no setter of its own, which reads a field that has one
+      if (!setNames.contains(b.id) && w3Kind(b.dataType).isDefined && sets.exists(a => w3Roles(cs, a).exists(_ == s"`valid` of `${idRaw(b.id)}`")))
+        w3ValidTerm(cs, b, rc).foreach(t => o.checkTerms += validWrap(b, s"($t)"))
     }
     val bufDecl = if (belongsOk) s"Buffer : ${KT}Bytes; " else ""
     val belongs = if (belongsOk) " and then Belongs_To (This, Buffer)" else ""
@@ -5221,7 +5309,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       val k = idRaw(a.id)
       val dt = a.dataType
       val stored = storedType(dt, a.path)._1
-      if (stored != "Boolean") opTypes += stored.stripPrefix(KT)
+      val child = w3NestedChild(cs, a)
+      if (stored != "Boolean" && child.isEmpty) opTypes += stored.stripPrefix(KT)
       val pre = s"Valid (This)$belongs" + (if (hasCond(a)) s" and then ${hasNm(bs)} (This)" else "")
       val others = frame.filter(_._1 != k).map(_._2)
       val bits = narrowBits(dt)
@@ -5246,6 +5335,25 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       }
       val d = a.valid.map(_ => "`Check` says whether the new value is one that the description accepts (`valid`)").toList
       dt match {
+        case ut: UserType if child.isDefined =>
+          val c = child.get
+          val pkg = userPkg(ut)
+          val cBelongs = hasBelongs(c)
+          val itemPre = s" and then $pkg.Valid (Item)" + (if (cBelongs) s" and then $pkg.Belongs_To (Item, Buffer)" else "")
+          emit(s"Set_$bs", stored, nm, "Item", itemPre, s"""$pkg."=" ($nm (This), Item)""",
+            describe(List(s"Sets field ${q(k)}, ${whatIs(dt)}, to a value of its type"),
+              DocSpec.EMPTY,
+              List("The other fields keep their values",
+                "Item is valid; it is taken as it is" + (if (cBelongs) " and must refer to Buffer" else ""),
+                "`Check` says whether the value that was put in is one that Parse could give with the other fields as they are (its own `Check` and what the other fields say of it)") ++ there))
+          if (cBelongs) {
+            val pre2 = s"Valid (This) and then Belongs_To (This, Buffer)" + (if (hasCond(a)) s" and then ${hasNm(bs)} (This)" else "")
+            accessor(o, nm, stored, pre2, Some(s"$pkg.Valid ($nm'Result) and then $pkg.Belongs_To ($nm'Result, Buffer)"), s"This.$nm",
+              params = s"This : T; Buffer : ${KT}Bytes",
+              comment = describe(List(s"Field ${q(k)}, ${whatIs(dt)}, as it is in This and that refers to Buffer"), DocSpec.EMPTY,
+                List("The value to change it with the setters of its type and to put back with the setter of this field",
+                  "Buffer is the buffer that This was parsed from")))
+          }
         case et: EnumType =>
           val spec = et.enumSpec.get
           val tyName = enumTypeName(spec)
@@ -5283,7 +5391,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   private def w3CheckDoc(cs: ClassSpec, o: Out): List[String] = {
     val what =
       if (o.checkTerms.isEmpty) "nothing that a setter can change is restricted by the description, so it holds wherever Valid holds"
-      else "the `valid` of every field that has a setter holds"
+      else "everything that Check states holds: the `valid` of the fields that have a setter, the relations of the fields that read them (`if`, `size`) and the Check of the values nested in it"
     render(List(
       P(s"True if This is a value that Parse could have given: Valid holds, and $what."),
       Gap,
@@ -6304,7 +6412,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           List(s"The description does not define this type; $pkg.Parse reads it, and the package $pkg is written by hand") else Nil
         accessor(o, nm, stored, pre, Some(s"$pkg.Valid ($nm'Result)"), s"This.$nm",
           comment = describe(List(s"Field ${q(k)}, ${whatIs(dt)}"), a.doc, opaque ++ there))
-        o.valid += validWrap(a, s"$pkg.Valid (This.$nm)" + (if (hasSetters(ut.classSpec.get)) s" and then $pkg.Check (This.$nm)" else ""))
+        // a type that has setters of its own states the Check of the value in its Check, so that a value that fails it can be put in
+        val childChecked = hasSetters(ut.classSpec.get)
+        o.valid += validWrap(a, s"$pkg.Valid (This.$nm)" + (if (childChecked && !hasSetters(cs)) s" and then $pkg.Check (This.$nm)" else ""))
+        if (childChecked && hasSetters(cs)) o.checkTerms += validWrap(a, s"$pkg.Check (This.$nm)")
         if (hasBelongs(ut.classSpec.get)) o.belongs += s"$pkg.Belongs_To (This.$nm, Buffer)"
       case _: BytesType | _: StrType =>
         accessor(o, nm, stored, pre, None, s"This.$nm", comment = describe(sliceHead(s"Field ${q(k)}", dt), a.doc, there))

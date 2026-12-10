@@ -4,6 +4,21 @@
 
 ### Added
 
+- `--read-write` writes the parse instances with a position (`pos`): `Write` writes them at their position in the stream
+  of their type, after all of the fields of that stream, so that a field that follows a nested value does not replace
+  its instances (a type that has instances, or a nested value that has some in its stream, has `Write_Seq` and
+  `Write_Instances` besides `Write`; call `Write`). An instance that `Parse` does not keep is written with the bytes of
+  the input that it covers (from its position to where its parse ended, the whole window for a `size`), so that
+  instances that overlap, and the bytes that a value does not read, give back what the input had in any order; one that
+  `Parse` keeps (the `seq` needs it) is written from its value. New in `Kaitai.Writers`: `Seek_Zeroed`, which goes to a
+  position beyond what was written and writes zeros between (proved, with tests); new in `Kaitai.Streams`: `Span`, the
+  bytes between two states of a stream, without a precondition (proved, with tests). A type whose `seq` needs an
+  instance that `Write` cannot write (an `io` other than the stream of the type, `_io.pos`, `_io.eof` or `_io.size` in a
+  type that keeps no stream, a type in a cycle or in the stream of one, a `size-eos` type, an instance whose type writes
+  bytes that it does not read) is still rejected, with the reason (`compiler/rejected/write_seq_needs_instance_*`,
+  `write_kept_instance_filler`). New with the option: `x_write_inst`, `x_inst_nest`, `x_inst_order`, `x_inst_bits`,
+  `x_inst_names`, `x_inst_clash` and `x_inst_span` of `compiler/diff-formats`.
+
 - `scripts/diff-python.sh --write` compares `Write` with the Python target: Ada parses and writes every input it
   accepts, Ada and Python read the bytes back and must find the value of the input, and where the Python target can
   write, its bytes are compared with Ada's. Known differences are counted with a reason (`compiler/README.md`).
@@ -43,6 +58,14 @@
 - `Kaitai.Writers.Write_Bytes_Term_Multi` writes bytes and a terminator of several bytes, as `Write_Bytes_Term` does
   for one byte. It fails with `Validation_Expr` if the bytes are not a whole number of units as long as the terminator
   or one unit is the terminator (see `Kaitai.Byte_Arrays.Find_Multi`), and writes nothing then.
+
+### Changed
+
+- `Write` of a description with a parse instance with a position fails now if the instance does not parse (a position or
+  size beyond the data, a `valid` that does not hold), with the reason of the instance, as the Python target does. An
+  input that parsed and was written before, without the instance, is not written now. The alternative, to leave out such
+  an instance, was measured and rejected: the output did not read back as the input for 215 of 1427 such inputs
+  (`docs/codegen.md`, Writing).
 
 ### Fixed
 

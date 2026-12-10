@@ -26,7 +26,7 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
-The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of today (suite 296 / 38, gallery 69 / 123, `compiler/diff-formats` 86 of 92; derived, see "With `--read-write`").
+The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of 2026-12-10 (suite 300 / 34, gallery 71 / 121, `compiler/diff-formats` 95 of 99; measured, see "With `--read-write`").
 
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
@@ -102,8 +102,8 @@ The formats of the repository `kaitai_struct_formats` (192 in its directories, a
 
 | | plain | `--read-write` |
 |---|---|---|
-| generated | 73 | 69 |
-| rejected by the Ada backend | 119 | 123 |
+| generated | 73 | 71 |
+| rejected by the Ada backend | 119 | 121 |
 | failed before the backend, crashed | 0 | 0 |
 | compiled without a message | 72 of 73 | 69 of 69 |
 | proved without a message | 69 of 73 | 67 of 69 |
@@ -123,8 +123,8 @@ option that makes it generate `Write` for every type.
 
 | Result | Formats |
 |---|---|
-| generated | 296 |
-| rejected by the Ada backend with a clear error | 38 |
+| generated | 300 |
+| rejected by the Ada backend with a clear error | 34 |
 | failed before the backend | 0 |
 | crashed | 0 |
 
@@ -136,11 +136,11 @@ same (`generate` with both compilers, compared with comments and white space lef
 (`hello_world`, `params_def`, `opaque_external_type_02_child`) and `x_opaque_field` and `x_opaque_term` of
 `compiler/diff-formats` compiles and proves 9 of 9 without a message. All 289 parsers, with their `Write`, compile
 without a message and are proved without a message (285 of 285 in the survey, 4 of 4 in the second one). Of the 302
-formats that generate without the option, 6 are rejected with it (see below for the 5 of the last row of the table that are generated now):
+formats that generate without the option, 6 were rejected with it (2 are now; see the step of 2026-12-10 below) (see below for the 5 of the last row of the table that are generated now):
 
 | Count | Reason | Formats |
 |---|---|---|
-| 6 | `Write` of a type whose `seq` needs a parse instance (it is not written, so what is written would not agree with the count, size or condition that was computed from it) | instance_in_repeat_expr, instance_in_repeat_until, position_in_seq, valid_fail_contents_inst, valid_fail_inst, valid_fail_repeat_inst |
+| 2 | `Write` of a type whose `seq` needs a parse instance whose position or size depends on `_io.pos` or `_io.eof` (the instance cannot be written before the `seq`; see the step of 2026-12-10 below) | instance_in_repeat_expr, instance_in_repeat_until |
 | 5 | a terminator of more than one byte (generated since the step below) | str_pad_term_utf16, term_strz_utf16_v1, term_strz_utf16_v2, term_strz_utf16_v3, term_strz_utf16_v4 |
 
 The step that writes a value cut with a size and a terminator or padding changed the generated files of 9 suite formats
@@ -162,3 +162,34 @@ One format that is rejected without the option is rejected with another
 message: `instance_in_sized` (a `seq` that needs a parse instance, as in the table above).
 The others keep the reason of the table "Rejected" above. `Write` is generated for types that contain themselves or
 each other, so `cast_to_top`, `imports_circular_a` and `imports_circular_b` generate with the option.
+
+### The step that writes parse instances (2026-12-10)
+
+`Write` writes the parse instances of a type after all of the `seq` of the stream, from the bytes of the input that
+the instance occupies (an instance that the `seq` needs, a kept one, from its value, before them). Measured on the tree
+of this step with `scripts/survey.sh --read-write` over the 334 formats of the suite, the 192 of the gallery and the 99
+of `compiler/diff-formats`, and compared with ed67c51 (the commit before the step; `generate` with both compilers,
+comments and white space left out):
+
+| | ed67c51 | now |
+|---|---|---|
+| suite, generated with `--read-write` (334 formats) | 296 | **300** |
+| gallery, generated with `--read-write` (192 formats) | 69 | **71** |
+| `compiler/diff-formats`, generated with `--read-write` (99 descriptions) | 90 | **95** |
+
+The 11 formats that are generated now and were rejected are `position_in_seq`, `valid_fail_contents_inst`,
+`valid_fail_inst` and `valid_fail_repeat_inst` of the suite, `common/utf8_string` and `firmware/uimage` of the gallery,
+and `x_inst_beyond`, `x_inst_bits`, `x_inst_names`, `x_inst_rep` and `x_inst_span` of `compiler/diff-formats`. No format
+that was generated is rejected now. The output of the 39 formats whose `Write` changed (80 files) differs in the code
+of `Write` only. Without the option the generated files of all 626 formats (334 + 192 + 99, 1046 files) are the same
+as at ed67c51, byte for byte (`diff -r`).
+
+`scripts/survey.sh --prove --read-write` over the 99 descriptions of `compiler/diff-formats` generates 95 and compiles
+and proves 95 of 95 without a message; without the option it compiles and proves 99 of 99. Over 20 suite formats
+and 16 gallery formats whose generated code with the option changed (copies in a scratch directory; `name_clash_import_vs_inst`
+and `windows_lnk_file` need an import that the copy does not have, and were not generated; the first is compared with
+the Python target by `diff-python.sh`) it compiles and proves 19 of 19 and 15 of 15 without a message. The
+proofs were done with the cache and `--level=1 --timeout=5`.
+
+What stays rejected, and why, is listed in the table above and in "Rejected" (`Write` of an instance that the `seq`
+needs with `_io.pos` or `_io.eof`, of an instance with `io:`, and of types that contain each other).

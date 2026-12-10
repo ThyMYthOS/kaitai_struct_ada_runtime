@@ -216,40 +216,63 @@ Totals of the run:
 
 | Result | Tests |
 |---|---|
-| passed | 244 |
-| canonical | 35 |
+| passed | 240 |
+| canonical | 43 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 38 |
+| not generated | 34 |
 | not translated | 2 |
 | total | 320 |
 
-32 of the 280 test programs of this run print no `round trip` line: the input
-of the test makes `Parse` fail, so there is no value to write. 31 of them are
-among the 244 that passed, because the failure is what the test expects; the
-other 213 printed `round trip: same`. The table and these numbers are those of the
-run of 2026-12-08 as measured again for the step that writes a terminator of more than one byte (below), and before that, derived for the step that writes opaque types, and measured again for the step that writes a value
+35 of the 284 test programs of this run print no `round trip` line: the input
+of the test makes `Parse` fail, so there is no value to write. 34 of them are
+among the 240 that passed, because the failure is what the test expects; the
+other 206 printed `round trip: same`. The table and these numbers are those of the
+run of 2026-12-10 (the step that writes parse instances, below); the run of 2026-12-08 was 244 passed, 35 canonical,
+38 not generated, 32 of 280 programs without a line, 213 `same`, and had been measured again for the step that writes a terminator of more than one byte (below), and before that, derived for the step that writes opaque types, and measured again for the step that writes a value
 cut with a size and a terminator or padding (`struct_pad_term` and `struct_pad_term_equal` are generated, and canonical
 with the padding byte; the other results did not change): `opaque_external_type`
 and `type_ternary_opaque` are generated with the option now, and a run of these two
 tests with `--round-trip` printed `round trip: same` for both. The build log of this run is not free of warnings, unlike
-that of the plain run: all 280 test programs have `-gnatwu` or `-gnatwk`
+that of the plain run: all 284 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
 
-`--read-write` rejects 6 more tests than the plain run (11 before the step that writes a terminator of more than one
-byte, which generates `str_pad_term_utf16` and `term_strz_utf16_v1` to `v4`: of these `str_pad_term_utf16` and
-`term_strz_utf16_v2` are canonical, the other three are passed): `instance_in_repeat_expr`,
-`instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`,
-`valid_fail_inst`, `valid_fail_repeat_inst` (a `seq` that needs a parse instance, which `Write` does not write).
+`--read-write` rejects 2 more tests than the plain run (6 before the step that writes parse instances, 11 before the
+step that writes a terminator of more than one byte, which generates `str_pad_term_utf16` and `term_strz_utf16_v1` to
+`v4`): `instance_in_repeat_expr` and `instance_in_repeat_until` (a `seq` that needs a parse instance whose position
+depends on `_io.pos` or `_io.eof`).
 
-### The 35 canonical tests, by cause
+### The step that writes parse instances (2026-12-10)
+
+`Write` writes the parse instances now, from the bytes of the input that they occupy, so the output of a type with
+instances is as long as the furthest instance reaches. Compared with ed67c51 (the same script, the same 320 tests, once
+with each compiler, one at a time):
+
+| | ed67c51 | now |
+|---|---|---|
+| passed | 244 | 240 |
+| canonical | 35 | 43 |
+| failed, error, build failed | 0 | 0 |
+| not generated | 38 | 34 |
+| test programs that ran | 280 | 284 |
+| `round trip: same` | 213 | 206 |
+
+The tests that changed, and nothing else: `valid_fail_contents_inst`, `valid_fail_inst` and `valid_fail_repeat_inst` are
+generated and pass (they expect that the parse fails); `position_in_seq` is generated and canonical; seven tests that
+passed are canonical now (`fixed_struct`, `instance_std`, `instance_std_array`, `instance_user_array`,
+`name_clash_import_vs_inst`, `position_abs`, `position_to_end`), because `Write` produced no bytes for the instances and
+now does, so that N is larger than C (`instance_std` printed `wrote 7 of 0`): the value that is parsed from the output
+is the value of the input, and a second `Write` gives the same bytes, which is what `canonical` asks. No test fails.
+
+### The 43 canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of
-these tests but the eight of the last row `Write` produced as many bytes as `Parse` consumed.
+these tests but the eight of the last row and the eight of the row for parse instances `Write` produced as many bytes
+as `Parse` consumed.
 
 | Cause | Tests |
 |---|---|
@@ -257,6 +280,7 @@ these tests but the eight of the last row `Write` produced as many bytes as `Par
 | padding, and what follows a terminator in a field with a size, is written with the padding byte | `bytes_pad_term`, `bytes_pad_term_empty`, `bytes_pad_term_equal`, `bytes_eos_pad_term`, `str_pad_term`, `str_pad_term_empty`, `str_pad_term_equal`, `str_eos_pad_term`, `str_eos_pad_term_empty`, `str_eos_pad_term_equal`, `process_bytes_pad_term`, `process_struct_pad_term`, `str_pad_term_utf16`, `struct_pad_term`, `struct_pad_term_equal`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad_term` |
 | the unused rest of a substream is written as zeros | `buffered_struct`, `expr_sizeof_value_sized`, `nav_parent_switch_cast` |
 | the terminator that the last field leaves in the stream (`consume: false`) is written, one byte more than `Parse` consumed; the output is the input | `repeat_n_term_bytes`, `repeat_n_term_struct`, `repeat_until_term_bytes`, `repeat_until_term_struct`, `term_bytes2`, `term_struct2`, `term_strz2`, `term_strz_utf16_v2` (two bytes more) |
+| the bytes of the parse instances are written (the output is as long as the furthest instance reaches, so longer than what `Parse` consumed) | `fixed_struct`, `instance_std`, `instance_std_array`, `instance_user_array`, `name_clash_import_vs_inst`, `position_abs`, `position_in_seq`, `position_to_end` |
 
 ### What the first round trip found
 

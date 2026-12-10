@@ -838,7 +838,7 @@ It tells whether the check fails, and `Parse` fails with `Validation_Less_Than` 
 A value instance of float type is a function that returns `Kaitai.Floats.F64` (`Has_X` as for integers). The type
 of an instance in the description is not looked at: `f4` or `f8`, the result is an `F64`. A float is not an argument
 of a type, a parameter, or the value of a nested instance (`child.x` of a float instance); those are rejected. Floats
-are written by `--read-write` as before, as their bits; instances are not written.
+are written by `--read-write` as before, as their bits.
 
 ### Float steps of a procedure
 
@@ -1044,9 +1044,14 @@ the kept value, and `Belongs_To` what it refers to.
   whose `valid` or `pos` needs `_io.pos` where it would be taken after the field.
 - A value instance that uses a kept instance is an expression function of the
   kept values, and can be used in `Parse`.
-- `Write` does not write instances with a position, so a description whose
-  `seq` needs one is rejected with `--read-write`: what was written would not
-  agree with the count, size or condition that was computed from the instance.
+- `Write` writes the instance at its position, from its value, before the
+  instances that `Parse` does not keep (see "Parse instances" under Writing).
+  Where it cannot (an `io` other than the stream of the type, a position that
+  depends on `_io.pos` or on `_io.size` in a type that keeps no stream, a type
+  with bit fields that is not the top-level type, a type in a cycle of types, a
+  type of the instance that writes bytes that it does not read), the type is
+  rejected with `--read-write`: what was written would not agree with the
+  count, size or condition that was computed from the instance.
 
 Cost: one read of the instance per `Parse`, and a copy of the stream (a few
 words) for it; in the loop a test of `Has_X` per element. Measured with
@@ -2596,8 +2601,9 @@ no field reads (a description that skips bits) are written as zero, bytes
 that follow a terminator in a field with a size are written as the
 terminator byte, padding is written with the padding byte whatever was there,
 a terminator that `eos-error: false` allows to be missing is written if the
-writer has room for it, and instances with a position are not written (so a
-description whose `seq` needs one is rejected with `--read-write`). An
+writer has room for it, and a parse instance that is not written (see
+"Parse instances" below) is not in the output (a description whose `seq` needs
+one is rejected with `--read-write`). An
 element of a repetition is parsed again to be written; if the buffer is no
 longer what was parsed, the writer fails with `Validation_Expr`.
 
@@ -2701,6 +2707,139 @@ Where the section was silent, the compiler does the following.
 A field of an opaque type is written from the bytes that its `Parse` read, which `Parse` keeps as the component
 `X_Span`; see "Writing foreign values". The compiler rejects an opaque type that is a case of a `switch-on`, or an
 element of a repetition that is not cut at a terminator.
+
+#### Parse instances
+
+An instance with a position (`pos`) is written at its position in the stream (the window) of its type: `pos` counts from
+the start of that stream. The instances of a value, and of every value that lies in the same stream, are written after
+**all** of the fields of the stream, never in between: an instance replaces what is at its position, so a field that
+followed the value that has the instance would otherwise replace it (the Python target writes the instances of a nested
+value right after the fields of that value, and its output is another value then; see `python-window-over-instance` in
+`scripts/diff-python.sh`). A field with a `size` is a stream of its own: the instances of the values inside are written
+into the window of the field, before the window is joined to the stream of the parent.
+
+A type that writes parse instances, or has a field in the same stream of such a type (a nested type, an element of a
+repetition, a case of a `switch-on`; a repetition is walked again from its cursor), has three operations:
+
+- `Write_Seq (This, Buffer, Target, W)` writes the fields, and for a field of such a type calls `Write_Seq` of it;
+- `Write_Instances (This, Buffer, Target, W)` writes the instances of the value and of the values that lie in its
+  stream, each at its position, and leaves `W` where it was (`Seek`; the bytes between what was written and a position
+  beyond it are zeros, `Kaitai.Writers.Seek_Zeroed`, which fails with `Capacity_Exceeded` where the target is too
+  short);
+- `Write (This, Buffer, Target, W)` is the operation to call: `Write_Seq`, then `Write_Instances`.
+
+A caller of the nested type calls `Write`; `Write_Seq` and `Write_Instances` are public only because the owner of the
+stream calls them (the type that has the field, the top-level type, or the code that writes a window): call `Write`, not
+these. A value in a window (`size`) calls the `Write` of its type inside the sub-writer. A type that has no instances,
+and none in its stream, has `Write` only, as before: the generated code of a description without parse instances is
+the same as before.
+
+*What is written.* An instance that `Parse` does not keep is not in `T`, and `Write` parses it again from `Buffer`
+anyway (that is what its procedure does). It writes the bytes of `Buffer` that this parse passed over, the same as
+`X_Span` for an opaque type: from the position of the instance to where the parse ended (for an instance with a `size`
+the whole window, for a repetition the bytes of all elements, `Kaitai.Streams.Span`). It does not write the value again
+through the `Write` of its type. The output then holds the input at that position, also the bytes that the value does
+not read (the bytes after the terminator of a string with a `size`, the unused rest of a window, unused bits), and two
+instances that overlap write the same bytes there, so that the order in which they are written does not matter and
+every instance reads back what it read. Written from its value, an instance that writes filler (those bytes as zeros, or
+as the terminator byte) would replace the bytes that another one reads: with the value of `x_inst_clash` (two instances
+with a `size` of 4 that read one or two bytes, windows that overlap, the elements of two shifted repetitions, and the
+`body` of the `seq`, whose bytes an instance with a window covers) 179 of 226 inputs of the data read back as another
+value, 127 of 160 with `x_inst_span`, with the bytes of the input none of 386. An instance of a type without `size` whose
+value has instances of its own that point somewhere else in the stream (`x_inst_span`: `holder`, a `head` with an
+instance `far`, and its `leaf` with an instance `back`) writes those after its bytes: `Write_Instances` of the value,
+which is the value that was parsed again; inside a `size` they lie in the bytes of the instance already. The bytes after
+the end of the data that an instance reads (`size-eos`, `repeat: eos`, `eos-error: false`) end where the data end, so
+the output is as long as the input where an instance reaches the end.
+
+An instance that `Parse` keeps (the `seq` needs it, see "Instances with a position that the `seq` needs") is written
+from its value, first, so that the bytes of the others replace it where they overlap: `Parse` keeps no bytes for it, and
+a later step that changes the value (W3) has to be able to write it. A kept instance whose type writes bytes that it does
+not read would replace the bytes that another instance reads, so the type is rejected with `--read-write` then
+(`compiler/rejected/write_kept_instance_filler.ksy`); the kept instances of the suite are integers, strings and
+repetitions of integers, and none is rejected.
+
+The consequence for W3/W4, which are not built: a value that was not parsed but built by a later step has no input bytes.
+An instance of it would have to be built from its value, with the order and the filler problem above, and is not
+possible with this design; such a step has to say what an instance is for a value that was not parsed.
+
+*Failure.* If the instance does not parse (a position or size beyond the data, a `valid` that does not hold), the writer
+fails with the reason of the instance (`END_OF_STREAM` for a position or size beyond the data, `Validation_Expr` for a
+`valid` that does not hold), as `_fetch_instances` of the Python target raises. The alternative, that an instance that
+does not parse is not written, was measured (`scripts/diff-python.sh --write --inputs 400` on 13 descriptions with
+instances, 5213 inputs, 4549 of them parsed by the writer): `Write` fails for 1459 inputs, with the alternative for 39.
+But the 1420 outputs that the alternative adds do not read back as the input: of 1427 inputs with an instance that
+fails, the output has the same failure for 1205, another failure for 134, and reads without failure, as another value,
+for 81 (the writer still fails for 7). The Python target fails too. So the writer fails: an input whose instance does
+not parse is not a value that can be written. Inputs that parse and have an instance that does not were written before
+instances were written (without the instance); they fail now (`CHANGELOG.md`, Changed).
+
+An instance whose size or position is not what the output gives (a position beyond the end of the data, which `Parse`
+reads as nothing, for an instance that reads nothing) writes nothing, and a repetition without elements does not move
+the writer.
+
+*Not written*, and rejected where the `seq` needs them: an `io` other than the stream of the type, a position that
+depends on `_io.pos`, `_io.eof`, or on `_io.size` in a type that keeps no stream, a type that contains itself or is part
+of a cycle of types, an instance of the type that has it, one with `process`, a type that depends on a value, a type
+that is cut from bytes at a terminator or padding, and a type that is used in the stream of a type of a cycle, or as the
+rest of a stream (`size-eos`), where the writer cannot know where the stream starts and ends when the instances are
+written (types of a cycle are written in several parts, and the extent of a `size-eos` field is not known to the
+writer). The other parse instances are not in the output, as before; the round trip compares what they hold only where
+they are written.
+
+*Names.* The instances are not called by name in `Write_Instances` except the cursor of a repetition, and that name is
+qualified by the package where a variable of the operation has the same name (`Pkg.W (This, ...)`); the reads of the
+others are made in a block of their own with the variables `L`, `Result`, `Inst_Start`, `Inst_Span`. Before the
+instances were written (ed67c51) no name of a member clashed with a name in `Write`: the 336 descriptions of a stress
+test (a field, a value instance, a parameter and a parse instance in turn, with each name of a variable or a parameter
+of `Parse` and `Write`: `w`, `target`, `buffer`, `this`, `back`, `sub`, `outcome`, `position`, `element`, `number`,
+`result`, `l`, ...) generated 336 with and 280 with `--read-write` (the others have a parse instance that the `seq`
+needs, which was rejected) and compiled without a message, so there was nothing to repair for the code without the
+option. With the first version of the instances a parse instance `w` made a procedure `W` that `Write` called as
+`W (This, Buffer, ...)`, which is the writer parameter, and the code did not compile; that is fixed.
+
+**Cost and alternatives.** Four ways to write the instances were built and measured, on the generated code of `x_write_inst`, `x_inst_nest`,
+`x_inst_order`, `instance_std`, `write_model`, `x_inst_clash` and `x_inst_span` (cachegrind, `-O2`, checks left out,
+instructions of one `Write`, a loop of 20000 calls of `Parse` and `Write` minus the same of `Parse`; GNATprove
+`--level=1 --timeout=5`, each description with an empty cache, `-j2`, the machine otherwise idle; lines of the body and
+the specification):
+
+1. the instances written inline at the end of the `Write` of each type: wrong, since the instances of a nested value are
+   written before the fields that follow it in the parent, which replace them (181 of 187 inputs of a description with a
+   nested value that has an instance read back as another value). `x_write_inst`: 321 + 544 lines, 194 checks, 70 s,
+   1470 instructions;
+2. one procedure `Write` with a parameter that selects the pass (the fields, then the instances): `x_write_inst` 393 + 568
+   lines, 216 checks, 58 s, 1595 instructions, more of all than 3, and a parameter that every caller must get right;
+3. `Write_Seq`, `Write_Instances (..., Plain)` and `Write`, the instances written from their values in two sweeps, those
+   that can write bytes that they do not read first (the state before this change): sound where the order of the
+   instances decides what is read back, but not for two instances that both write such bytes and overlap, and not where
+   the bytes of an instance replace a field of the `seq` that follows its window: 179 of 226 inputs of `x_inst_clash` and
+   127 of 160 of `x_inst_span` read back as another value;
+4. `Write_Seq`, `Write_Instances` and `Write`, the instances that `Parse` does not keep written from the bytes of the input
+   (what this section describes): no order, no sweeps, no parameter `Plain`; none of the inputs of `x_inst_clash` and
+   `x_inst_span` read back as another value (386 inputs), and none of any other description measured.
+
+| | lines 3 | lines 4 | checks 3 | checks 4 | seconds 3 | seconds 4 | instructions 3 | instructions 4 |
+|---|---|---|---|---|---|---|---|---|
+| `x_write_inst` | 378 + 652 | 454 + 648 | 222 | 239 | 54 | 71 | 1564 | 1704 |
+| `x_inst_nest` | 519 + 794 | 586 + 790 | 307 | 323 | 102 | 104 | 1340 | 1332 |
+| `x_inst_order` | 110 + 181 | 140 + 179 | 58 | 67 | 9 | 19 | 689 | 612 |
+| `instance_std` | 64 + 155 | 74 + 153 | 28 | 31 | 4 | 6 | 301 | 276 |
+| `write_model` | 397 + 979 | 408 + 977 | 294 | 298 | 87 | 91 | 1922 | 1901 |
+| `x_inst_clash` | 377 + 559 | 425 + 557 | 217 | 232 | 50 | 76 | 2134 | 1511 |
+| `x_inst_span` | 343 + 674 | 393 + 670 | 197 | 214 | 36 | 55 | 1607 | 1379 |
+
+Writing the bytes costs a few lines more in the body (an instance is read in a block of its own where way 3 called its
+procedure: 3 to 27 percent more lines of the body), 1 to 16 percent more checks and, on an idle machine, up to 26 seconds
+more proof time (`x_inst_clash`, 50 to 76); the instructions of `Write` go from 11 percent fewer to 9 percent more (an
+instance is not written through the `Write` of its type: `x_inst_clash` 29 percent fewer). Parse is the same. A
+description without parse instances has the same code in all four ways (`x_terminators`: 49 checks, 736 instructions).
+Way 4 is taken: it is the only one that reads back what it wrote for every instance and every order, and it needs
+nothing of the order of the instances.
+
+Where the bytes of the input are not the right bytes, the instance has to be written from its value: that is the case of
+the instances that `Parse` keeps (above), and it will be the case of an instance of a value that a later step builds
+instead of parsing (W3, W4).
 
 There are no operations yet that change a parsed value or build one from
 nothing. `examples/write_model` is generated with `--read-write`; a file

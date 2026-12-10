@@ -490,9 +490,13 @@ scripts/diff-python.sh --set --inputs 400 x_set_flat x_set_if x_set_size
 type that have a setter (docs/codegen.md, Changing a value), the Ada dump program takes the values the old one, 0, 1, the old
 one plus 1 and minus 1, the greatest the setter accepts (the largest value of the type, or of the width of a bit
 field), and up to four numbers of labels of the enumeration, and for each value: copies the parsed value, calls the
-setter, calls `Check`. Where `Check` holds it dumps the value (what was set) and writes it. Fields below the top-level
-type, and the setters of a type that is not the top-level type, are not set by the script; a field that is only there
-under an `if` is set where it is there. Python takes the same combinations: it assigns the attribute, calls `_check` and
+setter, calls `Check`. Where `Check` holds it dumps the value (what was set) and writes it. The fields of the values
+nested in the top-level type are set too, as `a.b.c` (the value is taken with its accessor, changed by the setter of its
+type and put back with the setter of the type that holds it, from the inside out; depth three, at most four fields of each
+type and sixteen of them in all for a description); the Python side assigns the attribute along the path and calls
+`_check` of every object on it, innermost first, because the `_check` of the Python target does not descend into a
+nested value. The lines of the instances of the values on the way down are not compared with the input, as they read what
+was set. A field that is only there under an `if` is set where it is there. Python takes the same combinations: it assigns the attribute, calls `_check` and
 writes. The checks, with the outcomes of `--write`:
 
 | Check | What is compared |
@@ -504,9 +508,11 @@ writes. The checks, with the outcomes of `--write`:
 | `py-check` | `Check` holds exactly where the `_check` of the Python target holds (skipped for enumerations and floats, which the Python target holds in other forms, and where it cannot parse the input) |
 | `py-bytes` | where both hold and write, the bytes are equal |
 
-A difference can be given a reason in `KNOWN_SET_DIFFERENCES` in the script, as for the writers; the only entry is
+A difference can be given a reason in `KNOWN_SET_DIFFERENCES` in the script, as for the writers; the entries are
 `root-eof-after-set` (an instance with `_io.eof` of the root takes another value over the shorter output, as
-`root-eof-after-cut` of `--write`). A `py-check` where `Check` fails and `_check` of the Python target holds is
+`root-eof-after-cut` of `--write`), `cut-unused-rest-set` (as `cut-unused-rest` of `--write`, in `x_cut_nested`) and
+`window-beyond-target` (`buffered_struct`: a window of a plain size is only checked to be large enough for the type, so a
+size larger than the room that the script gives the written bytes makes `Write` fail with `Capacity_Exceeded`). A `py-check` where `Check` fails and `_check` of the Python target holds is
 counted as known with the id `ada-stricter`, without an entry: `Check` states relations of the fields that were set
 (the presence of a field that has an `if`, the size of bytes and strings) that the Python `_check` does not compare;
 where `Check` holds and `_check` fails, the difference is reported. The numbers of the runs are in `compiler/SURVEY.md`.

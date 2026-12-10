@@ -284,6 +284,15 @@ that `Write` with the added precondition `Check (This)` is still called correctl
 then `Write`, where `Parse` promises `Check`. The setters themselves are compared with the Python target by
 `scripts/diff-python.sh --set` (see `compiler/README.md`), not by the suite, which has no test that changes a value.
 
+### The step that sets nested values (2026-12-10)
+
+Same script and tests, with the compiler of 11f413a and with the one of this step (nested setters, the `Check` of a nested
+value in the `Check` of its parent, the narrowed shapes): passed 240 (240), canonical 45 (45), failed 0 (0), error 0 (0),
+known difference 1 (1), build failed 0 (0), not generated 32 (32), not translated 2 (2). As in the step before, the test
+programs call no setter; the run shows that the packages with the new `Check` and the consumed-bytes postcondition of a
+type that another type cuts from a window compile and that `Parse` then `Write` still hold together. The setters of nested
+values are compared with the Python target by `scripts/diff-python.sh --set` (`compiler/README.md`).
+
 ### The canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of

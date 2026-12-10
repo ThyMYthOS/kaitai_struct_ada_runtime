@@ -2921,6 +2921,7 @@ be read; it cannot be written.
 | Boolean (`b1`, `type: bool`) | `Set_X (Item : Boolean)` |
 | enumeration | `Set_X_Value (Item : <integer>)` (what the data hold, a number that is no label too) and `Set_X (Item : X_Enum)` (a label; not for an enumeration with a value above `S64'Last`) |
 | float | `Set_X_Bits (Item : U32 or U64)`: the bits that the data hold; there is no setter for a float value, as the library has no conversion from a float to its bits |
+| value of a type of the description (`type: header`) | `Set_X (This, [Buffer,] Item : Header.T)`, see "Nested values" below |
 
 **What `Check` tests.** `Check (This) = Valid (This) and then <terms>`, an expression function in the private part
 (it needs no more than the stored members: no re-parse and no loop). The terms:
@@ -2935,22 +2936,68 @@ be read; it cannot be written.
 - the `size` of a field of bytes or a string, where the size is the plain size (`size: expr` with no terminator and no
   padding): `Size (This.X) = <size expression>`. A length field can be changed, and `Check` fails unless the slice is of the
   new length. A shorter slice is not made by a setter (that is W4).
-- the nested value of a field: `Parent.Valid` includes `Child.Check (This.Field)` for a field of a type that has setters, so
-  a `Check` of the parent holds only where the children's hold. Every other call of the `Write` of such a type (a
-  repetition, a late field, a `switch-on` case, a value cut from bytes) is guarded in the generated body by
+- the nested value of a field: `Check` of a type that has setters includes `Child.Check (This.Field)` for a field of a type
+  that has setters (a type that has none keeps it in `Valid`, as before), so a `Check` of the parent holds only where
+  the children's hold, however a child was changed. Every other call of the `Write` of such a type (a repetition, a late
+  field, a `switch-on` case, a value cut from bytes) is guarded in the generated body by
   `if Child.Check (X) then ... else Kaitai.Writers.Fail (W, Validation_Expr)`, and costs a few lines.
+- the relations of the parent that read a nested value that was put back: the `size` of a field of bytes or a string, an
+  `if`, the `valid` of a number of the parent that reads it (`valid: expr: _ >= pair.lo`; the term is stated even where
+  that number has no setter) and, for a type cut with a plain size, the room (below).
+
+**Nested values.** A field of a type of the description that has setters, read directly or cut from bytes of a plain
+size, is put back as a whole: `Set_Hdr (This, [Buffer,] Item : Header_Type.T)` with the precondition
+`Valid (This)`, `Header_Type.Valid (Item)` and, if the type has views of the buffer, `Header_Type.Belongs_To (Item,
+Buffer)`, and the postcondition `Header_Type."=" (Hdr (This), Item)` and the frame of the other members. A type that has
+views also gets the accessor `Hdr (This, Buffer)`, which says that its result is valid and belongs to Buffer. A caller
+changes a nested value like this (a caller that does it at two levels, and one that keeps a third field, are proved):
+
+```ada
+declare
+   H : Header_Type.T := Hdr (R, Buffer);
+begin
+   Header_Type.Set_Version (H, 3);
+   Set_Hdr (R, Buffer, H);               --  nothing else of R changed
+end;
+```
+
+Where the nested value comes from the same buffer: `Belongs_To (Item, Buffer)` can be proved only for a value that was
+derived from that buffer, so a caller that takes the value from one buffer and puts it into a record parsed from another
+is rejected ("precondition might fail, cannot prove `Header_Type.Belongs_To (Item, Buffer)`"), and one that does not call
+`Check` before `Write` is rejected as before ("cannot prove `Header_Type.Check (This.Hdr)`"). The limit: a slice does not
+say which buffer it is from, only that it lies within one of that size, so two buffers of the same size at run time are
+not told apart by the contract; `Write` writes what the slices hold, as it does for any parsed value.
+
+A relation of the parent that reads the nested value is in `Check`, or the field has no setter. `size: hdr.len` and
+`if: hdr.flag != 0` are the terms `Size (This.Data) = hdr.len` and `Has_Opt (This) = (hdr.flag /= 0)`, with the
+conditions under which the expression is defined in front (`... and then ...`), so that `Check` holds exactly where a
+`Parse` of the written bytes gives the value. A type that is cut from bytes with `size: hdr.len` is written into a
+window of that size, and the bytes that it does not use are written as zeros: it is settable if it writes the same
+number of bytes whatever it holds (every field a number, or bytes or a string of a literal size, or a nested value of
+such a type; no `if`, repetition, bit field, instance or `process`), and `Check` says `hdr.len >= <that number>`. The
+`Parse` of such a type says that it consumed that number of bytes (`Kaitai.Streams.Pos (S) = Kaitai.Streams.Pos
+(S'Old) + N` in its postcondition), which the `Parse` of the parent needs to prove that term. A cut at a terminator or
+with padding, which keeps `X_Raw`, is not settable as a whole. The argument of a nested type that is a value of a type
+(`two: cast(hw)`) reads the value in the other type through a copy, so a field that is passed on as an argument has no
+setter, as a number does not. The fields of a nested value are not set one by one from the parent: there are no path
+setters.
 
 **No setter.** A number gets a setter only if no construct of the description reads it that `Check` does not state.
 The accessor of a field that gets none says why in its comment (`It has no setter: ...`). The reasons are:
 
 | Reason | Why |
 |---|---|
-| read by a `repeat-expr` or `repeat-until`, a `switch-on`, a `process`, a byte order, an argument of a nested type, the `valid` of another field, a parse instance, or a read through `_parent` or `_root` | the number is a count, a case, a key or a value that the bytes after it depend on; changing it would change how they must be written, and `Check` does not restate that (a repetition would need `Count (Items) = <count>`, a `switch-on` the case that was parsed, and so on) |
+| read by a `repeat-expr` or `repeat-until`, a `switch-on`, a `process`, a byte order, an argument of a nested type (also a value of a type), the `valid` of another field that `Check` cannot state, a parse instance, or a read through `_parent` or `_root` | the number is a count, a case, a key or a value that the bytes after it depend on; changing it would change how they must be written, and `Check` does not restate that (a repetition would need `Count (Items) = <count>`, a `switch-on` the case that was parsed, and so on) |
 | the field follows a field with `consume: false` | the terminator that the earlier field stopped at is the beginning of the bytes of the later fields, so the later fields are read by the terminator search (`x_cut_bytes`, `x_cut_term`, `term_strz_utf16_v1`: setting `mark` changed what the earlier field read) |
-| the type has parse instances, or a type nested in it has (at any depth), is opaque, is part of a cycle, takes the byte order from a value, or has a `process`, a repetition, a `switch-on` field or values of other types (parameters, `_parent`, `_root`) | the type is not covered in this step; its fields have no setters, but the nested types of a covered shape do. A parse instance of a nested type that lies in the stream of its parent reads bytes by position: `x_inst_bits` has `n` at position 0 of the stream, so the first field of the parent is read by it, and setting it gave a value that did not read back |
+| the type has parse instances, or a type nested in it has (at any depth), is opaque, is part of a cycle, takes the byte order from a value, or has a `process`, a `switch-on` field or values of other types (parameters, `_parent`, `_root`) | the type is not covered in this step; its fields have no setters, but the nested types of a covered shape do. A parse instance of a nested type that lies in the stream of its parent reads bytes by position: `x_inst_bits` has `n` at position 0 of the stream, so the first field of the parent is read by it, and setting it gave a value that did not read back |
 | the `valid` of the field reads bytes or a float | `Check` cannot state it |
 
-A `contents` field has no setter; bytes, strings, nested values and elements are not set in this step.
+A `contents` field has no setter; bytes, strings and the elements of a repetition are not set in this step. A type with
+a repetition has setters for its other numbers: the postcondition of a setter keeps the count of the repetition
+(`Items_Count (This) = Items_Count (This'Old)`), not its elements, which are read from the buffer by the cursor that the
+value keeps, and no number that the repetition reads can be set (the count, the `repeat-until`); a nested value or a number
+that comes after the repetition is written where `Parse` found it. Shrinking a repetition to the count that was set was
+not tried here (it stays with the setters of elements).
 
 **Soundness.** Where `Check` holds, `Write` writes bytes that `Parse` reads back as the value that was set: the
 accessors return what they returned, and the fields that were not set are as they were. That is tested for the
@@ -2959,9 +3006,13 @@ setters, with up to eight values each (the old, 0, 1, +1, -1, the greatest, labe
 that was set with the dump of what was written and read again, in Ada and in Python (compiler/README.md). Its first run
 over the suite and `compiler/diff-formats` found three classes of fields that `Check` did not protect (a field after a
 `consume: false`, a field read by the instance of a nested type, the names of unnamed fields in the harness itself), which are the
-rows of the table above and the reason for the harness. Nested types are not set by the script (only the top-level type),
-and the other fields of the nested types are covered by the same rules; a setter below the top level is tested only
-where a type of that kind is the top-level type of another description.
+rows of the table above and the reason for the harness. The script also sets the fields below the top level, through the
+setter of each level from the inside out (the value is taken with its accessor, changed, put back), to a depth of three, with
+at most four fields of each type and sixteen in all for a description; the lines of the instances of the values on the way
+down are left out of the comparison with the input, as they read what was set. The first run with them found the argument
+of a nested type that is a value of a type (`x_whole`, `params_pass_usertype`, `imports_cast_to_imported`), where a copy of
+the value is read in another type, which is a reader now, and a setter that the dump program had for an opaque type that the
+generated code treats as opaque (the dump program reads the description with an import in place of `ks-opaque-types`).
 
 **Why this form, and what it costs.** Three questions were settled by building alternatives by hand (the prototypes of
 the preparation step, `P0`, in crates of four fields (`fields4`), of fields with `valid` and `contents` (`flat_chk`), of a
@@ -2980,10 +3031,16 @@ counts per record of parse, one change, write. They were not rebuilt in the emit
    and the plain `size` (no re-parse and no loop); a string slice would need a scan (no terminator inside), so strings
    and bytes are not set in this step.
 3. The form of the setter: one setter for each field on the private `T` (chosen; 55 checks in `fields4`, 144 instructions)
-   against one setter that takes a record of all fields (24 checks, 150 instructions); for a nested value
-   `Set_Header (This, Header.T)` (72 checks) against path setters, `Set_Header_Version` (111 and 113 checks). Nested values
-   are not set in this step: the setters of a nested type change a value of that type that was parsed on its own, and the
-   parent has none.
+   against one setter that takes a record of all fields (24 checks, 150 instructions). For a nested value, measured on
+   `x_set_nest` (two levels, a label string that has a slice) in the emitter, proof with an empty cache and `-j2` in one
+   session (the load was 8 to 9, so only these three are comparable): no setter for nested values 679 lines, 3580 checks,
+   102 s wall and 174 s CPU; `Set_Hdr (This, Buffer, Item : Header_Type.T)` (chosen) 723 lines, 3596 checks, 111 s and 189 s;
+   path setters `Set_Hdr_Version` and the others (six, built by hand for depth two) 767 lines, 3704 checks, 125 s and 203 s.
+   Parse, change `hdr.version`, `Check`, write is 688 instructions with either (cachegrind, per record; the text of the
+   object is 354964 and 355172 bytes). The path setters grow with the leaves and the depth, the whole-value setter does
+   not, and a caller that changes several fields of the value puts it back once. A first measurement of the path setters,
+   566 s against 89 s, was the cold start of the first `gnatprove` of the session, which is slow whatever it proves, and was
+   repeated.
 
 The numbers of this step, on `examples/set_model` (a record of 14 bytes with seven fields; host, `-O2 -gnatn -gnatp`,
 cachegrind): parse and write 564 instructions before and after (the contracts are not executed, so `Check` costs
@@ -3013,6 +3070,34 @@ The formats with few number fields pay a few seconds; the ones that have many (`
 as long again. Every setter states the unchanged value of all other fields in its postcondition, so n setters state about
 n squared equalities; that is the probable cause, it was not measured separately. The first run (`bits_simple` before,
 564 s) is not comparable (the cause was not found) and was repeated (94 s). Every setter and `Check` of these formats is proved without a message.
+
+**The frame, and what else could state it.** Three forms of the postcondition were generated and proved on `fixed_struct`,
+`x_set_flat` and `shapefile_main` (the largest format of the gallery that has setters, 46 of them): (P) the present
+one, every other accessor listed in every setter; (A) a ghost function `Same_Except_X (Before, After)` in the
+specification of each setter that holds the list, and the setter says `Same_Except_X (This'Old, This)`; (B) one enumeration
+`Member` of the stored members, a ghost function `Kept (Before, After, Which)` with a `case`, and `Others_Kept (Before,
+After, Except)`, which every setter calls with its own member. A fourth, no frame and the body visible to the caller, needs
+`Inline_For_Proof`, which is an annotation and not available under the rules of the library. Empty cache, `-j2`, wall and
+CPU seconds, with other proofs running (the load was 3 to 9, so the seconds are rough; the checks and the lines are not):
+
+| Format | Form | Lines | Checks | Wall | CPU |
+|---|---|---:|---:|---:|---:|
+| `fixed_struct` | P | 837 | 4381 | 273 | 332 |
+| | A | 1297 | 4421 | 216 | 334 |
+| | B | 869 | 3684 | 110 | 211 |
+| `x_set_flat` | P | 714 | 3940 | 239 | 324 |
+| | A | 916 | 3942 | 142 | 264 |
+| | B | 753 | 3642 | 137 | 229 |
+| `shapefile_main` | P | 5777 | 5267 | 866 | 1126 |
+| | A | 6138 | 5354 | 1043 | 1187 |
+| | B | 6110 | 5193 | 935 | 1193 |
+
+B is cheaper on the two small formats (a third less CPU on `fixed_struct`) and not on the largest (6 % more CPU, 1 % fewer
+checks), where the 46 setters are spread over many types of a few members each and the ghost functions cost what they save;
+A costs more lines everywhere and is not clearly cheaper anywhere. Because no form is cheaper on the format that matters
+most, the present form is kept. What a caller can prove is the same with all three: a caller that parses, calls `Set_Level`
+and `Set_Ratio` and asserts that `Wide`, `Tail` and `Temp_Bits` are as they were and that `Level` is 7 is proved with P, A
+and B, so the choice is one of proof cost alone.
 
 ### Writing types that contain themselves
 

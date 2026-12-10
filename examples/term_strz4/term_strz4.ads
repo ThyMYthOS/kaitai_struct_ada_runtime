@@ -37,6 +37,7 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.U8;
    use type Kaitai.Types.Length;
 
    --  The type `s1_type` of the description (`term_strz4::s1_type`)
@@ -292,6 +293,13 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
+   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+   --  restricted by the description, so it holds wherever Valid holds.
+   --
+   --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+   --  requires it, and so does everything that relies on a value reading back as it was set.
+   function Check (This : T) return Boolean;
+
    --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from. The
    --  operations below that take a buffer require it, for This or for a position taken from This; give them that same
    --  buffer.
@@ -315,7 +323,8 @@ is
        Kaitai.Streams.Is_Valid (S, Buffer)
        and then Kaitai.Streams.Advanced (S'Old, S)
        and then Valid (This) = Kaitai.Streams.OK (S)
-       and then Belongs_To (This, Buffer);
+       and then Belongs_To (This, Buffer)
+       and then (if Valid (This) then Check (This));
 
    --  Field `s1`, a `s1_type`
    function S1 (This : T) return S1_Type_Type.T
@@ -337,6 +346,42 @@ is
    function S3 (This : T) return S3_Type_Type.T
    with Pre => Valid (This), Post => S3_Type_Type.Valid (S3'Result);
 
+   --  Sets field `skip_term1`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Skip_Term1 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Skip_Term1 (This) = Item
+       and then S1_Type_Type."=" (S1 (This), S1 (This'Old))
+       and then S2_Type_Type."=" (S2 (This), S2 (This'Old))
+       and then Skip_Term2 (This) = Skip_Term2 (This'Old)
+       and then S3_Type_Type."=" (S3 (This), S3 (This'Old));
+
+   --  Sets field `skip_term2`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Skip_Term2 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Skip_Term2 (This) = Item
+       and then S1_Type_Type."=" (S1 (This), S1 (This'Old))
+       and then Skip_Term1 (This) = Skip_Term1 (This'Old)
+       and then S2_Type_Type."=" (S2 (This), S2 (This'Old))
+       and then S3_Type_Type."=" (S3 (This), S3 (This'Old));
+
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
    --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
@@ -350,7 +395,7 @@ is
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
    --  padding byte.
    --
-   --  @param This The value to write. It must be valid
+   --  @param This The value to write. It must be valid and satisfy Check
    --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
    --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
    --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
@@ -358,7 +403,11 @@ is
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    with
-     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Pre  =>
+       Valid (This)
+       and then Check (This)
+       and then Belongs_To (This, Buffer)
+       and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
@@ -382,6 +431,9 @@ private
    is (S1_Type_Type.Belongs_To (This.S1, Buffer)
        and then S2_Type_Type.Belongs_To (This.S2, Buffer)
        and then S3_Type_Type.Belongs_To (This.S3, Buffer));
+
+   function Check (This : T) return Boolean
+   is (Valid (This));
 
    function S1 (This : T) return S1_Type_Type.T
    is (This.S1);

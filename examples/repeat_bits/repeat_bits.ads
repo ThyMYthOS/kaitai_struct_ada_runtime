@@ -75,7 +75,7 @@ is
        and then Valid (This) = Kaitai.Streams.OK (S)
        and then Belongs_To (This, Buffer);
 
-   --  Field `qty`, an unsigned integer of 4 bytes, little endian
+   --  Field `qty`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has repetition `nibbles`.
    function Qty (This : T) return Kaitai.Types.U32
    with Pre => Valid (This);
 
@@ -134,7 +134,7 @@ is
      (This : T; Buffer : Kaitai.Types.Bytes; Index : Kaitai.Types.Length; Element : out Nibbles_Element)
    with Pre => Valid (This) and then Belongs_To (This, Buffer) and then Index < Nibbles_Count (This);
 
-   --  Field `tail`, an unsigned integer of 1 byte
+   --  Field `tail`, an unsigned integer of 1 byte. It has no setter: the type has repetition `nibbles`.
    function Tail (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
 

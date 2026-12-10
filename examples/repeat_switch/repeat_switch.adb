@@ -13,6 +13,11 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_V (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U16) is
+      begin
+         This.V := Item;
+      end Set_V;
+
       procedure Write
         (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
@@ -48,6 +53,16 @@ is
          Kaitai.Streams.Read_U2le (Buffer, S, This.B);
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Set_A (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.A := Item;
+      end Set_A;
+
+      procedure Set_B (This : in out T; Item : Kaitai.Types.U16) is
+      begin
+         This.B := Item;
+      end Set_B;
 
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
@@ -256,12 +271,20 @@ is
                case Element.Value.Kind is
                   when Items_Is_Small =>
                      Kaitai.Writers.Subwriter (Target, W, 3, Sub);
-                     Small_Type.Write (Element.Value.Small, Target, Sub);
+                     if Small_Type.Check (Element.Value.Small) then
+                        Small_Type.Write (Element.Value.Small, Target, Sub);
+                     else
+                        Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+                     end if;
                      Kaitai.Writers.Join (W, Sub);
 
                   when Items_Is_Big   =>
                      Kaitai.Writers.Subwriter (Target, W, 3, Sub_2);
-                     Big_Type.Write (Element.Value.Big, Buffer, Target, Sub_2);
+                     if Big_Type.Check (Element.Value.Big) then
+                        Big_Type.Write (Element.Value.Big, Buffer, Target, Sub_2);
+                     else
+                        Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+                     end if;
                      Kaitai.Writers.Join (W, Sub_2);
 
                   when Items_Is_Bytes =>
@@ -297,7 +320,11 @@ is
             if Valid (Element) then
                case Element.Value.Kind is
                   when Extras_Is_Small   =>
-                     Small_Type.Write (Element.Value.Small, Target, W);
+                     if Small_Type.Check (Element.Value.Small) then
+                        Small_Type.Write (Element.Value.Small, Target, W);
+                     else
+                        Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+                     end if;
 
                   when Extras_Is_Nothing =>
                      Nothing_Type.Write (Element.Value.Nothing, Target, W);

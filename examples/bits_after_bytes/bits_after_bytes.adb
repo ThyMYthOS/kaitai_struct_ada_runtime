@@ -16,6 +16,16 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Ready (This : in out T; Item : Boolean) is
+      begin
+         This.Ready := Item;
+      end Set_Ready;
+
+      procedure Set_Mode (This : in out T; Item : Kaitai.Types.U64) is
+      begin
+         This.Mode := Item;
+      end Set_Mode;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Align_To_Byte (W);
@@ -35,6 +45,16 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Level (This : in out T; Item : Kaitai.Types.U64) is
+      begin
+         This.Level := Item;
+      end Set_Level;
+
+      procedure Set_Size (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.Size := Item;
+      end Set_Size;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Flags_Type_Type.Write (This.Flags, Target, W);
@@ -51,6 +71,16 @@ is
       Kaitai.Streams.Read_U1 (Buffer, S, This.Tail);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Set_Tag (This : in out T; Item : Kaitai.Types.U8) is
+   begin
+      This.Tag := Item;
+   end Set_Tag;
+
+   procedure Set_Tail (This : in out T; Item : Kaitai.Types.U8) is
+   begin
+      This.Tail := Item;
+   end Set_Tail;
 
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

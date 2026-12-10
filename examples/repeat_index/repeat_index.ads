@@ -167,7 +167,7 @@ is
        and then Valid (This) = Kaitai.Streams.OK (S)
        and then Belongs_To (This, Buffer);
 
-   --  Field `qty`, an unsigned integer of 4 bytes, little endian
+   --  Field `qty`, an unsigned integer of 4 bytes, little endian. It has no setter: the type has repetition `sizes`.
    function Qty (This : T) return Kaitai.Types.U32
    with Pre => Valid (This);
 

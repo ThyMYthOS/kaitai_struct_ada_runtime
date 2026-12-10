@@ -34,6 +34,7 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.U8;
    use type Kaitai.Types.U64;
 
    --  The type `flags_type` of the description (`bits_after_bytes::flags_type`)
@@ -45,6 +46,13 @@ is
 
       --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
+
+      --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+      --  restricted by the description, so it holds wherever Valid holds.
+      --
+      --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+      --  requires it, and so does everything that relies on a value reading back as it was set.
+      function Check (This : T) return Boolean;
 
       --  Parses one `bits_after_bytes::flags_type` at the position of S and leaves S behind it.
       --
@@ -65,7 +73,8 @@ is
         Post =>
           Kaitai.Streams.Is_Valid (S, Buffer)
           and then Kaitai.Streams.Advanced (S'Old, S)
-          and then Valid (This) = Kaitai.Streams.OK (S);
+          and then Valid (This) = Kaitai.Streams.OK (S)
+          and then (if Valid (This) then Check (This));
 
       --  Field `ready`, a single bit
       function Ready (This : T) return Boolean
@@ -74,6 +83,26 @@ is
       --  Field `mode`, a bit field of 3 bits
       function Mode (This : T) return Kaitai.Types.U64
       with Pre => Valid (This);
+
+      --  Sets field `ready`, a single bit. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Ready (This : in out T; Item : Boolean)
+      with
+        Inline,
+        Pre  => Valid (This),
+        Post => Valid (This) and then Ready (This) = Item and then Mode (This) = Mode (This'Old);
+
+      --  Sets field `mode`, a bit field of 3 bits. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Mode (This : in out T; Item : Kaitai.Types.U64)
+      with
+        Inline,
+        Pre  => Valid (This) and then Item < 2**3,
+        Post => Valid (This) and then Mode (This) = Item and then Ready (This) = Ready (This'Old);
 
       --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
       --
@@ -88,13 +117,13 @@ is
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
       --  the padding byte.
       --
-      --  @param This The value to write. It must be valid
+      --  @param This The value to write. It must be valid and satisfy Check
       --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
       --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
       --  written, or it has failed
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
       with
-        Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
+        Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
    private
@@ -107,6 +136,9 @@ is
 
       function Valid (This : T) return Boolean
       is (This.Is_Valid);
+
+      function Check (This : T) return Boolean
+      is (Valid (This));
 
       function Ready (This : T) return Boolean
       is (This.Ready);
@@ -125,6 +157,13 @@ is
 
       --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
+
+      --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+      --  restricted by the description, so it holds wherever Valid holds.
+      --
+      --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+      --  requires it, and so does everything that relies on a value reading back as it was set.
+      function Check (This : T) return Boolean;
 
       --  Parses one `bits_after_bytes::header` at the position of S and leaves S behind it.
       --
@@ -145,7 +184,8 @@ is
         Post =>
           Kaitai.Streams.Is_Valid (S, Buffer)
           and then Kaitai.Streams.Advanced (S'Old, S)
-          and then Valid (This) = Kaitai.Streams.OK (S);
+          and then Valid (This) = Kaitai.Streams.OK (S)
+          and then (if Valid (This) then Check (This));
 
       --  Field `flags`, a `flags_type`
       function Flags (This : T) return Flags_Type_Type.T
@@ -158,6 +198,34 @@ is
       --  Field `size`, an unsigned integer of 1 byte
       function Size (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
+
+      --  Sets field `level`, a bit field of 4 bits. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Level (This : in out T; Item : Kaitai.Types.U64)
+      with
+        Inline,
+        Pre  => Valid (This) and then Item < 2**4,
+        Post =>
+          Valid (This)
+          and then Level (This) = Item
+          and then Flags_Type_Type."=" (Flags (This), Flags (This'Old))
+          and then Size (This) = Size (This'Old);
+
+      --  Sets field `size`, an unsigned integer of 1 byte. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Size (This : in out T; Item : Kaitai.Types.U8)
+      with
+        Inline,
+        Pre  => Valid (This),
+        Post =>
+          Valid (This)
+          and then Size (This) = Item
+          and then Flags_Type_Type."=" (Flags (This), Flags (This'Old))
+          and then Level (This) = Level (This'Old);
 
       --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
       --
@@ -172,13 +240,13 @@ is
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
       --  the padding byte.
       --
-      --  @param This The value to write. It must be valid
+      --  @param This The value to write. It must be valid and satisfy Check
       --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
       --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
       --  written, or it has failed
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
       with
-        Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
+        Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
    private
@@ -191,7 +259,10 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags));
+      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags) and then Flags_Type_Type.Check (This.Flags));
+
+      function Check (This : T) return Boolean
+      is (Valid (This));
 
       function Flags (This : T) return Flags_Type_Type.T
       is (This.Flags);
@@ -211,6 +282,13 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
+   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+   --  restricted by the description, so it holds wherever Valid holds.
+   --
+   --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+   --  requires it, and so does everything that relies on a value reading back as it was set.
+   function Check (This : T) return Boolean;
+
    --  Parses one `bits_after_bytes` at the position of S and leaves S behind it.
    --
    --  It does not raise an exception. If the data are not accepted (for example they end too early, or a fixed content
@@ -228,7 +306,8 @@ is
      Post =>
        Kaitai.Streams.Is_Valid (S, Buffer)
        and then Kaitai.Streams.Advanced (S'Old, S)
-       and then Valid (This) = Kaitai.Streams.OK (S);
+       and then Valid (This) = Kaitai.Streams.OK (S)
+       and then (if Valid (This) then Check (This));
 
    --  Field `tag`, an unsigned integer of 1 byte
    function Tag (This : T) return Kaitai.Types.U8
@@ -241,6 +320,34 @@ is
    --  Field `tail`, an unsigned integer of 1 byte
    function Tail (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
+
+   --  Sets field `tag`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_Tag (This : in out T; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This),
+     Post =>
+       Valid (This)
+       and then Tag (This) = Item
+       and then Header_Type."=" (Head (This), Head (This'Old))
+       and then Tail (This) = Tail (This'Old);
+
+   --  Sets field `tail`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_Tail (This : in out T; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This),
+     Post =>
+       Valid (This)
+       and then Tail (This) = Item
+       and then Tag (This) = Tag (This'Old)
+       and then Header_Type."=" (Head (This), Head (This'Old));
 
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
@@ -255,13 +362,13 @@ is
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
    --  padding byte.
    --
-   --  @param This The value to write. It must be valid
+   --  @param This The value to write. It must be valid and satisfy Check
    --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
    --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
    --  written, or it has failed
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    with
-     Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
+     Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
@@ -274,7 +381,10 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Header_Type.Valid (This.Head));
+   is (This.Is_Valid and then Header_Type.Valid (This.Head) and then Header_Type.Check (This.Head));
+
+   function Check (This : T) return Boolean
+   is (Valid (This));
 
    function Tag (This : T) return Kaitai.Types.U8
    is (This.Tag);

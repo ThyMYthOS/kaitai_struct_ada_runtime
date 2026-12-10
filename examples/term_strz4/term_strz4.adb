@@ -94,6 +94,16 @@ is
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
 
+   procedure Set_Skip_Term1 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+   begin
+      This.Skip_Term1 := Item;
+   end Set_Skip_Term1;
+
+   procedure Set_Skip_Term2 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+   begin
+      This.Skip_Term2 := Item;
+   end Set_Skip_Term2;
+
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    is

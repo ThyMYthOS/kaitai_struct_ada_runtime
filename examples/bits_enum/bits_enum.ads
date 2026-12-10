@@ -71,6 +71,13 @@ is
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
 
+   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+   --  restricted by the description, so it holds wherever Valid holds.
+   --
+   --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+   --  requires it, and so does everything that relies on a value reading back as it was set.
+   function Check (This : T) return Boolean;
+
    --  Parses one `bits_enum` at the position of S and leaves S behind it.
    --
    --  It does not raise an exception. If the data are not accepted (for example they end too early, or a fixed content
@@ -92,7 +99,8 @@ is
      Post =>
        Kaitai.Streams.Is_Valid (S, Buffer)
        and then Kaitai.Streams.Advanced (S'Old, S)
-       and then Valid (This) = Kaitai.Streams.OK (S);
+       and then Valid (This) = Kaitai.Streams.OK (S)
+       and then (if Valid (This) then Check (This));
 
    --  Field `one` as the integer that is in the data
    function One_Value (This : T) return Kaitai.Types.U64
@@ -125,6 +133,51 @@ is
      Pre =>
        Valid (This) and then Three_Value (This) <= 1 and then Is_Animal_Enum (Kaitai.Types.S64 (Three_Value (This)));
 
+   --  Sets field `one` to the integer that is in the data. It need not be the number of a label of the enumeration. The
+   --  other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_One_Value (This : in out T; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Item < 2**4,
+     Post =>
+       Valid (This)
+       and then One_Value (This) = Item
+       and then Two_Value (This) = Two_Value (This'Old)
+       and then Three_Value (This) = Three_Value (This'Old);
+
+   --  Sets field `two` to the integer that is in the data. It need not be the number of a label of the enumeration. The
+   --  other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_Two_Value (This : in out T; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Item < 2**8,
+     Post =>
+       Valid (This)
+       and then Two_Value (This) = Item
+       and then One_Value (This) = One_Value (This'Old)
+       and then Three_Value (This) = Three_Value (This'Old);
+
+   --  Sets field `three` to the integer that is in the data. It need not be the number of a label of the enumeration.
+   --  The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Item The new value
+   procedure Set_Three_Value (This : in out T; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Item < 2**1,
+     Post =>
+       Valid (This)
+       and then Three_Value (This) = Item
+       and then One_Value (This) = One_Value (This'Old)
+       and then Two_Value (This) = Two_Value (This'Old);
+
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
    --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
@@ -138,13 +191,13 @@ is
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
    --  padding byte.
    --
-   --  @param This The value to write. It must be valid
+   --  @param This The value to write. It must be valid and satisfy Check
    --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
    --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
    --  written, or it has failed
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    with
-     Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
+     Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
@@ -158,6 +211,9 @@ private
 
    function Valid (This : T) return Boolean
    is (This.Is_Valid);
+
+   function Check (This : T) return Boolean
+   is (Valid (This));
 
    function One_Value (This : T) return Kaitai.Types.U64
    is (This.One);

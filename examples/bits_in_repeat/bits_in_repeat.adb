@@ -12,6 +12,11 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Lo (This : in out T; Item : Kaitai.Types.U64) is
+      begin
+         This.Lo := Item;
+      end Set_Lo;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, This.Lo);
@@ -92,7 +97,11 @@ is
             Write_At := W;
             Next (This, Buffer, Position, Element);
             if Nib_Type.Valid (Element) then
-               Nib_Type.Write (Element, Target, W);
+               if Nib_Type.Check (Element) then
+                  Nib_Type.Write (Element, Target, W);
+               else
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end if;
             else
                --  The buffer is not what was parsed
                Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);

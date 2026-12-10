@@ -15,6 +15,16 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_A (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.A := Item;
+      end Set_A;
+
+      procedure Set_B (This : in out T; Item : Kaitai.Types.U8) is
+      begin
+         This.B := Item;
+      end Set_B;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_U1 (Target, W, This.A);

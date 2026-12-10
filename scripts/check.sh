@@ -48,7 +48,7 @@ step_test() {
    for spec in tests/src/*_tests.ads tests/host/*_tests.ads; do
       unit=$(basename "$spec" .ads)
       case $spec in
-         tests/host/files_tests.ads) runner=tests/host/tests_main.adb ;;
+         tests/host/files_tests.ads | tests/host/set_model_tests.ads) runner=tests/host/tests_main.adb ;;
          tests/host/*)
             echo "$spec: tests/host is for what needs the host; move the package to tests/src" >&2
             exit 1

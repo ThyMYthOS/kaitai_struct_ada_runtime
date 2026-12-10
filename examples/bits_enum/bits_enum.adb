@@ -13,6 +13,21 @@ is
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
 
+   procedure Set_One_Value (This : in out T; Item : Kaitai.Types.U64) is
+   begin
+      This.One := Item;
+   end Set_One_Value;
+
+   procedure Set_Two_Value (This : in out T; Item : Kaitai.Types.U64) is
+   begin
+      This.Two := Item;
+   end Set_Two_Value;
+
+   procedure Set_Three_Value (This : in out T; Item : Kaitai.Types.U64) is
+   begin
+      This.Three := Item;
+   end Set_Three_Value;
+
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin
       Kaitai.Writers.Align_To_Byte (W);

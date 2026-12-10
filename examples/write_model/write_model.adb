@@ -19,6 +19,16 @@ is
             This.Is_Valid := Kaitai.Streams.OK (S);
          end Parse;
 
+         procedure Set_X (This : in out T; Item : Kaitai.Types.S16) is
+         begin
+            This.X := Item;
+         end Set_X;
+
+         procedure Set_Y (This : in out T; Item : Kaitai.Types.S16) is
+         begin
+            This.Y := Item;
+         end Set_Y;
+
          procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
          begin
             Kaitai.Writers.Write_S2le (Target, W, This.X);
@@ -93,7 +103,11 @@ is
          Kaitai.Writers.Write_U1 (Target, W, This.Code);
          case This.Body_Field.Kind is
             when Body_Is_Point =>
-               Entry_Type.Point_Type.Write (This.Body_Field.Point, Target, W);
+               if Entry_Type.Point_Type.Check (This.Body_Field.Point) then
+                  Entry_Type.Point_Type.Write (This.Body_Field.Point, Target, W);
+               else
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end if;
 
             when Body_Is_Text  =>
                Entry_Type.Text_Type.Write (This.Body_Field.Text, Buffer, Target, W);
@@ -121,6 +135,21 @@ is
          end if;
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      procedure Set_Version (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+      begin
+         This.Version := Item;
+      end Set_Version;
+
+      procedure Set_Flags (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+      begin
+         This.Flags := Item;
+      end Set_Flags;
+
+      procedure Set_Len_Name (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+      begin
+         This.Len_Name := Item;
+      end Set_Len_Name;
 
       procedure Write
         (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
@@ -196,7 +225,11 @@ is
                pragma Loop_Variant (Decreases => Remaining (Position));
                Next (This, Buffer, Position, Element);
                if Entry_Type.Point_Type.Valid (Element) then
-                  Entry_Type.Point_Type.Write (Element, Target, W);
+                  if Entry_Type.Point_Type.Check (Element) then
+                     Entry_Type.Point_Type.Write (Element, Target, W);
+                  else
+                     Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+                  end if;
                else
                   --  The buffer is not what was parsed
                   Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
@@ -390,7 +423,11 @@ is
             pragma Loop_Variant (Decreases => Remaining (Position));
             Next (This, Buffer, Position, Element);
             if Entry_Type.Point_Type.Valid (Element) then
-               Entry_Type.Point_Type.Write (Element, Target, W);
+               if Entry_Type.Point_Type.Check (Element) then
+                  Entry_Type.Point_Type.Write (Element, Target, W);
+               else
+                  Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);
+               end if;
             else
                --  The buffer is not what was parsed
                Kaitai.Writers.Fail (W, Kaitai.Types.Validation_Expr);

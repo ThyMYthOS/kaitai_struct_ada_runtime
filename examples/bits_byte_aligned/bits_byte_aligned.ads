@@ -37,6 +37,7 @@ is
    --        --  Kaitai.Writers.Status (W) tells why they could not be written
    --     end if;
 
+   use type Kaitai.Types.U8;
    use type Kaitai.Types.U64;
 
    --  The type `foo` of the description (`bits_byte_aligned::foo`)
@@ -48,6 +49,13 @@ is
 
       --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
       function Valid (This : T) return Boolean;
+
+      --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+      --  restricted by the description, so it holds wherever Valid holds.
+      --
+      --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+      --  requires it, and so does everything that relies on a value reading back as it was set.
+      function Check (This : T) return Boolean;
 
       --  Parses one `bits_byte_aligned::foo` at the position of S and leaves S behind it.
       --
@@ -68,11 +76,19 @@ is
         Post =>
           Kaitai.Streams.Is_Valid (S, Buffer)
           and then Kaitai.Streams.Advanced (S'Old, S)
-          and then Valid (This) = Kaitai.Streams.OK (S);
+          and then Valid (This) = Kaitai.Streams.OK (S)
+          and then (if Valid (This) then Check (This));
 
       --  Field `inner`, a bit field of 19 bits
       function Inner (This : T) return Kaitai.Types.U64
       with Pre => Valid (This);
+
+      --  Sets field `inner`, a bit field of 19 bits. The other fields keep their values.
+      --
+      --  @param This The value to change. It must be valid; it still is afterwards
+      --  @param Item The new value
+      procedure Set_Inner (This : in out T; Item : Kaitai.Types.U64)
+      with Inline, Pre => Valid (This) and then Item < 2**19, Post => Valid (This) and then Inner (This) = Item;
 
       --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
       --
@@ -87,13 +103,13 @@ is
       --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as
       --  the padding byte.
       --
-      --  @param This The value to write. It must be valid
+      --  @param This The value to write. It must be valid and satisfy Check
       --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
       --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
       --  written, or it has failed
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
       with
-        Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
+        Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
    private
@@ -105,6 +121,9 @@ is
 
       function Valid (This : T) return Boolean
       is (This.Is_Valid);
+
+      function Check (This : T) return Boolean
+      is (Valid (This));
 
       function Inner (This : T) return Kaitai.Types.U64
       is (This.Inner);
@@ -118,6 +137,13 @@ is
 
    --  True if This is the result of a Parse that succeeded. The accessors below require it, and so does Write.
    function Valid (This : T) return Boolean;
+
+   --  True if This is a value that Parse could have given: Valid holds, and nothing that a setter can change is
+   --  restricted by the description, so it holds wherever Valid holds.
+   --
+   --  Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write
+   --  requires it, and so does everything that relies on a value reading back as it was set.
+   function Check (This : T) return Boolean;
 
    --  True if everything that This refers to lies within Buffer. It holds for the buffer that This was parsed from. The
    --  operations below that take a buffer require it, for This or for a position taken from This; give them that same
@@ -146,7 +172,8 @@ is
        Kaitai.Streams.Is_Valid (S, Buffer)
        and then Kaitai.Streams.Advanced (S'Old, S)
        and then Valid (This) = Kaitai.Streams.OK (S)
-       and then Belongs_To (This, Buffer);
+       and then Belongs_To (This, Buffer)
+       and then (if Valid (This) then Check (This));
 
    --  Field `one`, a bit field of 6 bits
    function One (This : T) return Kaitai.Types.U64
@@ -197,6 +224,231 @@ is
    function Six (This : T) return Kaitai.Types.U64
    with Pre => Valid (This);
 
+   --  Sets field `one`, a bit field of 6 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_One (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**6,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then One (This) = Item
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `byte_1`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Byte_1 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Byte_1 (This) = Item
+       and then One (This) = One (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `two`, a bit field of 3 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Two (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**3,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Two (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `three`, a single bit. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Three (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Boolean)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Three (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `four`, a bit field of 14 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Four (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**14,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Four (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `full_byte`, a bit field of 8 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Full_Byte (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**8,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Full_Byte (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `byte_4`, an unsigned integer of 1 byte. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Byte_4 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer),
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Byte_4 (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `five`, a bit field of 22 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Five (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**22,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Five (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old))
+       and then Six (This) = Six (This'Old);
+
+   --  Sets field `six`, a bit field of 8 bits. The other fields keep their values.
+   --
+   --  @param This The value to change. It must be valid; it still is afterwards
+   --  @param Buffer The buffer that This was parsed from, unchanged
+   --  @param Item The new value
+   procedure Set_Six (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64)
+   with
+     Inline,
+     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Item < 2**8,
+     Post =>
+       Valid (This)
+       and then Belongs_To (This, Buffer)
+       and then Six (This) = Item
+       and then One (This) = One (This'Old)
+       and then Byte_1 (This) = Byte_1 (This'Old)
+       and then Two (This) = Two (This'Old)
+       and then Three (This) = Three (This'Old)
+       and then Kaitai.Types."=" (Byte_2 (This), Byte_2 (This'Old))
+       and then Four (This) = Four (This'Old)
+       and then Foo_Type."=" (Byte_3 (This), Byte_3 (This'Old))
+       and then Full_Byte (This) = Full_Byte (This'Old)
+       and then Byte_4 (This) = Byte_4 (This'Old)
+       and then Five (This) = Five (This'Old)
+       and then Kaitai.Types."=" (Bytes_Term (This), Bytes_Term (This'Old));
+
    --  Writes This to Target, at the position of W, and leaves W behind what it wrote.
    --
    --  It does not raise an exception. If Target has not room enough, or the value cannot be written (the expression of
@@ -210,7 +462,7 @@ is
    --  bits are written as zeros, bytes after a terminator in a field with a size as the terminator byte, padding as the
    --  padding byte.
    --
-   --  @param This The value to write. It must be valid
+   --  @param This The value to write. It must be valid and satisfy Check
    --  @param Buffer The buffer that This was parsed from, unchanged. What This refers to is written from it
    --  @param Target Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))
    --  @param W Where to write in Target, for example Kaitai.Writers.Open (Target). Afterwards it is behind the bytes
@@ -218,7 +470,11 @@ is
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)
    with
-     Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
+     Pre  =>
+       Valid (This)
+       and then Check (This)
+       and then Belongs_To (This, Buffer)
+       and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
 private
@@ -240,10 +496,13 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Foo_Type.Valid (This.Byte_3));
+   is (This.Is_Valid and then Foo_Type.Valid (This.Byte_3) and then Foo_Type.Check (This.Byte_3));
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Types.Within (This.Byte_2, Buffer) and then Kaitai.Types.Within (This.Bytes_Term, Buffer));
+
+   function Check (This : T) return Boolean
+   is (Valid (This));
 
    function One (This : T) return Kaitai.Types.U64
    is (This.One);

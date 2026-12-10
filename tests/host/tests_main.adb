@@ -4,6 +4,7 @@
 
 with Ada.Command_Line;
 with Files_Tests;
+with Set_Model_Tests;
 with Test_Support;
 with Tests_Part_1;
 with Tests_Part_2;
@@ -12,6 +13,7 @@ with Tests_Part_3;
 procedure Tests_Main is
 begin
    Files_Tests.Run;
+   Set_Model_Tests.Run;
    Tests_Part_1;
    Tests_Part_2;
    Tests_Part_3;

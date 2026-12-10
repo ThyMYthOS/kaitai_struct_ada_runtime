@@ -83,7 +83,7 @@ is
        and then Belongs_To (This, Buffer),
      Subprogram_Variant => (Decreases => Depth, Decreases => 2);
 
-   --  Field `code`, an unsigned integer of 1 byte
+   --  Field `code`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
    function Code (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
 

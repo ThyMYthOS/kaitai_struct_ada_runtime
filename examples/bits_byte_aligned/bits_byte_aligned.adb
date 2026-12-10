@@ -13,6 +13,11 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Inner (This : in out T; Item : Kaitai.Types.U64) is
+      begin
+         This.Inner := Item;
+      end Set_Inner;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Align_To_Byte (W);
@@ -44,6 +49,51 @@ is
       Kaitai.Streams.Read_Bits_Int_Be (Buffer, S, 8, This.Six);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Set_One (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.One := Item;
+   end Set_One;
+
+   procedure Set_Byte_1 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+   begin
+      This.Byte_1 := Item;
+   end Set_Byte_1;
+
+   procedure Set_Two (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.Two := Item;
+   end Set_Two;
+
+   procedure Set_Three (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Boolean) is
+   begin
+      This.Three := Item;
+   end Set_Three;
+
+   procedure Set_Four (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.Four := Item;
+   end Set_Four;
+
+   procedure Set_Full_Byte (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.Full_Byte := Item;
+   end Set_Full_Byte;
+
+   procedure Set_Byte_4 (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U8) is
+   begin
+      This.Byte_4 := Item;
+   end Set_Byte_4;
+
+   procedure Set_Five (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.Five := Item;
+   end Set_Five;
+
+   procedure Set_Six (This : in out T; Buffer : Kaitai.Types.Bytes; Item : Kaitai.Types.U64) is
+   begin
+      This.Six := Item;
+   end Set_Six;
 
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)

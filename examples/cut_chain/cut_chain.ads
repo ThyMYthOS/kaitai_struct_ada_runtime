@@ -97,7 +97,7 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 1);
 
-      --  Field `len`, an unsigned integer of 1 byte
+      --  Field `len`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Len (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -196,7 +196,7 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 2);
 
-      --  Field `tag`, an unsigned integer of 1 byte
+      --  Field `tag`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Tag (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -279,7 +279,7 @@ is
           and then Valid (This) = Kaitai.Streams.OK (S)
           and then Belongs_To (This, Buffer);
 
-      --  Field `len`, an unsigned integer of 1 byte
+      --  Field `len`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Len (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -377,7 +377,7 @@ is
           and then Valid (This) = Kaitai.Streams.OK (S)
           and then Belongs_To (This, Buffer);
 
-      --  Field `tag`, an unsigned integer of 1 byte
+      --  Field `tag`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Tag (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 

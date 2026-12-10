@@ -12,6 +12,11 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      procedure Set_Lo (This : in out T; Item : Kaitai.Types.U64) is
+      begin
+         This.Lo := Item;
+      end Set_Lo;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, This.Lo);
@@ -27,6 +32,16 @@ is
       Kaitai.Streams.Read_U1 (Buffer, S, This.D);
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
+
+   procedure Set_A (This : in out T; Item : Kaitai.Types.U64) is
+   begin
+      This.A := Item;
+   end Set_A;
+
+   procedure Set_D (This : in out T; Item : Kaitai.Types.U8) is
+   begin
+      This.D := Item;
+   end Set_D;
 
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

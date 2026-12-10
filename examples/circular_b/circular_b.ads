@@ -83,7 +83,7 @@ is
        and then Belongs_To (This, Buffer),
      Subprogram_Variant => (Decreases => Depth, Decreases => 1);
 
-   --  Field `initial`, an unsigned integer of 1 byte
+   --  Field `initial`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
    function Initial (This : T) return Kaitai.Types.U8
    with Pre => Valid (This);
 

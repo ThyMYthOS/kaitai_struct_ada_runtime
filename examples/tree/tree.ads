@@ -100,7 +100,7 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 1);
 
-      --  Field `num_entries`, an unsigned integer of 1 byte
+      --  Field `num_entries`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Num_Entries (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -203,11 +203,13 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 2);
 
-      --  Field `kind`, an unsigned integer of 1 byte. 0 for a file, 1 for a directory.
+      --  Field `kind`, an unsigned integer of 1 byte. 0 for a file, 1 for a directory. It has no setter: the type is
+      --  part of a cycle.
       function Kind (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
-      --  Field `name`, an unsigned integer of 1 byte. A number that stands for the name.
+      --  Field `name`, an unsigned integer of 1 byte. A number that stands for the name. It has no setter: the type is
+      --  part of a cycle.
       function Name (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -305,7 +307,8 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 1);
 
-      --  Field `more`, an unsigned integer of 1 byte. 1 if another link follows.
+      --  Field `more`, an unsigned integer of 1 byte. 1 if another link follows. It has no setter: the type is part of
+      --  a cycle.
       function More (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 
@@ -406,7 +409,7 @@ is
           and then Belongs_To (This, Buffer),
         Subprogram_Variant => (Decreases => Depth, Decreases => 2);
 
-      --  Field `value`, an unsigned integer of 1 byte
+      --  Field `value`, an unsigned integer of 1 byte. It has no setter: the type is part of a cycle.
       function Value (This : T) return Kaitai.Types.U8
       with Pre => Valid (This);
 

@@ -77,15 +77,17 @@ is
              and then Valid (This) = Kaitai.Streams.OK (S);
 
          --  Field `some_int`, an unsigned integer of 4 bytes, in the byte order that is decided when the data are
-         --  parsed
+         --  parsed. It has no setter: the byte order of the type depends on a value.
          function Some_Int (This : T) return Kaitai.Types.U32
          with Pre => Valid (This);
 
-         --  Field `some_int_be`, an unsigned integer of 2 bytes, big endian
+         --  Field `some_int_be`, an unsigned integer of 2 bytes, big endian. It has no setter: the byte order of the
+         --  type depends on a value.
          function Some_Int_Be (This : T) return Kaitai.Types.U16
          with Pre => Valid (This);
 
-         --  Field `some_int_le`, an unsigned integer of 2 bytes, little endian
+         --  Field `some_int_le`, an unsigned integer of 2 bytes, little endian. It has no setter: the byte order of the
+         --  type depends on a value.
          function Some_Int_Le (This : T) return Kaitai.Types.U16
          with Pre => Valid (This);
 

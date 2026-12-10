@@ -221,6 +221,10 @@ package body Substreams_Tests is
       Check (Between (From, S) = (First => 7, Last => 8) and then V = 124, "two bytes read");
       Skip (S, 6);
       Check (Between (From, S) = (First => 7, Last => 14), "up to the end");
+      Check (Span (Data, From, S) = (First => 7, Last => 14), "span: the same as Between where S is later");
+      Check (Is_Empty (Span (Data, From, From)), "span: nothing read yet");
+      Check (Is_Empty (Span (Data, S, From)), "span: an earlier state is not a span");
+      Check (Is_Empty (Span (Data, From, Open (Data (Data'First .. Data'First + 3)))), "span: another window is none");
 
       Group ("Sizes and counts from expressions");
       Check (To_Size (0) = 0 and then To_Size (17) = 17, "a size");

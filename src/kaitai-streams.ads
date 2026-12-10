@@ -648,6 +648,18 @@ is
        and then Between'Result.Last = Next_Index (To) - 1
        and then Covers (From, Between'Result);
 
+   --  The bytes that a stream passed over from the state From to the state To as a slice of the buffer, up to
+   --  and including the byte that a bit field has begun.  It is empty if To is not a later state of the stream
+   --  that From is, so that it can be asked for without a proof that it is.  This is the input that a value
+   --  occupied, as a value that is written again from the buffer needs it.
+   function Span (Buffer : Bytes; From, To : Stream) return Slice
+   with
+     Post =>
+       (if Same_Window (From, To) and then Next_Index (From) <= Next_Index (To)
+        then Span'Result = Between (From, To)
+        else Is_Empty (Span'Result))
+       and then (if Is_Valid (To, Buffer) then Within (Span'Result, Buffer));
+
    --  Read Count elements of Element_Size bytes each, which is how a
    --  repetition of a type of fixed size is read: the elements stay in the
    --  buffer and are decoded when asked for.
@@ -802,5 +814,10 @@ private
 
    function Between (From, To : Stream) return Slice
    is (First => From.Next, Last => To.Next - 1);
+
+   function Span (Buffer : Bytes; From, To : Stream) return Slice
+   is (if Same_Window (From, To) and then From.Next <= To.Next
+       then (First => From.Next, Last => To.Next - 1)
+       else (First => 1, Last => 0));
 
 end Kaitai.Streams;

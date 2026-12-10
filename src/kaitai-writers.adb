@@ -208,6 +208,20 @@ is
       end if;
    end Seek;
 
+   procedure Seek_Zeroed (Target : in out Bytes; W : in out Writer; To : Length) is
+   begin
+      if W.State = Success and then To <= W.Last - W.First + 1 then
+         if W.First + To > W.High then
+            Fill (Target, W.High, W.First + To - W.High, 0);
+            W.High := W.First + To;
+         end if;
+         W.Free := 0;
+         W.Next := W.First + To;
+      else
+         Run_Out (W);
+      end if;
+   end Seek_Zeroed;
+
    procedure Skip (Target : in out Bytes; W : in out Writer; Count : Length) is
    begin
       if Available (W, Count) then

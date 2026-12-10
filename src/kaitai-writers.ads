@@ -189,6 +189,33 @@ is
                    and then Written (W).Last = Length'Max (Written (W'Old).Last, Next_Index (W) - 1)
                  else Refused (W'Old, W, Capacity_Exceeded));
 
+   --  Move to the position To as Seek does, and where To is beyond Written, write zeros from the end of
+   --  Written up to To, so that the output does not depend on what the target held in the bytes that the move
+   --  jumps over.  Written grows to To.  What Written covers already is not changed.  This is how a value
+   --  that lies at a position of its own, an instance with `pos`, gets there.  Fails with Capacity_Exceeded
+   --  if To is beyond the end, and writes nothing then.
+   procedure Seek_Zeroed (Target : in out Bytes; W : in out Writer; To : Length)
+   with
+     Pre  => Is_Valid (W, Target),
+     Post =>
+       Is_Valid (W, Target)
+       and then Same_Window (W'Old, W)
+       and then (if OK (W'Old) and then To <= Size (W'Old)
+                 then
+                   OK (W)
+                   and then Pos (W) = To
+                   and then Bits_Free (W) = 0
+                   and then Written (W).First = Written (W'Old).First
+                   and then Written (W).Last = Length'Max (Written (W'Old).Last, Next_Index (W) - 1)
+                   and then Kept
+                              (Target'Old,
+                               Target,
+                               Written (W'Old).Last + 1,
+                               (if To > Size (Written (W'Old)) then To - Size (Written (W'Old)) else 0))
+                   and then (if To > Size (Written (W'Old))
+                             then Filled (Target, Written (W'Old).Last + 1, To - Size (Written (W'Old)), 0))
+                 else Refused (W'Old, W, Capacity_Exceeded) and then Target = Target'Old);
+
    --  Write Count zero bytes.  Fails with Capacity_Exceeded if fewer are
    --  left.  The output does not depend on what the target held before,
    --  which is why this writes zeros instead of leaving the bytes alone;

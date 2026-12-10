@@ -21,6 +21,7 @@ with String_Table_Tests;
 with Tree_Tests;
 with Write_Model_Tests;
 with Writers_Multi_Tests;
+with Writers_Seek_Tests;
 
 procedure Tests_Part_3 is
 begin
@@ -47,4 +48,5 @@ begin
    Repeat_Switch_Tests.Run;
    Tree_Tests.Run;
    Writers_Multi_Tests.Run;
+   Writers_Seek_Tests.Run;
 end Tests_Part_3;

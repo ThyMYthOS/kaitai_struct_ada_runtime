@@ -19,7 +19,9 @@ the construct; [compiler/SURVEY.md](compiler/SURVEY.md) has the list. Of the
 difference, two cannot be translated, and 32 are for formats that are
 rejected ([compiler/SUITE.md](compiler/SUITE.md)). With the option
 `--read-write` the compiler also generates `Write`, which writes a parsed
-value again. There are no operations yet that change a value or build one
+value again, and setters for the number fields (integers, enumerations,
+Booleans, bit fields) with a function `Check` that `Write` requires. There
+are no operations yet that change bytes, strings or elements, or build a value
 from nothing. The
 [plan](https://github.com/ThyMYthOS/kaitai_struct_ada_runtime/issues/1) (in
 German) tracks what is decided, measured and done.

@@ -2879,10 +2879,140 @@ Where the bytes of the input are not the right bytes, the instance has to be wri
 the instances that `Parse` keeps (above), and it will be the case of an instance of a value that a later step builds
 instead of parsing (W3, W4).
 
-There are no operations yet that change a parsed value or build one from
-nothing. `examples/write_model` is generated with `--read-write`; a file
-`options` in the directory of an example holds the options that
+There are no operations yet that build a value from nothing (W4). `examples/write_model` and `examples/set_model` are
+generated with `--read-write`; a file `options` in the directory of an example holds the options that
 `scripts/generate-examples.sh` gives the compiler.
+
+### Changing a value
+
+With `--read-write` a parsed value can be changed number by number and written again. `T` stays private and is not
+built field by field: there is one procedure for each number that nothing else depends on, one function `Check` that
+says whether the changed value can be written, and `Write` requires `Check`.
+
+```ada
+Parse (R, Buffer, S);                         --  R is valid, and Check (R) holds: Parse establishes it
+if Valid (R) then
+   Set_Version (R, Buffer, 3);                --  the other fields keep their values
+   Set_Mode (R, Buffer, Mode_Run);            --  an enumeration is set by its label
+   if Check (R) then                          --  the description accepts what was set
+      Write (R, Buffer, Target, W);           --  requires Valid (R) and Check (R)
+   end if;
+end if;
+```
+
+A caller that parses and writes without setting anything needs no extra line: the postcondition of `Parse` is
+`(if Valid (This) then Check (This))`, so `Write` after `Parse` is proved as before (`examples/write_model` and the
+other examples that are generated with `--read-write` are proved unchanged in their callers). A caller that sets and
+does not test `Check` is rejected by GNATprove (`Write` has `Check (This)` in its precondition); see the example
+`examples/set_model` and its tests (`tests/host/set_model_tests.adb`).
+
+**Setters.** `Set_<Field> (This : in out T; [Buffer : Bytes;] Item : <type>)`, with `Inline`. Its precondition is
+`Valid (This)`, `Belongs_To (This, Buffer)` for a type that has views of the buffer (it takes the buffer as
+`Parse` and the accessors of such a type do), and `Has_<Field> (This)` for a field with an `if`. The postcondition says
+that `This` is valid, that `Belongs_To` holds, that the accessor of the field returns `Item` and that the accessor of every
+other stored member returns what it returned before (`X (This) = X (This'Old)`; a slice or a nested value with the
+`=` of its package). The frame is stated one by one, because the accessors are expression functions in the private part
+that a caller cannot see. `Valid` stays true after a setter, and so do the accessors: a value that fails `Check` can still
+be read; it cannot be written.
+
+| Field | Setters |
+|---|---|
+| integer, bit field (`bN`) | `Set_X (Item : U8 ...)` of the stored type; for a bit field `Item < 2 ** N` is in the precondition |
+| Boolean (`b1`, `type: bool`) | `Set_X (Item : Boolean)` |
+| enumeration | `Set_X_Value (Item : <integer>)` (what the data hold, a number that is no label too) and `Set_X (Item : X_Enum)` (a label; not for an enumeration with a value above `S64'Last`) |
+| float | `Set_X_Bits (Item : U32 or U64)`: the bits that the data hold; there is no setter for a float value, as the library has no conversion from a float to its bits |
+
+**What `Check` tests.** `Check (This) = Valid (This) and then <terms>`, an expression function in the private part
+(it needs no more than the stored members: no re-parse and no loop). The terms:
+
+- the `valid` of every field that has a setter (`eq`, `min`, `max`, `range`, `any-of`, `in-enum`, `expr`), as the
+  generated `Parse` tests it. A `valid` that reads bytes or a float is not stated; the field has no setter then.
+- the `if` of a field that has a setter that its condition reads: `Has_X (This) = (<the condition>)`. `Write` writes a
+  field that has an `if` exactly where `Parse` found it (the flag `Has_X` that `T` keeps), so a number that the condition
+  reads can be set, and `Check` fails if the condition no longer agrees with the flag. The flag itself is not changed: a field
+  that is not there cannot be put there, and a field that is there cannot be removed, because a field that is added would
+  have no value (setters of the elements and of `bytes` and `str` come with W4).
+- the `size` of a field of bytes or a string, where the size is the plain size (`size: expr` with no terminator and no
+  padding): `Size (This.X) = <size expression>`. A length field can be changed, and `Check` fails unless the slice is of the
+  new length. A shorter slice is not made by a setter (that is W4).
+- the nested value of a field: `Parent.Valid` includes `Child.Check (This.Field)` for a field of a type that has setters, so
+  a `Check` of the parent holds only where the children's hold. Every other call of the `Write` of such a type (a
+  repetition, a late field, a `switch-on` case, a value cut from bytes) is guarded in the generated body by
+  `if Child.Check (X) then ... else Kaitai.Writers.Fail (W, Validation_Expr)`, and costs a few lines.
+
+**No setter.** A number gets a setter only if no construct of the description reads it that `Check` does not state.
+The accessor of a field that gets none says why in its comment (`It has no setter: ...`). The reasons are:
+
+| Reason | Why |
+|---|---|
+| read by a `repeat-expr` or `repeat-until`, a `switch-on`, a `process`, a byte order, an argument of a nested type, the `valid` of another field, a parse instance, or a read through `_parent` or `_root` | the number is a count, a case, a key or a value that the bytes after it depend on; changing it would change how they must be written, and `Check` does not restate that (a repetition would need `Count (Items) = <count>`, a `switch-on` the case that was parsed, and so on) |
+| the field follows a field with `consume: false` | the terminator that the earlier field stopped at is the beginning of the bytes of the later fields, so the later fields are read by the terminator search (`x_cut_bytes`, `x_cut_term`, `term_strz_utf16_v1`: setting `mark` changed what the earlier field read) |
+| the type has parse instances, or a type nested in it has (at any depth), is opaque, is part of a cycle, takes the byte order from a value, or has a `process`, a repetition, a `switch-on` field or values of other types (parameters, `_parent`, `_root`) | the type is not covered in this step; its fields have no setters, but the nested types of a covered shape do. A parse instance of a nested type that lies in the stream of its parent reads bytes by position: `x_inst_bits` has `n` at position 0 of the stream, so the first field of the parent is read by it, and setting it gave a value that did not read back |
+| the `valid` of the field reads bytes or a float | `Check` cannot state it |
+
+A `contents` field has no setter; bytes, strings, nested values and elements are not set in this step.
+
+**Soundness.** Where `Check` holds, `Write` writes bytes that `Parse` reads back as the value that was set: the
+accessors return what they returned, and the fields that were not set are as they were. That is tested for the
+setters: `scripts/diff-python.sh --set` sets the first eight fields of the top-level type of every description that has
+setters, with up to eight values each (the old, 0, 1, +1, -1, the greatest, labels), and compares the dump of the value
+that was set with the dump of what was written and read again, in Ada and in Python (compiler/README.md). Its first run
+over the suite and `compiler/diff-formats` found three classes of fields that `Check` did not protect (a field after a
+`consume: false`, a field read by the instance of a nested type, the names of unnamed fields in the harness itself), which are the
+rows of the table above and the reason for the harness. Nested types are not set by the script (only the top-level type),
+and the other fields of the nested types are covered by the same rules; a setter below the top level is tested only
+where a type of that kind is the top-level type of another description.
+
+**Why this form, and what it costs.** Three questions were settled by building alternatives by hand (the prototypes of
+the preparation step, `P0`, in crates of four fields (`fields4`), of fields with `valid` and `contents` (`flat_chk`), of a
+nested value (`n_*`) and of a repetition (`r_a1`); GNATprove at `--level=1 --timeout=5`; the instructions are cachegrind
+counts per record of parse, one change, write. They were not rebuilt in the emitter; only the chosen form was):
+
+1. How `Write` requires `Check` without breaking the callers of today. Chosen: the postcondition of `Parse` gives `Check`
+   and `Write` requires it (235 instructions in `flat_chk`, 55 checks). The alternatives: a flag that a function
+   `Checked` sets inside `T` (269 instructions, 65 checks, and every existing caller needs one more line to call it);
+   `Check` in the precondition of each setter (238, 54); a `Write` that checks and fails at run time (237, 57; the
+   failure is not visible to the prover, and the caller learns of it from the status of the writer, which `Write` of today
+   reports only for the target). A caller that parses and writes needs no extra line with the chosen form; one that
+   sets and does not test `Check` is rejected (`Write` after `Set_Version (R, Input, 7)` on `examples/set_model`:
+   "precondition might fail, cannot prove `Version (This) <= 3`"; with `if Check (R) then` it is proved).
+2. What `Check` tests: see above. `Check` is arithmetic on the stored members for numbers, enumerations, `valid`, `if`
+   and the plain `size` (no re-parse and no loop); a string slice would need a scan (no terminator inside), so strings
+   and bytes are not set in this step.
+3. The form of the setter: one setter for each field on the private `T` (chosen; 55 checks in `fields4`, 144 instructions)
+   against one setter that takes a record of all fields (24 checks, 150 instructions); for a nested value
+   `Set_Header (This, Header.T)` (72 checks) against path setters, `Set_Header_Version` (111 and 113 checks). Nested values
+   are not set in this step: the setters of a nested type change a value of that type that was parsed on its own, and the
+   parent has none.
+
+The numbers of this step, on `examples/set_model` (a record of 14 bytes with seven fields; host, `-O2 -gnatn -gnatp`,
+cachegrind): parse and write 564 instructions before and after (the contracts are not executed, so `Check` costs
+nothing to a caller that does not set); parse, `Set_Version`, `Check`, write 589 (25 more); `T'Size` 384 bits before and
+after (the setters add no component). The code that is generated without `--read-write` is the same, file by file, as
+before (1052 files compared).
+
+The proof pays for the setters and for `Check`: the lines grow, and so do the checks. Seconds of `gnatprove` with
+`--level=1 --timeout=5`, `-j2` and an empty cache for the generated package of one format together with the checks of the
+library that the project proves, before (a85202e) and after, with `--read-write` (wall; the CPU seconds are about twice
+that):
+
+| Format | Lines | Checks | Seconds |
+|---|---:|---:|---:|
+| `bits_simple` | 265 to 472 | 3501 to 3853 | 94 to 99 |
+| `bits_enum` | 191 to 250 | 3488 to 3510 | 79 to 77 |
+| `enum_0` | 164 to 240 | 3473 to 3496 | 79 to 80 |
+| `enum_1` | 331 to 407 | 3493 to 3516 | 79 to 82 |
+| `if_struct` | 503 to 602 | 3523 to 3556 | 93 to 95 |
+| `fixed_struct` | 518 to 837 | 3560 to 4381 | 90 to 169 |
+| `params_def` | 184 to 215 | 3474 to 3485 | 79 to 80 |
+| `repeat_n_struct` | 349 to 391 | 3507 to 3519 | 84 to 84 |
+| `user_type` | 212 to 255 | 3474 to 3485 | 77 to 81 |
+| `x_set_flat` (every kind of number field) | 435 to 695 | 3538 to 3910 | 106 to 167 |
+
+The formats with few number fields pay a few seconds; the ones that have many (`fixed_struct`, `x_set_flat`) take about
+as long again. Every setter states the unchanged value of all other fields in its postcondition, so n setters state about
+n squared equalities; that is the probable cause, it was not measured separately. The first run (`bits_simple` before,
+564 s) is not comparable (the cause was not found) and was repeated (94 s). Every setter and `Check` of these formats is proved without a message.
 
 ### Writing types that contain themselves
 

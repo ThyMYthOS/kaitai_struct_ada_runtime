@@ -274,6 +274,16 @@ not generated 32 (34), not translated 2 (2). The two tests that are generated no
 `instance_in_repeat_until`, are canonical: `Write` writes the kept instance from its value at the position that `Parse`
 read it from, so N is larger than C (`wrote 20 of 16`, `wrote 16 of 10`), and a second `Write` gives the same bytes.
 
+### The step that writes setters and `Check` (2026-12-10)
+
+Same script and tests, with the compiler of a85202e and with the one that generates the setters and `Check`: passed 240
+(240), canonical 45 (45), failed 0 (0), error 0 (0), known difference 1 (1), build failed 0 (0), not generated 32 (32),
+not translated 2 (2). The test programs do not call a setter, so the step changes nothing in the round trip; what the
+run shows is that the generated packages with the setters and `Check` compile and
+that `Write` with the added precondition `Check (This)` is still called correctly by the programs, which call `Parse` and
+then `Write`, where `Parse` promises `Check`. The setters themselves are compared with the Python target by
+`scripts/diff-python.sh --set` (see `compiler/README.md`), not by the suite, which has no test that changes a value.
+
 ### The canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of

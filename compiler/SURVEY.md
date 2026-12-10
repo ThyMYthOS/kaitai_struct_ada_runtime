@@ -241,3 +241,37 @@ and the `parsed` count rises from 10891 to 11100. The round trip of the suite gi
 0, known difference 1, not generated 32 (34), not translated 2; the two new canonical tests are `instance_in_repeat_expr`
 and `instance_in_repeat_until`, which write 20 of 16 and 16 of 10 bytes (the instances reach beyond the `seq`).
 
+
+### The step that writes setters and `Check` (2026-12-10)
+
+Same surveys with `--prove --read-write` and `--level=1 --timeout=5` (cache), the compiler of this step, over the suite, the
+gallery (one run for each of its 29 directories and sub-directories) and `compiler/diff-formats` (now 106 descriptions with
+the four new `x_set_*`). The compiler of this survey differs from the final one in one line (a label setter of a field
+that is stored as `S64` had a precondition that holds for every value and drew the compiler warning "explicit membership
+test may be optimized away" in `enum_long_range_s` and ten more formats); the 11 formats whose generated files differ
+from it were compiled and proved again with the final compiler (11 of 11 without a message).
+
+| | before (a85202e) | after |
+|---|---:|---:|
+| suite, generated with `--read-write` | 302 of 334 | **302 of 334** (32 rejected, the same) |
+| suite, compiled without a message | 302 | **302** |
+| suite, proved without a message | 302 | **302** |
+| gallery, generated with `--read-write` | 71 of 192 | **71 of 192** |
+| gallery, proved without a message | 69 of 71 | **69 of 71** (`gif` four messages, `wmf` one warning; both measured with the compiler of a85202e and of this step, the same messages at other lines) |
+| `compiler/diff-formats`, generated | 99 of 101 | **104 of 106** (`x_kept`, `x_cycle_cut` rejected; four new) |
+| `compiler/diff-formats`, proved without a message | 99 | **104** |
+
+Counts of what gets a setter (a temporary inventory in the compiler, one line per number field, over the same formats; 477 formats generated with
+`--read-write`, 1250 types, 2073 number fields): 1376 fields have a setter (integer 952, bit field 170, enumeration 116,
+Boolean 93, float 45, the last as `Set_X_Bits`), 88 of them with a relation that `Check` states (`if` condition or
+`size`); 480 of the 1250 types have at least one setter. The 697 fields without a setter, by cause: the type is not of the covered shape 636 (repetition 222, parse instances 184,
+cycle 70, `switch-on` field 59, nested type with parse instances 44, values from outside 28, `process` 18, byte order from
+a value 8, field of a late or opaque type 3); the field is read elsewhere (by another field's repeat, `switch-on` or
+`size`, by a read through `_parent` or `_root`, by an argument, or it is the terminator that a `consume: false` field leaves
+in the stream) 58 (the comment of the accessor says which); the `valid` of the field cannot be stated 3. Suite alone:
+446 of 576 fields (195 of 584 types); gallery: 717 of 1017 (193 of 399 types); diff-formats: 213 of 480 (92 of 267 types,
+59 of the fields without a setter are in types in cycles).
+
+Without the option the generated files of all 1052 formats (suite, gallery, `compiler/diff-formats`) are byte for byte
+those of a85202e; with it 567 files change (35567 lines added, 4876 removed, which are lines of `Pre` and `Post` that
+are wrapped differently, the `@param This` line and the `Parse` postcondition) and no format is lost.

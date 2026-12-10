@@ -4,6 +4,22 @@
 
 ### Added
 
+- `--read-write` generates setters for the numbers of a type, a function `Check` and a `Write` that requires it. A
+  setter `Set_X (This, [Buffer,] Item)` changes an integer, a bit field, a Boolean, an enumeration (`Set_X_Value` for the
+  integer in the data and `Set_X` for a label) or the bits of a float (`Set_X_Bits`) of the private `T`, with the frame of
+  the other fields in its postcondition. `Check (This)` says whether the value can be written: `Valid`, the `valid` of
+  the fields that have setters, the `if` of a field (the flag that `Parse` kept is what the condition says) and the plain
+  `size` of bytes and strings (the slice has the size that the expression gives). `Write`, `Write_Seq` and
+  `Write_Instances` have `Check (This)` in their precondition, and the postcondition of `Parse` is
+  `(if Valid (This) then Check (This))`, so a caller that parses and writes is proved as before; one that sets and writes
+  without `Check` is rejected by GNATprove. A number that something reads (a count, a `switch-on`, an argument, a field
+  after a `consume: false`, a type that has parse instances or a nested type that has) has no setter, and the comment of
+  its accessor says why (docs/codegen.md, Changing a value). Bytes, strings, nested values and elements have none yet.
+  New with the option: `examples/set_model` with `tests/host/set_model_tests.adb`, `x_set_flat`, `x_set_if`,
+  `x_set_size` and `x_set_model` of `compiler/diff-formats`. The code generated without the option is the same as
+  before. `scripts/diff-python.sh --set` sets the fields and compares what `Check` accepts and what is read back, in Ada
+  and in Python (`compiler/README.md`).
+
 - `--read-write` writes the parse instances with a position (`pos`): `Write` writes them at their position in the stream
   of their type, after all of the fields of that stream, so that a field that follows a nested value does not replace
   its instances (a type that has instances, or a nested value that has some in its stream, has `Write_Seq` and
@@ -66,6 +82,13 @@
   or one unit is the terminator (see `Kaitai.Byte_Arrays.Find_Multi`), and writes nothing then.
 
 ### Changed
+
+- The generated `Write`, `Write_Seq` and `Write_Instances` of a type that has setters (`--read-write` only) have
+  `Check (This)` in their precondition, and `Valid` of a type that has a field of such a type includes the `Check` of
+  that field (it is part of the contract only; nothing is executed). `Parse` gives `Check` in its postcondition, so a
+  caller that parses and writes without changing the value is proved without a new line (`examples/write_model` and the
+  other examples with `--read-write`, and the tests that use them, are unchanged); a caller that builds the value in
+  another way does not exist, as `T` is private. The code that is generated without the option is the same as before.
 
 - `Write` of a description with a parse instance with a position fails now if the instance does not parse (a position or
   size beyond the data, a `valid` that does not hold), with the reason of the instance, as the Python target does. An

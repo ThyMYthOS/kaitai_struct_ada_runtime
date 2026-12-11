@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Differential test: the Ada parsers against the Python parsers of the same compiler.
 #
-#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--write] [--set] [--formats DIR] [NAME ...]
+#   scripts/diff-python.sh [--out DIR] [--inputs N] [--jobs N] [--no-fail] [--reuse] [--write] [--set] [--build] [--formats DIR] [NAME ...]
 #
 # For every format of kaitai_struct_tests that the Ada backend generates
 # (formats/<name>.ksy, or only the NAMEs given), and for the formats of our own in
@@ -71,6 +71,19 @@
 # Known differences are in KNOWN_SET_DIFFERENCES.  The results are in the section "Setters" of results.md and in
 # DIR/diffs-set; a difference makes the exit status 1 as before.
 #
+# --build (it includes --write) rebuilds the values through the builders (docs/codegen.md, Building a value).  For every
+# input that the Ada parser accepts and Write writes, of a format whose top-level type has a builder, the Ada dump
+# program makes the value again from its accessors: it calls Start and the steps of the builders of the type and of the
+# nested types in the order of the description (a field with an `if` where the value has it, the elements of a
+# repetition one by one), and the checks are
+#   build       no step fails (the preconditions hold at run time, the writer is ok)
+#   bytes       the bytes of the builders equal the bytes of Write
+#   ada-reread  the Ada dump of the bytes that were built equals the Ada dump of the input
+#   py-reread   the Python dump of the bytes that were built equals the Ada dump of the input
+# A format whose top-level type has no builder is counted as such.  Python does not build; its _write of an object
+# made by the generated builders is not compared.  The results are in the section "Builders" of results.md and in
+# DIR/diffs-build; a difference makes the exit status 1 as before.
+#
 # A format with an opaque type (`ks-opaque-types`) is compared with the description of that name read as a type of the
 # format: the dump walks its members, and both targets are given the generated parser of it (`hello_world.ksy` of the
 # tests for `type: hello_world`, or a description of that name in the directory of our own formats).
@@ -107,6 +120,7 @@ inputs=200
 reuse=0
 write=0
 set=0
+build=0
 extra=$here/compiler/diff-formats
 names=()
 
@@ -119,6 +133,7 @@ while [ $# -gt 0 ]; do
       --reuse) reuse=1; shift ;;
       --write) write=1; shift ;;
       --set) write=1; set=1; shift ;;
+      --build) write=1; build=1; shift ;;
       --formats) extra=$2; shift 2 ;;
       -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
       -*) echo "unknown option $1" >&2; exit 2 ;;
@@ -175,7 +190,7 @@ KNOWN_DIFFERENCES=(
 KNOWN_SET_DIFFERENCES=(
    "root-eof-after-set@@reread@@x_io_value@@^line [0-9]+: r\\.root_eof = [01] / r\\.root_eof = [01]  \\[set [a-z_0-9]+ = -?[0-9]+\\]\$@@an instance of the root with _io.eof: the dump of the value that was set was taken over the input, the dump of what was written over the shorter output, which ends where the value ends (the same as root-eof-after-cut of --write)"
    "cut-unused-rest-set@@py-bytes@@x_cut_nested@@^offset [0-9]+: Ada [0-9a-f]{2}, Python 00  \\[set [a-z_0-9.]+ = -?[0-9]+\\]\$@@a type cut from bytes at a terminator that does not read all of the cut keeps the rest of the cut in Ada and writes zeros in the Python target, as with cut-unused-rest of --write; the field that was set is not in the cut"
-   "window-beyond-target@@write@@buffered_struct@@^Check holds and Write fails: WRITEFAIL CAPACITY_EXCEEDED\$@@a field with the size of a type of fixed length is only checked to be large enough for the type, so the size can be larger than the room that the harness gives the written bytes (twice the input and 16): Write fails for lack of room, which is its documented result"
+   "window-beyond-target@@write@@buffered_struct|x_build_nest|x_build_nestopt@@^Check holds and Write fails: WRITEFAIL CAPACITY_EXCEEDED\$@@a field with the size of a type of fixed length is only checked to be large enough for the type, so the size can be larger than the room that the harness gives the written bytes (twice the input and 16): Write fails for lack of room, which is its documented result"
 )
 
 KNOWN_WRITE_DIFFERENCES=(
@@ -296,7 +311,7 @@ classpath=$(echo "$classpath" | sed "s#[^:]*kaitai-struct-compiler_2.13.jar#$sta
 if [ "$reuse" -eq 0 ]; then
    rm -rf "$out/gen" "$out/py" "$out/pyrw" "$out/dump" "$out/inputs" "$out/status"
 fi
-rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj" "$out/written" "$out/written-py" "$out/diffs-write" "$out/set" "$out/diffs-set"
+rm -rf "$out/log" "$out/run" "$out/bin" "$out/obj" "$out/written" "$out/written-py" "$out/diffs-write" "$out/set" "$out/diffs-set" "$out/built-bytes" "$out/diffs-build"
 mkdir -p "$out/gen" "$out/py" "$out/dump" "$out/inputs" "$out/status" "$out/log" "$out/run"
 
 # ---------------------------------------------------- 1. the parsers
@@ -365,7 +380,7 @@ gen_one() {
    printf '%s\n%s\n' "$data" "$ksy" > "$out/gen/$n/.source"
 }
 export -f gen_one
-export ksc out KST_DIR reuse extra write set
+export ksc out KST_DIR reuse extra write set build
 printf '%s\n' "${names[@]}" | xargs -P "$jobs" -I{} bash -c 'gen_one {}'
 
 generated=()
@@ -380,7 +395,7 @@ step "generating the dump programs"
 dumped=()
 if [ ${#generated[@]} -gt 0 ]; then
    if [ "$reuse" -eq 0 ] || [ ! -d "$out/dump/${generated[0]}" ]; then
-      ADA_DIFF_WRITE=$write ADA_DIFF_SET=$set java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
+      ADA_DIFF_WRITE=$write ADA_DIFF_SET=$set ADA_DIFF_BUILD=$build java -cp "$classpath" io.kaitai.struct.testtranslator.specgenerators.AdaDiff \
          "$KST_DIR/formats:$extra" "$KST_DIR/formats/ks_path" "$out/dump" "${generated[@]}" > "$out/log/adadiff.log" 2>&1 \
          || { tail -20 "$out/log/adadiff.log"; exit 1; }
    fi
@@ -681,11 +696,12 @@ printf '%s\n' "${built[@]}" > "$out/built.txt"
 printf '%s\n' "${KNOWN_DIFFERENCES[@]}" > "$out/known.txt"
 printf '%s\n' ${KNOWN_WRITE_DIFFERENCES[@]+"${KNOWN_WRITE_DIFFERENCES[@]}"} > "$out/knownw.txt"
 printf '%s\n' ${KNOWN_SET_DIFFERENCES[@]+"${KNOWN_SET_DIFFERENCES[@]}"} > "$out/knowns.txt"
-"$py" -I - "$out" "$jobs" "$py" "$write" "$set" <<'PY'
+"$py" -I - "$out" "$jobs" "$py" "$write" "$set" "$build" <<'PY'
 import collections, concurrent.futures, os, re, shutil, subprocess, sys
 
 out, jobs, py, write = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4] == "1"
 set_mode = sys.argv[5] == "1"
+build_mode = sys.argv[6] == "1"
 
 
 def lines(name):
@@ -783,7 +799,31 @@ def process(n):
     wr = process_write(n, files, d, ada, pyr) if write else None
     if set_mode:
         wr["set"] = process_set(n, files, d)
+    if build_mode:
+        wr["build"] = process_build(n, files, d)
     return n, files, ada, pyr, wr
+
+
+def process_build(n, files, d):
+    """The runs of `--build`: the Ada program parses every input and builds the value again through the builders of its
+    types from the accessors; the Ada and the Python dump programs run on the bytes that were built"""
+    exe = os.path.join(out, "bin", "dump_" + n)
+    bres = run_side(lambda fs: [exe, "--build"] + fs, files, d)
+    bd = os.path.join(out, "built-bytes", n)
+    os.makedirs(bd, exist_ok=True)
+    bfiles = []
+    for f in files:
+        r = bres[f]
+        if r[0] == "OK" and r[1] and r[1][0].startswith("BUILT "):
+            with open(os.path.join(bd, f), "wb") as fh:
+                fh.write(bytes.fromhex(r[1][0][6:]))
+            bfiles.append(f)
+    nwp = os.path.join(out, "dump", n, "notwritten.txt")
+    seq = ["--seq"] if os.path.exists(nwp) and os.path.getsize(nwp) > 0 else []
+    pydump = [py, os.path.join(out, "dump", n, "dump_" + n + ".py"), os.path.join(out, "py", n)]
+    adad = run_side(lambda fs: [exe] + seq + fs, bfiles, bd) if bfiles else {}
+    pyd = run_side(lambda fs: pydump + seq + fs, bfiles, bd) if bfiles else {}
+    return dict(bres=bres, adad=adad, pyd=pyd)
 
 
 def process_set(n, files, d):
@@ -1584,7 +1624,111 @@ if set_mode:
     for key, g in sgroups.items():
         print(f"  SET DIFF {key[0]}: {g['check']}: {g['detail'][:160]} ({len(g['files'])} combinations)")
 
-open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed) + write_bad + set_bad))
+# ------------------------------------------------------------------ Builders (--build)
+
+build_bad = 0
+if build_mode:
+    BCHECKS = ["build", "bytes", "ada-reread", "py-reread"]
+    btot = {c: collections.Counter() for c in BCHECKS}
+    bform = {}
+    bgroups = collections.OrderedDict()
+    nobuilder = collections.Counter()
+    for n in work:
+        files, ada, pyr = results[n]
+        wr = wresults[n]
+        br = wr["build"]
+        st = collections.Counter()
+        for f in files:
+            aw = wr["adaw"][f]
+            wl = aw[1][0] if aw[0] == "OK" and aw[1] else ""
+            if not wl.startswith("WRITTEN "):
+                continue
+            a, p = ada[f], pyr[f]
+            a_seq, p_seq = wr["adas_in"].get(f, a), wr["pys_in"].get(f, p)
+            r = br["bres"][f]
+            res = {}
+            line = r[1][0] if r[1] else ""
+            if r[0] in ("EXCEPTION", "NORESULT"):
+                res["build"] = ("diff", ("Ada exception: " if r[0] == "EXCEPTION" else "no result: ") + r[2][:100])
+            elif line == "NOBUILDER":
+                nobuilder[n] += 1
+                continue
+            elif line.startswith("NOPARSE"):
+                res["build"] = ("diff", "the builder program did not parse the input that the writer did: " + line[:60])
+            elif not line.startswith("BUILT "):
+                res["build"] = ("diff", "the builder program: " + line[:80])
+            else:
+                res["build"] = ("ok", "")
+                bbytes = bytes.fromhex(line[6:])
+                wbytes = bytes.fromhex(wl[8:])
+                res["bytes"] = ("ok", "") if bbytes == wbytes else ("diff", first_diff_bytes(wbytes, bbytes, "Write", "Builder"))
+                d2 = br["adad"].get(f)
+                if a_seq[0] != "OK":
+                    res["ada-reread"] = ("skip", "the Ada dump of the input fails")
+                elif d2 is None or d2[0] != "OK":
+                    res["ada-reread"] = ("diff", "Ada dump of the built bytes: " + (d2[0] + " " + d2[2] if d2 else "none"))
+                else:
+                    res["ada-reread"] = ("ok", "") if a_seq[1] == d2[1] else ("diff", first_diff_lines(a_seq[1], d2[1]))
+                if a_seq[0] == "OK" and p_seq[0] == "OK" and a_seq[1] == p_seq[1]:
+                    pd = br["pyd"].get(f)
+                    if pd is None or pd[0] != "OK":
+                        res["py-reread"] = ("diff", "Python cannot read what the builder wrote: " + (pd[0] + " " + pd[2] if pd else "none")[:100])
+                    else:
+                        res["py-reread"] = ("ok", "") if a_seq[1] == pd[1] else ("diff", first_diff_lines(a_seq[1], pd[1]))
+                else:
+                    res["py-reread"] = ("skip", "the parsers do not agree on the input")
+            st["built"] += 1
+            for c, (status, detail) in res.items():
+                if status == "diff":
+                    btot[c]["different"] += 1
+                    st[c + " different"] += 1
+                    key = (n, c, re.sub(r"\d+", "N", detail)[:100])
+                    g = bgroups.setdefault(key, {"files": [], "detail": detail, "check": c})
+                    g["files"].append(f)
+                elif status == "skip":
+                    btot[c]["skipped"] += 1
+                else:
+                    btot[c]["ok"] += 1
+                    st[c + " ok"] += 1
+        bform[n] = st
+    for key, g in bgroups.items():
+        dd = os.path.join(out, "diffs-build", key[0])
+        os.makedirs(dd, exist_ok=True)
+        for f in g["files"]:
+            shutil.copy(os.path.join(out, "inputs", key[0], f), os.path.join(dd, f[:-4] + ".in"))
+    build_bad = sum(len(g["files"]) for g in bgroups.values())
+    with open(os.path.join(out, "results.md"), "a") as f:
+        f.write("\n## Builders\n\n")
+        f.write("For every input that the Ada parser accepts and the writer writes, of a format whose top-level type has a "
+                "builder: the Ada program builds the value again through the builders of its types from the accessors; "
+                "the bytes equal those of `Write`, and the Ada and the Python dump of them equal the Ada dump of the "
+                "input.\n\n")
+        f.write("| Check | ok | different | skipped |\n|---|---|---|---|\n")
+        for c in BCHECKS:
+            t = btot[c]
+            f.write(f"| {c} | {t['ok']} | {t['different']} | {t['skipped']} |\n")
+        f.write(f"\nInputs of formats whose top-level type has no builder: {sum(nobuilder.values())} ({len(nobuilder)} formats).\n\n")
+        f.write("| Format | Built | build | bytes | ada-reread | py-reread | different |\n|---|---|---|---|---|---|---|\n")
+        for n in work:
+            s_ = bform[n]
+            if not s_["built"]:
+                continue
+            diffs = sum(s_[c + " different"] for c in BCHECKS)
+            f.write(f"| {n} | {s_['built']} | {s_['build ok']} | {s_['bytes ok']} | {s_['ada-reread ok']} | {s_['py-reread ok']} | {diffs} |\n")
+        f.write("\n### Differences of the builders\n\n")
+        if not bgroups:
+            f.write("None.\n")
+        for key, g in bgroups.items():
+            f.write(f"#### {key[0]}: {g['check']}: {g['detail']}\n\n- inputs: {len(g['files'])} ({', '.join(g['files'][:6])}), kept in `diffs-build/{key[0]}/`\n\n")
+    print()
+    print(f"build: inputs built {sum(bform[n]['built'] for n in work)}, formats with a builder {sum(1 for n in work if bform[n]['built'])} of {len(work)}, inputs of formats without one {sum(nobuilder.values())}")
+    for c in BCHECKS:
+        t = btot[c]
+        print(f"  {c:11} ok {t['ok']:6}  different {t['different']:5}  skipped {t['skipped']:6}")
+    for key, g in bgroups.items():
+        print(f"  BUILD DIFF {key[0]}: {g['check']}: {g['detail'][:160]} ({len(g['files'])} inputs)")
+
+open(os.path.join(out, "bad.count"), "w").write(str(bad_inputs + len(build_failed) + write_bad + set_bad + build_bad))
 PY
 echo "results: $out/results.md"
 

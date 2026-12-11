@@ -136,6 +136,8 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
 
   /** Set by the script with `--write`: the Ada program has a mode that writes the parsed value, and a Python program writes it too */
   private val writeMode: Boolean = sys.env.get("ADA_DIFF_WRITE").exists(v => v.nonEmpty && v != "0")
+  /** Set by the script with `--build`: the Ada program has a mode that builds the parsed value again with the builders (needs `writeMode`) */
+  private val buildMode: Boolean = writeMode && sys.env.get("ADA_DIFF_BUILD").exists(v => v.nonEmpty && v != "0")
   /** Set by the script with `--set`: the Ada program has a mode that sets the fields with setters, checks and writes (needs `writeMode`) */
   private val setMode: Boolean = writeMode && sys.env.get("ADA_DIFF_SET").exists(v => v.nonEmpty && v != "0")
 
@@ -718,6 +720,86 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
   }
 
   /**
+    * The procedures `Build_N` of the types that have a builder, which put a value again through the builder of its type
+    * from its accessors, and the mode of the Ada program that uses them: parse the file, build the value into a target,
+    * and print `NOPARSE <status>`, `NOBUILDER`, `BUILDFAIL <why>` or `BUILT <hex of the bytes written>`.
+    */
+  private val buildIds = mutable.LinkedHashMap[String, Int]()
+
+  private def buildProcs(): List[String] = {
+    val out = ListBuffer[List[String]]()
+    def visit(cs: ClassSpec): Unit = if (!buildIds.contains(cs.nameAsStr) && cc.hasBuilder(cs)) {
+      buildIds(cs.nameAsStr) = buildIds.size + 1
+      val pkg = pkgOf(cs)
+      val steps = cc.rebuildSteps(cs, pkg)
+      steps.foreach { case Right(r) => visit(r.cls); case _ => }
+      val n = buildIds(cs.nameAsStr)
+      out += List(s"procedure Build_$n (Buffer : ${KT}Bytes; This : $pkg.T; B : in out $pkg.Builder.T; Target : in out ${KT}Bytes; W : in out Kaitai.Writers.Writer) is",
+        "begin") ++ steps.flatMap {
+          case Left(st) => List("   " + st)
+          case Right(r) =>
+            val c = r.cls
+            val cp = pkgOf(c)
+            val wn = r.writer
+            val one = List("declare", s"   Child : $cp.Builder.T;") ++ (if (wn == "W") Nil else List(s"   $wn : Kaitai.Writers.Writer;")) ++
+              List("begin", "   " + r.begin, s"   Build_${buildIds.getOrElse(c.nameAsStr, 0)} (Buffer, ${r.value}, Child, Target, $wn);", "   " + r.end, "end;")
+            val inner = r.loop match {
+              case None => one
+              case Some(l) =>
+                List("declare", s"   Pos : ${l.pkg}.${l.bs}_Cursor := ${l.pkg}.${l.bs}_First (This);", s"   E : $cp.T;", "begin",
+                  s"   while ${l.pkg}.Has_Element (Pos) loop", s"      ${l.pkg}.Next (This, Buffer, Pos, E);") ++ one.map("      " + _) ++
+                  List("   end loop;") ++ l.finish.map("   " + _).toList ++ List("end;")
+            }
+            val guard = r.guard
+            (if (guard.isEmpty) inner else List(s"if $guard then") ++ inner.map("   " + _) ++ List("end if;")).map("   " + _)
+        } ++ (if (steps.isEmpty) List("   null;") else Nil) ++ List(s"end Build_$n;", "")
+    }
+    visit(top)
+    out.toList.flatten
+  }
+
+  private def buildBlock(parseArgs: String, topPkg: String): List[String] = {
+    val has = cc.hasBuilder(top)
+    val head = List(
+      "declare",
+      "   S : Kaitai.Streams.Stream := Kaitai.Streams.Open (Buffer.all);",
+      s"   R : $topPkg.T;",
+      "begin",
+      s"   $topPkg.Parse (R, Buffer.all, S$parseArgs);",
+      s"   if not $topPkg.Valid (R) then",
+      "      Ada.Text_IO.Put_Line (\"NOPARSE \" & Kaitai.Types.Status_Kind'Image (Kaitai.Streams.Status (S)));")
+    val tail =
+      if (!has) List("   else", "      Ada.Text_IO.Put_Line (\"NOBUILDER\");", "   end if;", "end;")
+      else List(
+        "   else",
+        "      declare",
+        "         Capacity : constant Kaitai.Types.Length := 2 * Size + 16;",
+        "         Target   : Buffer_Access := new Kaitai.Types.Bytes (1 .. Capacity);",
+        "         W        : Kaitai.Writers.Writer := Kaitai.Writers.Open (Target.all);",
+        s"         B        : $topPkg.Builder.T;",
+        "      begin",
+        s"         $topPkg.Builder.Start (B, W${cc.rebuildStart(top, topPkg, "R")});",
+        s"         Build_${buildIds(top.nameAsStr)} (Buffer.all, R, B, Target.all, W);",
+        s"         if $topPkg.Builder.Next_Step (B) /= $topPkg.Builder.Step_Done then",
+        "            Ada.Text_IO.Put_Line (\"BUILDFAIL not complete\");",
+        "         elsif not Kaitai.Writers.OK (W) then",
+        "            Ada.Text_IO.Put_Line (\"BUILDFAIL \" & Kaitai.Types.Status_Kind'Image (Kaitai.Writers.Status (W)));",
+        "         else",
+        "            Ada.Text_IO.Put (\"BUILT \");",
+        "            for I in 1 .. Kaitai.Types.Size (Kaitai.Writers.Written (W)) loop",
+        "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) / 16)));",
+        "               Ada.Text_IO.Put (Digits_Hex (Digits_Hex'First + Natural (Target (I) mod 16)));",
+        "            end loop;",
+        "            Ada.Text_IO.New_Line;",
+        "         end if;",
+        "         Free (Target);",
+        "      end;",
+        "   end if;",
+        "end;")
+    (head ++ tail).map(l => "               " + l)
+  }
+
+  /**
     * The mode of the Ada program that sets: parse the file and, for every field of the top-level type that has a setter
     * (the first 8), for the values the old one, 0, 1, the old one plus 1 and minus 1, the greatest and numbers of labels
     * of the enumeration: copy the value, set the field, run `Check`; where it holds, dump the value (the dump of what was
@@ -944,6 +1026,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     p("   use type Kaitai.Types.S64;")
     p("   use type Kaitai.Types.Status_Kind;")
     if (setMode) List("U16", "U32", "S8", "S16", "S32").foreach(t => p(s"   use type Kaitai.Types.$t;"))
+    if (buildMode && cc.hasBuilder(top)) p(s"   use type $topPkg.Builder.Step;")
     p("")
     p("   package U renames Ada.Strings.Unbounded;")
     p("   type Buffer_Access is access Kaitai.Types.Bytes;")
@@ -954,6 +1037,7 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
       p("   Write_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--write\";")
       p("   --  the members that Write does not give back (parse instances and what depends on them) are not dumped")
       p("   Set_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--set\";")
+      p("   Build_Mode : constant Boolean := Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--build\";")
       p("   Seq_Only : constant Boolean := Set_Mode or else (Ada.Command_Line.Argument_Count >= 1 and then Ada.Command_Line.Argument (1) = \"--seq\");")
     }
     p("   Output : U.Unbounded_String;")
@@ -1078,8 +1162,9 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     }
     p("")
     adaProcs.foreach { case (_, ls) => ls.foreach(l => p(if (l.isEmpty) "" else "   " + l)) }
+    if (buildMode) buildProcs().foreach(l => p(if (l.isEmpty) "" else "   " + l))
     p("begin")
-    p(if (writeMode) "   for A in (if Write_Mode or else Set_Mode or else Seq_Only then 2 else 1) .. Ada.Command_Line.Argument_Count loop" else "   for A in 1 .. Ada.Command_Line.Argument_Count loop")
+    p(if (writeMode) "   for A in (if Write_Mode or else Set_Mode or else Seq_Only or else Build_Mode then 2 else 1) .. Ada.Command_Line.Argument_Count loop" else "   for A in 1 .. Ada.Command_Line.Argument_Count loop")
     p("      declare")
     p("         File : constant String := Ada.Command_Line.Argument (A);")
     p("         Size : Kaitai.Types.Length;")
@@ -1100,6 +1185,10 @@ class AdaDiff(name: String, top: ClassSpec, provider: ClassTypeProvider, opaque:
     if (writeMode) {
       p("            if Write_Mode then")
       writeBlock(parseArgs, topPkg).foreach(p)
+      if (buildMode) {
+        p("            elsif Build_Mode then")
+        buildBlock(parseArgs, topPkg).foreach(p)
+      }
       if (setMode) {
         p("            elsif Set_Mode then")
         setBlock(parseArgs, topPkg, topId).foreach(p)

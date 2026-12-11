@@ -19,12 +19,14 @@ the construct; [compiler/SURVEY.md](compiler/SURVEY.md) has the list. Of the
 difference, two cannot be translated, and 32 are for formats that are
 rejected ([compiler/SUITE.md](compiler/SUITE.md)). With the option
 `--read-write` the compiler also generates `Write`, which writes a parsed
-value again, and setters for the number fields (integers, enumerations,
-Booleans, bit fields) with a function `Check` that `Write` requires. There
-are no operations yet that change bytes, strings or elements. A nested package
+value again, for all 302 of them (240 tests write their input back, 45 write
+something that parses to the same value, none fails), setters for the number fields (integers,
+enumerations, Booleans, bit fields) with a function `Check` that `Write` requires.
+There are no operations yet that change bytes, strings or elements. A nested package
 `Builder` of a type makes the bytes of a value from nothing, field by field, with
-the order, the lengths and the counts checked by the proof of the caller (for the
-types where the compiler can). The
+the order, the lengths and the counts checked by the proof of the caller (for 310
+of the 543 types of the test suite; the others say why they have none).
+The
 [plan](https://github.com/ThyMYthOS/kaitai_struct_ada_runtime/issues/1) (in
 German) tracks what is decided, measured and done.
 

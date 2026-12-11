@@ -3,9 +3,9 @@
 Result of `scripts/run-kaitai-suite.sh` (see `compiler/README.md`, "Running
 the Kaitai Struct test suite") on the 320 tests of `kaitai_struct_tests` at
 commit `4108136c807f8df88df843de6571f1a7bf29c74e`, with the backend and the
-runtime library of the commit before this document was updated. The run was made
-on 2026-12-08 (`scripts/run-kaitai-suite.sh`,
-and again with `--round-trip`, see "Round trip" below). The test programs were built with
+runtime library of commit 0279352 (the acceptance of milestone M11). The run was made
+on 2026-12-11 (`scripts/run-kaitai-suite.sh`, 265 s,
+and again with `--round-trip`, 303 s, see "Round trip" below). The test programs were built with
 `-gnat2012 -gnata -gnatwa` and with the contracts of the library executed;
 no program raised an exception, so no precondition or postcondition of a
 generated parser was violated by any of these tests. The build log of this
@@ -13,7 +13,7 @@ run has no warnings (the round trip run below is different).
 
 First run (before the backend learned `process`, `_parent`/`_root`, recursion,
 imports and the fixes below): 167 passed, 8 failed, 145 not generated, 175
-parsers. This run: 302 parsers, 286 test programs.
+parsers. This run: 288 parsers (the formats of the tests that are generated), 286 test programs.
 
 | Result | Tests |
 |---|---|
@@ -26,7 +26,8 @@ parsers. This run: 302 parsers, 286 test programs.
 | not translated | 2 |
 | total | 320 |
 
-At the start of M10 (commit 070d398) the table was 266 passed, 51 not generated and otherwise as here: the 19 tests
+The table is the same as at the start of M11 (tag 0.6.0): the write path of M11 does not change what the plain run
+generates, and the plain run has no warning in its build log. At the start of M10 (commit 070d398) the table was 266 passed, 51 not generated and otherwise as here: the 19 tests
 that pass now and were not generated are `bcd_user_type_be`, `bcd_user_type_le`, `combine_bytes`, `combine_str`,
 `enum_to_i`, `enum_to_i_invalid`, `expr_0`, `expr_3`, `expr_bytes_cmp`, `expr_bytes_non_literal`, `expr_bytes_ops`,
 `expr_fstring_0`, `expr_ops_parens`, `expr_str_ops`, `process_coerce_bytes`, `process_coerce_usertype1`,
@@ -217,26 +218,22 @@ Totals of the run:
 | Result | Tests |
 |---|---|
 | passed | 240 |
-| canonical | 43 |
+| canonical | 45 |
 | failed | 0 |
 | error | 0 |
 | build failed | 0 |
 | known difference | 1 |
-| not generated | 34 |
+| not generated | 32 |
 | not translated | 2 |
 | total | 320 |
 
-35 of the 284 test programs of this run print no `round trip` line: the input
+35 of the 286 test programs of this run print no `round trip` line: the input
 of the test makes `Parse` fail, so there is no value to write. 34 of them are
 among the 240 that passed, because the failure is what the test expects; the
-other 206 printed `round trip: same`. The table and these numbers are those of the
-run of 2026-12-10 (the step that writes parse instances, below); the run of 2026-12-08 was 244 passed, 35 canonical,
-38 not generated, 32 of 280 programs without a line, 213 `same`, and had been measured again for the step that writes a terminator of more than one byte (below), and before that, derived for the step that writes opaque types, and measured again for the step that writes a value
-cut with a size and a terminator or padding (`struct_pad_term` and `struct_pad_term_equal` are generated, and canonical
-with the padding byte; the other results did not change): `opaque_external_type`
-and `type_ternary_opaque` are generated with the option now, and a run of these two
-tests with `--round-trip` printed `round trip: same` for both. The build log of this run is not free of warnings, unlike
-that of the plain run: all 284 test programs have `-gnatwu` or `-gnatwk`
+other 206 printed `round trip: same` (and 45 printed `round trip: canonical`). The table and these numbers are those of the
+run of 2026-12-11 (acceptance of M11, `scripts/run-kaitai-suite.sh --round-trip`, tree 0279352). The steps below have the runs of their days.
+The build log of this run is not free of warnings, unlike
+that of the plain run: all 286 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,
 `Undefined_Again`, `Values_Hold`, `Num`, `Values_Differ`); no generated
 parser has a warning.
@@ -244,6 +241,31 @@ parser has a warning.
 `--read-write` rejects as many tests as the plain run now (32; 6 before the step that writes parse instances, 11 before the
 step that writes a terminator of more than one byte, 2 more than plain before the step that writes the instances a
 `seq` needs, which generates `instance_in_repeat_expr` and `instance_in_repeat_until`).
+
+### Milestone M11: before and after
+
+"Before" is the tag `0.6.0` (the totals of this section at the tag), "after" the run of 2026-12-11 on the tree of 0279352:
+
+| | before (0.6.0) | after |
+|---|---|---|
+| tests generated with `--read-write` | 269 of 320 | **288 of 320** |
+| passed | 242 | **240** |
+| canonical | 24 | **45** |
+| failed, error, build failed | 0 | **0** |
+| known difference | 1 | **1** |
+| not generated | 51 | **32** |
+| not translated | 2 | **2** |
+| test programs that ran | 267 | **286** |
+| programs that print `round trip: same` | 211 | **206** |
+| programs that print no `round trip` line (the parse is expected to fail) | 32 | **35** |
+
+The 19 tests that were rejected only with the option at the tag are generated now, and `--read-write` rejects as many tests
+as the plain run (32). Of them 12 pass and 7 are canonical (by the totals of the table, then, 14 tests that passed at the
+tag are canonical now: 242 + 12 - 14 = 240 and 24 + 7 + 14 = 45; seven of the 14 are the tests whose parse instances
+`Write` writes, listed in the step of 2026-12-10 below; the tag has no list of its canonical tests, so the other seven were
+not identified by name). The plain run is the same as at the tag (285 passed, 1 known difference, 32 not generated, 2 not
+translated). The setters, `Check` and the builders do not change a result of this suite (its programs call `Parse` then
+`Write`); they are compared with the Python target by `scripts/diff-python.sh --set` and `--build` (`DIFF.md`).
 
 ### The step that writes parse instances (2026-12-10)
 
@@ -296,7 +318,7 @@ values are compared with the Python target by `scripts/diff-python.sh --set` (`c
 ### The canonical tests, by cause
 
 All causes are listed in "Writing" of `docs/codegen.md`. In every one of
-these tests but the eight of the last row and the eight of the row for parse instances `Write` produced as many bytes
+these tests but the eight of the row for the terminator that stays and the ten of the row for parse instances `Write` produced as many bytes
 as `Parse` consumed.
 
 | Cause | Tests |
@@ -305,7 +327,7 @@ as `Parse` consumed.
 | padding, and what follows a terminator in a field with a size, is written with the padding byte | `bytes_pad_term`, `bytes_pad_term_empty`, `bytes_pad_term_equal`, `bytes_eos_pad_term`, `str_pad_term`, `str_pad_term_empty`, `str_pad_term_equal`, `str_eos_pad_term`, `str_eos_pad_term_empty`, `str_eos_pad_term_equal`, `process_bytes_pad_term`, `process_struct_pad_term`, `str_pad_term_utf16`, `struct_pad_term`, `struct_pad_term_equal`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad_term` |
 | the unused rest of a substream is written as zeros | `buffered_struct`, `expr_sizeof_value_sized`, `nav_parent_switch_cast` |
 | the terminator that the last field leaves in the stream (`consume: false`) is written, one byte more than `Parse` consumed; the output is the input | `repeat_n_term_bytes`, `repeat_n_term_struct`, `repeat_until_term_bytes`, `repeat_until_term_struct`, `term_bytes2`, `term_struct2`, `term_strz2`, `term_strz_utf16_v2` (two bytes more) |
-| the bytes of the parse instances are written (the output is as long as the furthest instance reaches, so longer than what `Parse` consumed) | `fixed_struct`, `instance_std`, `instance_std_array`, `instance_user_array`, `name_clash_import_vs_inst`, `position_abs`, `position_in_seq`, `position_to_end` |
+| the bytes of the parse instances are written (the output is as long as the furthest instance reaches, so longer than what `Parse` consumed) | `fixed_struct`, `instance_in_repeat_expr`, `instance_in_repeat_until`, `instance_std`, `instance_std_array`, `instance_user_array`, `name_clash_import_vs_inst`, `position_abs`, `position_in_seq`, `position_to_end` |
 
 ### What the first round trip found
 

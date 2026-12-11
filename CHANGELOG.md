@@ -114,7 +114,7 @@
   `Check (This)` in their precondition, and `Check` of a type that has a field of such a type includes the `Check` of
   that field (`Valid` of a type that has setters does not; of a type that has none it does; it is part of the contract
   only, nothing is executed). The `Parse` of a type of a fixed length that another type cuts from a window of a plain
-  size also says how many bytes it consumed. `Parse` gives `Check` in its postcondition, so a
+  size also says how many bytes it consumed, and so do the types of its fields. `Parse` gives `Check` in its postcondition, so a
   caller that parses and writes without changing the value is proved without a new line (`examples/write_model` and the
   other examples with `--read-write`, and the tests that use them, are unchanged); a caller that builds the value in
   another way does not exist, as `T` is private. The code that is generated without the option is the same as before.

@@ -1,6 +1,6 @@
 # Survey of the Kaitai Struct test formats
 
-Produced on 2026-12-08 by `scripts/survey.sh --prove` (and `--read-write`), with the compiler and the library of the commit before this document was updated, over the 334 `.ksy` files of `kaitai_struct_tests/formats` (import path `formats/` and `formats/ks_path/`, which is what the tests call `$KS_PATH`; for `imports_abs` a checkout of `kaitai_struct_formats` as `KSF_DIR`), over the 192 formats of the gallery `kaitai_struct_formats` (one run for each of its 22 directories and 7 sub-directories, with the directory as `--formats`) and over the 74 descriptions of `compiler/diff-formats`. The proof cache `GNATPROVE_CACHE` was used (see "Compilation and proof"). The surveys of the gallery and of `compiler/diff-formats` were run with a compiler that did not yet decide `==` and `!=` of two boolean literals; the code that it generates for these formats is the same (compared file by file with `generate` of both compilers), so they were not repeated.
+Produced on 2026-12-11 (the acceptance of milestone M11, the write path) by `scripts/survey.sh --prove` and `scripts/survey.sh --prove --read-write`, with the compiler and the library of commit 0279352, over the 334 `.ksy` files of `kaitai_struct_tests/formats` (import path `formats/` and `formats/ks_path/`, which is what the tests call `$KS_PATH`; for `imports_abs` a checkout of `kaitai_struct_formats` as `KSF_DIR`), over the 192 formats of the gallery `kaitai_struct_formats` (one run for each of its 22 directories and 7 sub-directories, with the directory as `--formats`) and over the 126 descriptions of `compiler/diff-formats`. The proof cache `GNATPROVE_CACHE` was used (see "Compilation and proof"). The table below is the plain survey of the suite; the numbers of the surveys with `--read-write`, of the gallery and of `compiler/diff-formats` are in "Milestone M11: before and after" and in the sections they point to.
 
 | Result | Formats |
 |---|---|
@@ -26,7 +26,7 @@ Without `KSF_DIR` the file `common/vlq_base128_le.ksy` is not found and `imports
 | suite parsers that compile and prove without a message | 282 of 282 | **302 of 302** |
 | suite tests that pass (`SUITE.md`) | 266 of 320 | **285 of 320** |
 
-The table is the state at the end of M10. `--read-write` generates more since: the sections below have the numbers of 2026-12-10 (suite 302 / 32, gallery 71 / 121, `compiler/diff-formats` 99 of 101; measured, see "With `--read-write`").
+The table is the state at the end of M10 (tag 0.6.0). `--read-write` generates more since: see "Milestone M11: before and after" below.
 
 No format that was generated at 070d398 is rejected now, and the generated code of every format that was generated at the end of the step before `substring` is the same as it is now (the last step added `expr_str_ops` and `expr_ops_parens` and nothing else).
 
@@ -39,6 +39,44 @@ The 20 formats of the suite that are generated now and were rejected at 070d398 
 | `substring` (after `.reverse` and `.to_s` of an integer, which were generated earlier in M10) | `expr_str_ops`, `expr_ops_parens` |
 
 The five formats of the gallery that are generated now are `archive/android_bootldr_asus`, `archive/lzh`, `archive/xar`, `common/dos_datetime` and `filesystem/vfat`.
+
+## Milestone M11: before and after
+
+M11 is the write path: `Write` for everything that parses, setters and `Check`, builders. "Before" is the tag `0.6.0` (the numbers of this document at the tag); "after" is the tree of commit 0279352, measured on 2026-12-11 by the scripts named in each row (the proof cache was used, `--level=1 --timeout=5`). The suite is the 334 formats of `kaitai_struct_tests`, the gallery the 192 of `kaitai_struct_formats` (29 runs, one for each directory), `compiler/diff-formats` has 74 descriptions at the tag and 126 now.
+
+| | before (0.6.0) | after |
+|---|---|---|
+| suite with `--read-write`, generated / rejected | 281 / 53 | **302 / 32** |
+| suite formats that are generated without the option and rejected with it | 21 | **0** |
+| suite with `--read-write`, compiled / proved without a message | 281 of 281 / 281 of 281 | **302 of 302 / 302 of 302** |
+| gallery with `--read-write`, generated / rejected | 68 / 124 | **71 / 121** |
+| gallery generated without the option and rejected with it | 5 | **2** |
+| gallery with `--read-write`, compiled / proved without a message | 68 of 68 / 66 of 68 | **71 of 71 / 68 of 71** (`gif`, `wmf`, `uefi_te`, see "The gallery") |
+| `compiler/diff-formats` (74 descriptions before, 126 now), generated | 74 of 74 | **126 of 126** |
+| `compiler/diff-formats` with `--read-write` | 67 of 74 (the table of the tag says 64) | **124 of 126** |
+| `compiler/diff-formats` generated without the option and rejected with it | 7 | **2** |
+| `compiler/diff-formats` with `--read-write`, compiled / proved without a message | 67 of 67 | **124 of 124** |
+| round trip of the suite (`SUITE.md`), passed / canonical / failed / not generated | 242 / 24 / 0 / 51 | **240 / 45 / 0 / 32** |
+| what `scripts/diff-python.sh` compares | what `Parse` reads | `Parse`, and with `--write`, `--set` and `--build` what `Write` writes, what the setters change and what the builders make (`DIFF.md`) |
+| types with setters (suite, gallery, `compiler/diff-formats`) | 0 | **568** (198, 224, 146), 1701 setter procedures |
+| types with a `Builder` | 0 | **687** (310 of 543, 228 of 364, 149 of 316) |
+
+All three surveys of the suite with the option (302 of 334 generated, 302 compiled, 302 proved without a message) are as in "With `--read-write`" below. The 32 formats that are rejected with the option are the 32 that are rejected without it, for the same reasons (the table "Rejected" and its groups): `--read-write` rejects no format of the suite that the plain run generates. The 21 that were rejected only with the option at the tag, and the step that made each generated (all in "With `--read-write`"): a `seq` that needs a parse instance (6: `instance_in_repeat_expr`, `instance_in_repeat_until`, `position_in_seq`, `valid_fail_contents_inst`, `valid_fail_inst`, `valid_fail_repeat_inst`), a terminator of more than one byte (5: `str_pad_term_utf16`, `term_strz_utf16_v1` to `v4`), an integer of different kinds chosen by a value (4: `non_standard`, `switch_integers`, `switch_multi_bool_ops`, `valid_switch`), an opaque type (4: `opaque_external_type`, `opaque_external_type_02_parent`, `opaque_with_param`, `type_ternary_opaque`) and a value cut from bytes with a size and a terminator or padding (2: `struct_pad_term`, `struct_pad_term_equal`).
+
+What changed for a user who does not use the option (from `CHANGELOG.md`, Unreleased; the generated code of 0.7.0-dev is not required to be the same as that of the tag, and it was not compared with it, since the compiler of the tag was not built again):
+
+- **Generated code.** One entry of "Fixed" changes the plain output: a `switch-on` over a Boolean with both the case `true` and the case `false` generated `when others => null` in `Parse` and initialised `This` although every path assigned the field, which GNAT reports as redundant and GNATprove as an unused assignment; the `case` is complete without `others` now, and such a field has no flag for "no case applies". In the suite that is `params_pass_bool` (the only format of the suite with both cases of a Boolean switch); no other entry of Added, Changed or Fixed changes a file without `--read-write`. The generated files of 652 descriptions (suite, gallery, `compiler/diff-formats`) with the compiler of the last step and of the step before it are the same (see "The step that builds a value").
+- **Library.** New subprograms: `Kaitai.Writers.Seek_Zeroed`, `Write_Bytes_Term_Multi` (with the ghost `Reads_Back_Multi` of its body), the ghost `Window_First` and `Window_Last`, and `Kaitai.Streams.Span`. One existing declaration changed: the postcondition of the ghost function `Same_Window` of `Kaitai.Writers` says in addition what it means (equal `Window_First` and `Window_Last`). Nothing that a parser of the plain run calls changed (`git diff 0.6.0 HEAD -- src`: three files, 138 lines added, 1 removed); the library and the examples are proved again by `scripts/check.sh prove` (3454 and 10706 checks).
+- **Scripts.** `scripts/diff-python.sh` has the options `--write`, `--set` and `--build`; without them it compares what `Parse` reads, as before. `scripts/survey.sh --formats DIR` and `--no-cache` are older (0.6.0).
+- **Everything else in Unreleased is `--read-write` only:** `Write` of parse instances, of cut values, of terminators of more than one byte, of integers of different kinds, of opaque types; setters and `Check`; builders; the `Parse` postcondition that gives `Check`.
+
+What `--read-write` still rejects that the plain run generates, and why, grouped (4 formats of the three sets):
+
+- **`contents` with a condition (2 formats of the gallery: `archive/cpio_old_le`, `image/webp`).** `Write` of a `contents` field that is optional is not generated (`not supported by the Ada backend: `contents` with a condition`).
+- **A value cut from bytes with a size and a terminator or padding, in types that contain each other (1 format of `compiler/diff-formats`: `x_cycle_cut`).** The types of the cycle are written in several parts, and the extent of the cut is not known to the part that writes the field.
+- **A `seq` that needs a parse instance with an `io` other than the stream of its type (1 format of `compiler/diff-formats`: `x_kept`).** The instance is not written, so what is written would not agree with the count, size or condition that was computed from it.
+
+The limits of what is generated with the option (not rejected, but not covered) are in "Open limits of the write path" at the end of the section "With `--read-write`".
 
 ## Rejected
 
@@ -86,15 +124,20 @@ These five formats used to fail before the backend. None of them failed in the f
 
 ## Compilation and proof of the generated parsers
 
-Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1 --timeout=5`, by the same script (`scripts/survey.sh --prove`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used the proof cache (`GNATPROVE_CACHE`): a check that an earlier run with the same switches had proved was not proved again. The weekly run of `.github/workflows/proof.yml` proves everything without the cache.
+Every generated parser (and every imported description that came with it) was compiled with `-gnat2012 -gnata -gnatwa` and run through `gnatprove --level=1 --timeout=5`, by the same script (`scripts/survey.sh --prove`). A parser counts as compiled, or as proved, only if no message of the run names one of its files: no error, no warning, no unproved check. The proof run used the proof cache (`GNATPROVE_CACHE`): a check that an earlier run with the same switches had proved was not proved again. The weekly run of `.github/workflows/proof.yml` proves everything without the cache. The runs of 2026-12-11:
 
-- Compiled without a message: **302 of 302**.
-- Proved without a message (no unproved check, no warning): **302 of 302**.
-- No parser has a message or an unproved check.
+| Set | Run | Generated | Compiled without a message | Proved without a message |
+|---|---|---|---|---|
+| suite (334 formats) | `scripts/survey.sh --prove` (339 s) | 302, 32 rejected | **302 of 302** | **302 of 302** |
+| suite | `scripts/survey.sh --prove --read-write` (400 s) | 302, 32 rejected | **302 of 302** | **302 of 302** |
+| `compiler/diff-formats` (126) | `--prove` (168 s) | 126 | **126 of 126** | **126 of 126** |
+| `compiler/diff-formats` | `--prove --read-write` (184 s) | 124, 2 rejected | **124 of 124** | **124 of 124** |
+| gallery (192) | `--prove`, 29 runs (3038 s) | 73, 119 rejected | **73 of 73** | 70 of 73 |
+| gallery | `--prove --read-write`, 29 runs (7995 s) | 71, 121 rejected | **71 of 71** | 68 of 71 |
 
-The formats that are examples (`examples/`) are proved by `scripts/check.sh prove` as well.
+No format of the suite or of `compiler/diff-formats` has a message or an unproved check, with the option and without it; the three formats of the gallery that have one are in "The gallery". These runs used the cache: they say that every check was proved at some time with these switches, not that every one is proved within five seconds now (a survey of 123 descriptions of `compiler/diff-formats` with an empty cache took 6497 s in the step of the builders). `uefi_te` of the gallery, the one finding that is new in this acceptance, was proved again with `--no-cache` (829 s for its directory) and has the same two messages.
 
-The 74 descriptions of our own that are compared with the Python target (`compiler/diff-formats`) were surveyed the same way (`scripts/survey.sh --prove --formats compiler/diff-formats`): all 74 generate, compile without a message and are proved without a message. With `--read-write`, 67 of the 74 generate (`x_cycle_cut`, `x_inst_beyond`, `x_inst_rep`, `x_kept`, `x_kept_valid`, `x_kept_valid_cursor` and `x_utf32` are rejected), and all 67 compile and are proved without a message. `x_rep_io_arg` was added after this survey and surveyed on its own: it is generated, compiled and proved without a message, plain and with `--read-write`. `x_write_switch` and `x_write_switch_ctx` were added after it too, with the same result, plain and with `--read-write`.
+The formats that are examples (`examples/`) and the library are proved by `scripts/check.sh prove` (3454 checks of the library and of the examples, 10706 of the tests, all proved, in the run of 2026-12-11).
 
 ## The gallery
 
@@ -105,28 +148,37 @@ The formats of the repository `kaitai_struct_formats` (192 in its directories, a
 | generated | 73 | 71 |
 | rejected by the Ada backend | 119 | 121 |
 | failed before the backend, crashed | 0 | 0 |
-| compiled without a message | 72 of 73 | 69 of 69 |
-| proved without a message | 69 of 73 | 67 of 69 |
+| compiled without a message | 73 of 73 | 71 of 71 |
+| proved without a message | 70 of 73 | 68 of 71 |
 
-Four formats that are generated were not clean. These are findings of this survey; the generated code of all four was the same as it was before M10 (compared file by file), so none of them was caused by a change of this milestone:
+These are the runs of 2026-12-11 (tree 0279352; the same 29 runs for the two columns, 3038 s and 7995 s). The two formats that are rejected only with the option are `archive/cpio_old_le` and `image/webp` (`contents` with a condition). Four formats that are generated are not clean. `gif`, `webp` and `wmf` were found by the survey of M10 and are not caused by M11 (the plain code is the same, and the messages are the same ones); `uefi_te` is new with the write path:
 
-- `common/utf8_string` did not compile in this survey: a repetition `repeat: eos` of a type with the argument `_io.pos` generated `Next` with `Kaitai.Streams.Pos (S)`, where `S` is not declared in that procedure. This is fixed since (the element is parsed by a procedure of its own); the format compiles and is proved without a message, and gives the same values as the Python target on 301 inputs. The table above is that of the survey, before the fix.
-- `image/gif` has two checks that the provers do not prove in five seconds (`gif.adb:287`, a division by a value that is not known to be positive, and `gif.adb:403`, `Same_Window`), with `--read-write` three.
-- `image/webp` and `image/wmf` have a flow warning "unused assignment" in the generated code (`webp.adb:251`, `wmf.adb:205`); with `--read-write` `wmf` has it and `webp` is proved.
+- `image/gif` has two checks that the provers do not prove in five seconds (`gif.adb:287`, a division by a value that is not known to be positive, and `gif.adb:403`, `Same_Window`). With `--read-write` it has four: the same two (now `gif.adb:591` and `635`, `gif.adb:861`; the division appears twice), and `gif.ads:2720`, the postcondition `Kaitai.Writers.Is_Valid (W, Target)` of `Write` (both reach the time limit; the second also the memory limit).
+- `image/webp` and `image/wmf` have a flow warning "unused assignment" in the generated code (`webp.adb:251`, `wmf.adb:205` plain; with `--read-write` `wmf.adb:697`, and `webp` is rejected with the option, see above).
+- `executable/uefi_te` is proved without the option and not with it: in the package `Te_Header_Type` the postcondition of `Parse` (`uefi_te.ads:773`, `Kaitai.Streams.Pos (S) = Kaitai.Streams.Pos (S'Old) + 40` and its overflow check) reaches the time limit. The plain `Parse` has no statement about the number of bytes it consumed; with the option, the `Parse` of a type of a fixed length that another type cuts from a window of a plain size says it (`CHANGELOG.md`, Changed), and for this type of 40 bytes the provers do not show it in five seconds. A survey of the directory without the cache (829 s) gives the same two messages. This was a finding of the acceptance (it was proved before the step of the setters, when the gallery was 69 of 71); it was fixed after the run: the types of the fields of such a type did not say how much they read, so the type could not show its own statement; now they do (`x_set_nest_deep` of `compiler/diff-formats`, which the compiler before the fix does not prove). With the fix the survey of the directory proves 3 of 3, which makes the gallery 69 of 71 with the option; the tables keep the numbers of the run. The generated code changed in `uefi_te` and `network/hccap` of the gallery, `eof_exception_sized`, `eos_exception_bytes` and `eos_exception_sized` of the suite and `x_made_nested`; the surveys with `--prove --read-write` were repeated for the suite (302 of 302) and `compiler/diff-formats` (now 127 descriptions, 125 generated, 125 of 125).
 
 What the gallery formats that stay rejected need is the same as for the suite, with the weights of a real corpus (119 formats): `_root` and `_parent` as values and values from outside that are not integers, booleans or enumerations (46), a field whose type depends on a value inside a cycle of types, or a cycle that no field can break (31), parse instances of nested values, used in expressions, whose type depends on a value or without `pos` (17), fields and repetitions whose type depends on a value (7), a subscript of a repeated member with an index that is not a constant (5), `_io` and windows of fields of the parent (4), mixed types in a `switch-on` (4), division of floats (3), and two single cases (a cast of an integer that can lie outside the type, a conditional expression between UTF-16 strings of two byte orders). `image/nitf` and `image/png` use `substring`, which is generated now; the first construct that the compiler rejects in them is another one (`nitf`: a value of `_parent` that is an array, `_parent.header.ldnfo`; `png`: `_root` as a value and a parse instance whose type depends on a value), so it is not known what else they would need after that.
 
 ## With `--read-write`
 
 `scripts/survey.sh --read-write --prove` gives the compiler the
-option that makes it generate `Write` for every type.
+option that makes it generate `Write` (and the setters, `Check` and the builders) for every type. The survey of the
+suite on 2026-12-11 (tree 0279352):
 
 | Result | Formats |
 |---|---|
-| generated | 300 |
-| rejected by the Ada backend with a clear error | 34 |
+| generated | 302 |
+| rejected by the Ada backend with a clear error | 32 |
 | failed before the backend | 0 |
 | crashed | 0 |
+
+All 302 parsers, with their `Write`, setters and builders, compile without a message (302 of 302) and are proved
+without a message (302 of 302; no unproved check, no warning). These are the same 302 formats that generate without the
+option, and the 32 that are rejected are the same 32 and have the reasons of the table "Rejected" above, with the same message with the option and without it (compared line by line in the two `survey.tsv`). No format of
+the suite is rejected only with the option any more (21 were at the tag 0.6.0, see "Milestone M11: before and after").
+The steps that got there are below, each with the numbers of its day; the first subsection is what the step that writes the terminators, the opaque types and the cut values left (derived from the survey of 2026-12-08).
+
+### The steps before the parse instances (2026-12-09)
 
 The table and the text of this section are derived from the survey of 2026-12-08 for the step that writes opaque types
 (`opaque_external_type`, `opaque_external_type_02_parent`, `opaque_with_param` and `type_ternary_opaque`, which were
@@ -338,3 +390,69 @@ The first survey of `compiler/diff-formats` left one description unproved, `x_te
 writes in a row whose postcondition `Same_Window (W'Old, W)` could not be shown in five seconds with the runtime that
 described a window by a record (`Window_Key`). The runtime describes it by two ghost functions, `Window_First` and
 `Window_Last`, now, and the description is proved.
+
+### Acceptance of the write path (2026-12-11)
+
+The runs of the acceptance of M11, on commit 0279352 with a compiler built from it (all with the proof cache and `--level=1 --timeout=5`; the numbers are in "Milestone M11: before and after", "Compilation and proof of the generated parsers" and "The gallery" above, and in `SUITE.md` and `DIFF.md`):
+
+| Run | Result |
+|---|---|
+| `scripts/check.sh` (all steps: format, build, test, fuzz, prove, target, bench, doc) | passed; tests 19481 checks, 0 failed (host), 18461 + 565 + 415 on the simulated STM32F4 with the light and with the embedded run-time library, 0 failed; proof 3454 + 10706 checks, all proved |
+| `scripts/check-rejected.sh` | 107 of 107 descriptions rejected with the message that their first line names |
+| `scripts/generate-examples.sh --check` | the examples under `examples/` are up to date |
+| `scripts/survey.sh --prove`, `--prove --read-write` | suite 302 / 302 / 302 and 302 / 302 / 302 (generated, compiled, proved), `compiler/diff-formats` 126 and 124 of 124, gallery 73 (70 proved) and 71 (68 proved) |
+| `scripts/run-kaitai-suite.sh`, `--round-trip` | 285 passed, 1 known difference, 32 not generated, 2 not translated; round trip 240 passed, 45 canonical, 0 failed |
+| `scripts/diff-python.sh` | 410 formats compared, 82410 inputs, 0 unexplained differences, 1 format that does not build in this mode (see `DIFF.md`) |
+| `scripts/diff-python.sh --write --inputs 40` | 409 formats, 11652 inputs written, 0 different in the five checks |
+| `scripts/diff-python.sh --set --inputs 40` | 92081 combinations, 84956 written, 0 different in the six checks |
+| `scripts/diff-python.sh --build --inputs 40` | 5664 values built through the builders of 188 formats, 0 different |
+
+Two findings of these runs were fixed after them, and the numbers above are those before the fixes (see "The gallery" and `DIFF.md`): `executable/uefi_te` with `--read-write` had two unproved checks in the postcondition of the `Parse` of `Te_Header_Type` (the gallery counted 68 of 71 proved instead of 69 of 71), and the dump program of `x_opaque_field` did not compile in `scripts/diff-python.sh` without `--write`.
+
+### Open limits of the write path
+
+What `--read-write` generates and what it does not, with the number of formats that it touches (a format is a generated package, counted as in the surveys of this document: the suite 302 generated, the gallery 71, `compiler/diff-formats` 124; counts for the three sets are given in this order). A count of types is of the types of the generated packages (543, 364 and 316 types).
+
+- **A parse instance that does not parse makes `Write` fail.** `Write` of a type with a parse instance reads the instance from the bytes of the input, and fails with the reason of the instance (`END_OF_STREAM` for a position or size beyond the data, `Validation_Expr` for a `valid` that does not hold) where the Python target fails too (docs/codegen.md, Writing). Packages with `Write_Instances`: 23, 16 and 19 (58 in all). Of the 11652 inputs that `diff-python.sh --write` parses, 269 fail in `Write` for this reason, in 20 formats (the known difference `instance-not-parsed`).
+- **Parse instances that are not written.** An instance with an `io` other than the stream of its type, and instances of a type that contains itself or is part of a cycle, are not in the output (the comment of `Write` says so): 2, 1 and 3 formats (6 in all: `cast_to_top`, `instance_io_user`, `hccap`, `x_cycle_inst`, `x_cycle_inst_a`, `x_io_window`). Where the `seq` needs such an instance the format is rejected with the option (`x_kept`, 1 format). `scripts/diff-python.sh --write` leaves the lines of these instances out of the comparison (783 dump lines in the run) and counts the length of the Python bytes as `instances-not-written` (50 inputs, 3 formats).
+- **Rejected with the option and generated without it (4 formats):** `contents` with a condition (gallery, 2), a value cut from bytes with a size and a terminator or padding in types that contain each other (`x_cycle_cut`, 1), a `seq` that needs a parse instance with another `io` (`x_kept`, 1).
+- **No setters for a number that something reads, and for the shapes below.** Bytes, strings and the elements of a repetition have no setters, and a float has `Set_X_Bits` only. Types with at least one setter: 198 of 543, 224 of 364, 146 of 316 (568 of 1223). The number fields without a setter, by the cause that the comment of the accessor names (fields, with the formats in brackets; suite, gallery, `compiler/diff-formats`):
+
+| Cause | suite | gallery | `compiler/diff-formats` |
+|---|---|---|---|
+| the type has parse instances | 34 (12) | 68 (12) | 72 (17) |
+| a nested type has parse instances | 2 (2) | 38 (5) | 4 (2) |
+| the type has a `switch-on` field | 23 (17) | 31 (12) | 34 (12) |
+| read by a construct that `Check` does not state (`repeat-expr`, `switch-on`, an argument, a `valid`, the terminator of a `consume: false` field, `_parent` or `_root`) | 25 (17) | 57 (29) | 38 (29) |
+| the type is part of a cycle | 3 (3) | 7 (2) | 54 (13) |
+| the type reads values of other types | 1 (1) | 15 (6) | 5 (3) |
+| the type has `process` | 7 (7) | 4 (1) | 6 (2) |
+| the byte order depends on a value | 7 (3) | 0 | 0 |
+| `Check` cannot state the `valid` of the field | 1 (1) | 0 | 3 (1) |
+| the type has a field of a late, opaque type, or of itself | 0 | 0 | 3 (2) |
+| **all** | **103 (58)** | **220 (44)** | **219 (77)** |
+
+- **No builders.** Types with a builder: 310 of 543, 228 of 364, 149 of 316 (687 of 1223); at the root of a package: 158 of 308, 17 of 71, 49 of 129. The types without one, by the reason that the comment `There is no Builder:` names (types, with the formats in brackets; a type that has a field of a type without a builder says so and is counted under the reason of that type):
+
+| Reason | suite | gallery | `compiler/diff-formats` |
+|---|---|---|---|
+| values from outside (a parameter that is used as a whole, or a value of an enclosing type) | 46 (21) | 19 (9) | 14 (7) |
+| parse instances | 28 (24) | 33 (17) | 33 (20) |
+| `process` | 34 (31) | 2 (1) | 4 (4) |
+| bytes or a string with a terminator of several bytes, or `size-eos` with a terminator or padding | 28 (9) | 2 (1) | 14 (5) |
+| a repetition whose elements are not numbers of a fixed size or nested values | 26 (22) | 9 (7) | 9 (8) |
+| `repeat-until` | 14 (12) | 15 (8) | 6 (5) |
+| a byte order from a value | 12 (5) | 0 | 0 |
+| a `switch-on` whose cases are not integers or not nested values | 12 (6) | 25 (14) | 4 (2) |
+| a type cut from bytes with a terminator or padding | 9 (6) | 0 | 9 (6) |
+| a parameter that is not a number or a Boolean | 7 (4) | 0 | 0 |
+| `_io` in an `if`, size or count | 6 (4) | 13 (7) | 7 (4) |
+| a size, `if` or argument that reads more than the integers before it | 0 | 10 (7) | 7 (6) |
+| an opaque or foreign type | 4 (3) | 0 | 2 (1) |
+| a type in a cycle | 3 (3) | 4 (2) | 53 (13) |
+| the first field has an `if` | 3 (3) | 0 | 3 (2) |
+| a `valid` that the builder cannot state | 1 (1) | 0 | 2 (2) |
+| a field named like a member of the builder (`chs_end`, `ofs_end`) | 0 | 4 (2) | 0 |
+| **all** | **233 (149)** | **136 (54)** | **167 (78)** |
+
+The counts of the two tables are those of the generated specifications of this run (`scripts/survey.sh --read-write`, the files of every package once; the comment of an accessor that says "It has no setter" and the comment "There is no Builder:" counted by cause). `scripts/diff-python.sh --build` has no input for the formats whose top-level type has no builder (5719 inputs of 207 formats in the run), and `--set` sets only the fields that have setters.

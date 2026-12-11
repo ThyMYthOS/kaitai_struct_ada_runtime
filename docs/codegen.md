@@ -2759,7 +2759,8 @@ the output is as long as the input where an instance reaches the end.
 
 An instance that `Parse` keeps (the `seq` needs it, see "Instances with a position that the `seq` needs") is written
 from its value, first, so that the bytes of the others replace it where they overlap: `Parse` keeps no bytes for it, and
-a later step that changes the value (W3) has to be able to write it. A kept instance whose type writes bytes that it does
+a setter that changes the value would have to be able to write it (a type that has parse instances has no setters, see
+"Changing a value", "No setter"). A kept instance whose type writes bytes that it does
 not read would replace the bytes that another instance reads, so the type is rejected with `--read-write` then
 (`compiler/rejected/write_kept_instance_filler.ksy`); the kept instances of the suite are integers, strings and
 repetitions of integers, and none is rejected.
@@ -2791,14 +2792,14 @@ settings of the repository, an empty cache, `-j2`; `T'Size` is that of the recor
 align. With both components the postcondition of `Parse` (the slice `X_Span` lies in the buffer) is not proved for an
 instance that is read in the first turn of a `repeat-until` loop (`x_kept_valid`, `x_inst_pos`: two checks that the
 provers do not show in 5 seconds; a loop invariant that mentions the component would be needed). A value that a
-later step changes (W3) can be written at `X_At` by `Write` as it is; with the bytes it could not, which is the reason
-that is stated for the other kept instances. A step that changes what lies before an instance with `_io.pos` has to
-change `X_At` too, since the position is that of the input: `Write` writes where `Parse` read; this is out of scope of
-what is built, and a later step has to decide it (the position of a value that was not parsed has no `X_At`).
+setter changes could be written at `X_At` by `Write` as it is; with the bytes it could not, which is the reason
+that is stated for the other kept instances. A step that changes what lies before an instance with `_io.pos` would have to
+change `X_At` too, since the position is that of the input: `Write` writes where `Parse` read. No step does: a type that has
+parse instances has neither setters nor a builder.
 
-The consequence for W3/W4, which are not built: a value that was not parsed but built by a later step has no input bytes.
-An instance of it would have to be built from its value, with the order and the filler problem above, and is not
-possible with this design; such a step has to say what an instance is for a value that was not parsed.
+The consequence for the builders (Building a value): a value that was not parsed but built has no input bytes. An instance of
+it would have to be built from its value, with the order and the filler problem above, and is not possible with this design,
+so a type that has parse instances has no builder.
 
 *Failure.* If the instance does not parse (a position or size beyond the data, a `valid` that does not hold), the writer
 fails with the reason of the instance (`END_OF_STREAM` for a position or size beyond the data, `Validation_Expr` for a
@@ -2932,10 +2933,10 @@ be read; it cannot be written.
   field that has an `if` exactly where `Parse` found it (the flag `Has_X` that `T` keeps), so a number that the condition
   reads can be set, and `Check` fails if the condition no longer agrees with the flag. The flag itself is not changed: a field
   that is not there cannot be put there, and a field that is there cannot be removed, because a field that is added would
-  have no value (setters of the elements and of `bytes` and `str` come with W4).
+  have no value (there are no setters of the elements and of `bytes` and `str`).
 - the `size` of a field of bytes or a string, where the size is the plain size (`size: expr` with no terminator and no
   padding): `Size (This.X) = <size expression>`. A length field can be changed, and `Check` fails unless the slice is of the
-  new length. A shorter slice is not made by a setter (that is W4).
+  new length. A shorter slice is not made by a setter (there is none for bytes and strings).
 - the nested value of a field: `Check` of a type that has setters includes `Child.Check (This.Field)` for a field of a type
   that has setters (a type that has none keeps it in `Valid`, as before), so a `Check` of the parent holds only where
   the children's hold, however a child was changed. Every other call of the `Write` of such a type (a repetition, a late
@@ -2976,7 +2977,8 @@ window of that size, and the bytes that it does not use are written as zeros: it
 number of bytes whatever it holds (every field a number, or bytes or a string of a literal size, or a nested value of
 such a type; no `if`, repetition, bit field, instance or `process`), and `Check` says `hdr.len >= <that number>`. The
 `Parse` of such a type says that it consumed that number of bytes (`Kaitai.Streams.Pos (S) = Kaitai.Streams.Pos
-(S'Old) + N` in its postcondition), which the `Parse` of the parent needs to prove that term. A cut at a terminator or
+(S'Old) + N` in its postcondition), which the `Parse` of the parent needs to prove that term; the types of its nested
+values say the same, since its own `Parse` needs it of them. A cut at a terminator or
 with padding, which keeps `X_Raw`, is not settable as a whole. The argument of a nested type that is a value of a type
 (`two: cast(hw)`) reads the value in the other type through a copy, so a field that is passed on as an argument has no
 setter, as a number does not. The fields of a nested value are not set one by one from the parent: there are no path

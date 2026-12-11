@@ -1277,7 +1277,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case _: BytesType | _: StrType => true
           case ut: UserTypeFromBytes if ut.process.isDefined => true
           // with `--read-write` the value keeps the span of the input that the opaque type was parsed from
-          case ut: UserType if config.readWrite && (ut.classSpec.get.meta.isOpaque || foreignTypes.contains(ut.classSpec.get.nameAsStr)) => true
+          // without it the value of an opaque type refers to nothing, whatever its description says (the dump generator
+          // of the comparison with Python has read it as one)
+          case ut: UserType if ut.classSpec.get.meta.isOpaque || foreignTypes.contains(ut.classSpec.get.nameAsStr) => config.readWrite
           // with `--read-write` the value keeps the bytes that the type did not read, if the field is cut at a terminator or padding
           case ut: UserTypeFromBytes if config.readWrite && cutKept(ut.bytes) => true
           case ut: UserType => (ut.classSpec.get eq cs) || hasBelongs(ut.classSpec.get)

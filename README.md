@@ -21,8 +21,10 @@ rejected ([compiler/SUITE.md](compiler/SUITE.md)). With the option
 `--read-write` the compiler also generates `Write`, which writes a parsed
 value again, and setters for the number fields (integers, enumerations,
 Booleans, bit fields) with a function `Check` that `Write` requires. There
-are no operations yet that change bytes, strings or elements, or build a value
-from nothing. The
+are no operations yet that change bytes, strings or elements. A nested package
+`Builder` of a type makes the bytes of a value from nothing, field by field, with
+the order, the lengths and the counts checked by the proof of the caller (for the
+types where the compiler can). The
 [plan](https://github.com/ThyMYthOS/kaitai_struct_ada_runtime/issues/1) (in
 German) tracks what is decided, measured and done.
 

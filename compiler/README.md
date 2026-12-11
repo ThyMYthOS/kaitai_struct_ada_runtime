@@ -174,6 +174,16 @@ input, and so is a field of an opaque type: `Parse` keeps the span of the bytes 
 ("Writing foreign values" in `docs/codegen.md`), and the package of the type needs no `Write`.
 `scripts/survey.sh --read-write` repeats the survey with the option.
 
+With `--read-write` a type also gets a nested package `Builder` that makes the bytes of a value field by field, in the
+order of the description (section "Building a value" of `docs/codegen.md`). A type for which the compiler cannot do it
+has the comment `There is no Builder: <reason>.` instead, which is not an error: parse instances, `process`, a parameter
+that is not a number or a Boolean or that a type uses as a whole, a value of an enclosing type, a byte order that comes
+from a value, a cycle, `_io` in an `if`, size or count, a repetition whose elements are not numbers of a fixed size or
+nested values, `repeat-until`, a `switch-on` whose cases are not integers or not nested values, and a `valid` that the
+precondition of a step cannot state. `examples/build_model` is an example. `scripts/diff-python.sh --build` rebuilds the
+parsed values of the test inputs through the builders of their types, and compares the bytes with those of `Write` and
+the dumps that Ada and Python give of them.
+
 `compiler/SURVEY.md` lists what happens to the formats of the Kaitai
 Struct test suite.
 
@@ -478,6 +488,20 @@ The test of the tool is the same as for the parsers: change the generated
 byte, and the run reports `ada-reread`, `py-reread`, `idempotent` and
 `py-bytes` for the format; a program that raises or gives no result is
 `different` with the reason, and not `ok`.
+
+### Comparing the builders
+
+```
+scripts/diff-python.sh --build                    # as --write, and the parsed values are built again through the builders
+scripts/diff-python.sh --build --inputs 40 x_build_nest x_build_rep
+```
+
+`--build` includes `--write`. For every input that Ada parses and writes, of a format whose top-level type has a
+builder, the Ada dump program makes the value again from its accessors through the builders of the type and of the
+types nested in it, in the order of the description, and checks that no step fails, that the bytes are those of
+`Write`, and that the Ada and the Python dump of the bytes equal the Ada dump of the input. The Python target has no
+builder; its `_write` of such an object is not compared. A format whose top-level type has no builder is counted in the
+section "Builders" of `results.md`.
 
 ### Comparing the setters with the Python target
 

@@ -4,6 +4,29 @@
 
 ### Added
 
+- `--read-write` generates a package `Builder` in every type for which it can, which makes the bytes of a value from
+  nothing: `Start`, then one step per field in the order of the description (`Put_X` for numbers, enumerations, bit
+  fields, strings and bytes; `Begin_X` and `End_X` for a nested value, a repeated nested value and a `switch-on` with
+  integer cases; `Finish_X` for `repeat: eos`). The contract of each step says which step comes next (`Next_Step`, an
+  `if` is skipped in the postcondition of the step before it), a length or count that the caller gave is in the
+  precondition of what it governs, every step requires the writer of `Start` (`Window`), and a parent with a nested
+  field keeps the writer at which the value that it began starts (`Element_Start`), which the end of the value must
+  find in the window of the finished child, so a caller that builds a nested value on the wrong writer, in the wrong
+  order, with the wrong length, with too few elements, or ends an element with the finished builder of another
+  element is rejected by GNATprove (docs/codegen.md, Building a value, with the callers that were tried and the one
+  that is accepted). The builders keep the values that later fields read (`if`, `size`, `repeat-expr`, `valid`,
+  `switch-on`) also from nested values built before (`hdr.len`, `hdr.flags.has_opt`), flags, enumerations compared with
+  a label, and `valid` over siblings. A type that has parse instances, `process`, a parameter that is not a
+  number or a Boolean, a cycle, a byte order from a value, or fields whose elements are not numbers or nested values
+  has the comment `There is no Builder: <reason>.` instead. New with the option: `examples/build_model` with
+  `tests/host/build_model_tests.adb`; `x_build_flat`, `x_build_state`, `x_build_nest`, `x_build_rep`, `x_build_eos`,
+  `x_build_switch`, `x_build_term`, `x_build_param`, `x_build_nestopt`, `x_build_valsib`, `x_build_hdrlen`, `x_build_flagif` and
+  `x_build_validsib` of `compiler/diff-formats`;
+  `Kaitai.Writers.Window_First` and `Window_Last` (ghost), which make `Same_Window` provably transitive; `X_Elements` for the
+  fixed-size repeated numbers of a type with a builder; `scripts/diff-python.sh --build` rebuilds every parsed value
+  through the builders of its types and compares the bytes with those of `Write` and the dumps of both parsers. The
+  generated code without the option is the same as before.
+
 - `--read-write` generates setters for the numbers of a type, a function `Check` and a `Write` that requires it. A
   setter `Set_X (This, [Buffer,] Item)` changes an integer, a bit field, a Boolean, an enumeration (`Set_X_Value` for the
   integer in the data and `Set_X` for a label) or the bits of a float (`Set_X_Bits`) of the private `T`, with the frame of

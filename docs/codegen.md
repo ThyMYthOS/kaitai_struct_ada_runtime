@@ -2876,10 +2876,10 @@ Way 4 is taken: it is the only one that reads back what it wrote for every insta
 nothing of the order of the instances.
 
 Where the bytes of the input are not the right bytes, the instance has to be written from its value: that is the case of
-the instances that `Parse` keeps (above), and it will be the case of an instance of a value that a later step builds
-instead of parsing (W3, W4).
+the instances that `Parse` keeps (above), and it would be the case of an instance of a value that a later step builds
+instead of parsing; a type with parse instances has no builder (Building a value).
 
-There are no operations yet that build a value from nothing (W4). `examples/write_model` and `examples/set_model` are
+`examples/write_model`, `examples/set_model` and `examples/build_model` are
 generated with `--read-write`; a file `options` in the directory of an example holds the options that
 `scripts/generate-examples.sh` gives the compiler.
 
@@ -3098,6 +3098,303 @@ A costs more lines everywhere and is not clearly cheaper anywhere. Because no fo
 most, the present form is kept. What a caller can prove is the same with all three: a caller that parses, calls `Set_Level`
 and `Set_Ratio` and asserts that `Wide`, `Tail` and `Temp_Bits` are as they were and that `Level` is 7 is proved with P, A
 and B, so the choice is one of proof cost alone.
+
+### Building a value
+
+With `--read-write` every type that the compiler can do it for has a nested package `Builder` that makes the bytes of
+a value from nothing: the caller gives the fields one by one, in the order of the description, and the contract of
+each step says which step comes next. The value is not made in memory; the bytes go to a writer, and to read them
+again the caller parses them. A type for which there is no builder has a comment `There is no Builder: <reason>.` at
+the place where the package would be; it is not an error, and the other types of the description keep theirs.
+
+```ada
+declare
+   Bd    : Build_Model.Builder.T;
+   Item  : Build_Model.Item_Type.Builder.T;
+   Sub   : Kaitai.Writers.Writer;
+   Child : Build_Model.Body_T_Type.Builder.T;
+begin
+   Build_Model.Builder.Start (Bd, W);
+   Build_Model.Builder.Put_Magic (Bd, Target, W);
+   Build_Model.Builder.Put_Version (Bd, Target, W, 2);
+   Build_Model.Builder.Put_Kind (Bd, Target, W, Build_Model.Kind_Packed);
+   Build_Model.Builder.Put_Num_Items (Bd, Target, W, 1);
+   Build_Model.Builder.Begin_Items (Bd, W, Item);
+   --  the steps of the element, on the same writer
+   Build_Model.Builder.End_Items (Bd, Item);
+   Build_Model.Builder.Put_Flags (Bd, Target, W, 0);
+   Build_Model.Builder.Put_Len_Body (Bd, Target, W, 3);
+   Build_Model.Builder.Begin_Body (Bd, Target, W, Sub, Child);
+   --  the steps of the body, on Sub
+   Build_Model.Builder.End_Body (Bd, W, Sub, Child);
+   --  and so on up to Put_Trailer
+end;
+```
+
+`examples/build_model` is a complete one, with `tests/host/build_model_tests.adb`.
+
+What a builder is made of:
+
+- `type Step is (Step_<Field>, ..., Step_Done)`, one literal for each field, and a literal `Step_<Field>_End` between
+  the begin and the end of a nested value. `Next_Step (B)` says which comes next; every operation requires its own step
+  and ensures the following one. A field with an `if` is skipped in the postcondition of the step before it: the next
+  step is the one after the field if the condition does not hold. The condition is the one of the description over the
+  values that were put, which the builder keeps for that purpose (`Given_<Field> (B)`).
+- `Start (B, W, ...)`, with the parameters of the type that are numbers or booleans.
+- `Put_<Field> (B, Target, W, Item)` for a number, an enumeration, a flag, a bit field, a string or bytes (`Source`
+  and a slice, with the size, the terminator and the padding of the description in the precondition); where the
+  description restricts the value (`valid`) the precondition says so.
+- `Begin_<Field>` and `End_<Field>` for a nested value. With a `size` the value is built on a writer `Sub` over just
+  its bytes: `Begin` moves `W` past them (they are zero) and `End` joins `Sub` to `W`, so a value that does not fill its
+  size leaves zeros, as `Write` does. Without a size the value is built on `W`. The nested value has its own builder
+  package, and the end requires that it is complete (`Step_Done`).
+- A repetition with a count has `Done_<Field> (B)`, the number of elements so far; `Begin` requires that it is less
+  than the count, and the step after the last element is the next field. `repeat: eos` has `Finish_<Field>` in addition.
+  Repeated numbers of a fixed size are one step, `Put_<Field>`, that gives all of them as bytes of a slice.
+- `switch-on` of a nested value with integer cases has `Begin_<Field>_As_<Variant>` and `End_<Field>_As_<Variant>`,
+  with the key of the case in the precondition.
+
+The window: every builder keeps the writer it was started with (`Window (B)`), and every step that writes requires
+that the writer it is given covers the same bytes (`Same_Window (Window (B), W)`); the builder of a nested value
+begun by `Begin` starts on `W`, or on `Sub`, and cannot be used with another writer. A step posts the same window.
+
+The element: a parent with a nested field keeps the writer at which the value that it began starts (`Element_Start
+(B)`, a function of the parent). `Begin_<Field>` posts that it is the window of the child (`Window (Child) = W`, for a
+value with a `size` `Sub`) and every `End_<Field>` requires that the window of the finished child is that writer.
+Without it a caller could end an element with the finished child of an element before it: the element is counted and
+no byte of it is written. With it that caller is rejected (`cannot prove Kaitai.Writers."=" (Item_Type.Builder.Window
+(Child), Element_Start (B))`). The comparison is the equality of the writers, so a child that was begun at another
+position, under another parent at a later position, or for another field, is not accepted either.
+
+Callers that try to get round the contract, each written and proved with GNATprove FSF 16.1 at `--level=1
+--timeout=5` against `build_model` and four small descriptions (the elements are those of `x_adv_two`, two fields of
+one type; `x_adv_sized`, a value with a `size`; `x_build_eos`; `x_build_switch`):
+
+| Caller | Result |
+|---|---|
+| `End_Items` after `Begin_Items`, with the finished child of the element before | rejected: `cannot prove Window (Child) = Element_Start (B)` |
+| a value built under another parent that began at a later position, ended under this one | rejected, the same check |
+| a value built for field `a`, ended as field `b` of the same type | rejected, the same check |
+| the case of a `switch-on` ended with the child of the case of another parent | rejected, the same check |
+| a value with a `size` ended with the finished child of the value of another parent | rejected: `cannot prove Same_Window (Window (Child), Sub)` |
+| `End_X` twice | rejected: `cannot prove Next_Step (B) = Step_X_End` |
+| `End_X` after `Finish_X` of a `repeat: eos` | rejected: `cannot prove Next_Step (B) = Step_X_End` |
+| a value with a `size` ended twice | rejected: `cannot prove Next_Step (B) = Step_Body_End` |
+| a complete value with a `size`, built on `Sub` and ended once | accepted (the control) |
+| two parents begun with the very same writer value before any byte is written, and the child of the first ended under the second | **accepted** |
+
+The last one is a limit: the two children have the same window, which is all that the contract can compare, and the
+bytes of the value are in the target either way. A value of zero bytes cannot be told from no value, and ending an
+element with it is harmless: nothing was to be written. Both are the same limit, the window says where a value begins
+and how long it is, not who began it.
+
+The pick of `Element_Start (B)` as a `Writer`, measured on the package `build_model` (431 checks) and a complete caller
+(39 checks), `gnatprove --level=1 --timeout=5` with an empty cache for each, wall seconds:
+
+| Variant | Package | Caller | Rejects the hole | Rejects a child of a window with the same first index and another last index (by construction, no caller written) |
+|---|---:|---:|---|---|
+| none (the first form of the builders) | 159 s | 32 s | no | no |
+| `Element_Start (B)` a `Writer`, the window of the child equal to it (this one) | 166 s | 34 s | yes | yes |
+| `Element_Pos (B)` a number, `Pos (Window (Child))` equal to it | 158 s | 32 s | yes | no |
+
+The cost of this one is one component of the type `T` for each parent that has a nested field, and 7 s of proof of the
+package (4 %); the lines of the caller do not change. `End_X` taking `W` and a relation between the position of `W`
+and that of the child was not built: it needs an argument more in every caller and compares no more than the number
+does.
+
+What the caller must write and prove: the order, the lengths and the counts follow from the contracts; the caller adds
+a `use type <Package>.Builder.Step;` where it compares `Next_Step`, and in a loop over the elements an invariant for
+`Next_Step`, `Done_<Field>`, the values that the count and sizes depend on (`Given_<Field>`) and the window; an
+assertion after the loop where the prover does not see that the last element leads to the next field.
+Numbers: see the end of the section.
+
+What the prover rejects (these are all of them tried, on `x_build_nest` and `x_build_rep`, in the order of the
+description, with GNATprove FSF 16.1 at `--level=1 --timeout=5`; each is the whole message of the first failing check):
+
+| Caller | Message |
+|---|---|
+| `Put_Len_Body` before `Put_Kind` | `precondition might fail, cannot prove Next_Step (B) = Step_Len_Body` |
+| a length smaller than the nested type | `cannot prove To_Size (...) >= 4` |
+| `End_Body` before the steps of the body | `cannot prove Body_T_Type.Builder.Next_Step (Child) = ...Step_Done` |
+| the value is not complete (`Step_Done` asserted) | `assertion might fail` |
+| the steps of the body on `W` instead of `Sub` | `cannot prove Same_Window (Window (B), W)` |
+| `End_Items` before the steps of the element | `cannot prove Item_Type.Builder.Next_Step (Child) = ...Step_Done` |
+| `Put_Tail` after fewer elements than the count | `cannot prove Next_Step (B) = Step_Tail` |
+| `Begin_Items` after as many elements as the count | `cannot prove Next_Step (B) = Step_Items` |
+| a step between `Begin_Body` and `End_Body` | `cannot prove Next_Step (B) = Step_Trailer` |
+
+Where the caller's window is not the same, as in the fifth row, the check is `Same_Window`, which compares the first
+and the last index of the window that a writer covers. The runtime has for it the ghost functions `Window_First` and
+`Window_Last`, and `Same_Window` ensures that it holds exactly if both are equal; without that the prover cannot see
+that a writer that went through several steps still covers the window it started with.
+
+#### What the design was chosen from
+
+Three descriptions were built in more than one way, with the caller written and proved for each (`x_build_nest`: a
+length field, an `if` and a nested value cut with the length; `x_build_rep`: a count and nested values, with a loop in
+the caller; `x_build_state`: values that later fields read). Proof: `gnatprove --level=1 --timeout=5` with an empty
+cache, in the same session, wall seconds. Instructions: cachegrind on a program that builds and writes one record
+(difference of 1000 and 11000 records, divided by 10000), `-O2 -gnatn -gnatp`. Stack: `-fstack-usage` of the caller.
+
+| Variant (description `x_build_nest`) | Checks of the package | Seconds | Checks of the caller | Seconds | Instructions | Stack | Lines of the package | Lines of the caller |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Begin`/`End` on a writer over the bytes (this one) | 178 | 58 | 12 | 13 | 266.0 | 112 | 684 | 35 |
+| the nested value as a finished slice, `Put_Body (Source, Child)` | 175 | 46 | 10 | 10 | 170.5 | 48 | 667 | 36 |
+| `if` as a step, `Skip_Extra`, instead of the postcondition of the step before | 180 | 48 | 13 | 9 | 266.5 | 112 | 696 | 37 |
+
+The same package and callers without the tie of the window (`x_build_flat`, `x_build_state`, `x_build_nest`,
+`x_build_rep` together): 941 checks, 219 s, against 949, 223 s with it; the callers of nest and rep 43 checks and 12 s
+against 45 and 15 s; 266.5 against 266.0 instructions and the same stack: the tie costs nothing at run time and 1 % in
+proof. The same four packages with a tie by `Size (Window (B)) = Size (W)` on the runtime of 0a186c5, which needs no
+change in the library: 949 checks, 293 s, callers 46 checks, 33 s, and the nine callers above are rejected as well.
+It does not tell two windows of the same size apart, so a child built on a writer of its parent that happens to be as
+large as the child's window would be accepted; that case was not built.
+
+The first form of the runtime change, a record `Window_Key` with a ghost function `Key`, added 143 bytes to a host
+program of 290 kB (`size`, `-O2 -gnatn -gnatp`, a program that builds with the writers; the symbols that differ were
+the type's initialisation and 16 bytes in `Write_Bits_Int_Be`), and it made the `Write` of `x_term_multi_size` (about
+fifteen writes in a row) unprovable in five seconds. The runtime has two ghost functions of one number each instead,
+which are not compiled: `kaitai-writers.adb` compiled with `-O2 -gnatn -gnatp -ffunction-sections -fdata-sections` is
+the same object file, byte for byte (8561 bytes of code and data, the same checksum), on the runtime of 0a186c5 and on
+this one.
+
+Reading the table: the slice is the cheaper at run time (36 % fewer instructions, 64 bytes less stack) and not more
+expensive to prove, but the caller owns a buffer of exactly the size of the value, fills it, and the bytes are copied
+into the target; where the size is a field of the caller's data the buffer is as large as the largest value, and a
+nested value in a nested value is copied once for each level. The generated `Begin`/`End` puts the bytes where they
+belong and needs no buffer, and its 96 instructions for the `Subwriter` and the `Join` are the whole price; it is
+kept. The step for `if` costs a procedure for each conditional field, a branch in every caller and nothing else
+(the prover results are within the noise); the postcondition that says which step comes next does the same without
+an extra procedure and without a precondition that the caller must establish, so it is kept. A parsed `Child.T` as the
+value is not a choice for building from nothing: `T` is private and made by `Parse`, so the caller would need
+bytes to parse first. A builder as procedures of the type's package instead of a nested package, and the same writer
+without a window, were not built.
+
+#### What a builder costs a user of `--read-write`
+
+The builders are in the packages that the option generates, whether or not the program calls them. Measured on five
+formats of the suite (`hello_world`, `if_struct`, `fixed_struct`, `repeat_n_struct`, `switch_integers`), generated
+without gnatformat, in one session, `gnatprove --level=1 --timeout=5` with an empty cache for each:
+
+| Generated with | Lines | Checks | Proof | Parse-only program, host | Parse-only, light-stm32f4 | Parse-only, embedded-stm32f4 |
+|---|---:|---:|---:|---:|---:|---:|
+| no option | 1376 | 203 | 53 s | 300780 bytes | 62072 bytes | 133376 bytes |
+| `--read-write` at 0a186c5 (`Write`, setters, `Check`) | 2541 | 1237 | 263 s | 319816 bytes | 117928 bytes | 189820 bytes |
+| `--read-write` with the builders | 3956 | 1427 | 318 s | 331186 bytes | 124340 bytes | 196524 bytes |
+
+The programs call `Parse` of the five formats and no builder (`-O2 -gnatn -gnatp`, the sizes are `size` on the host and
+`arm-eabi-size` of the sum of text, data and bss on the target). The builders thus add 56 % to the lines, 15 % to the
+checks and 21 % to the proof time of a user of `--read-write`, who calls none of them (the option as it was before them
+was 36 % less in lines and 17 % less in proof time than the table's last row).
+
+The 11 kB of code that nothing calls is not in the code of the builders but in how the program is linked. Without
+`-ffunction-sections -fdata-sections` in the compiler switches and `-Wl,--gc-sections` in the linker switches, the
+linker keeps every object file of the packages that the program uses whole, and the object file of a package holds all
+its subprograms, called or not (`Write` of the five formats is 19 kB of the difference to the plain program, builders
+another 11 kB). With the three switches the three programs are the same size to within 4 bytes:
+
+| Parse-only program | Host | light-stm32f4 | embedded-stm32f4 |
+|---|---:|---:|---:|
+| no option, with section collection | 272984 | 11980 | 45360 |
+| `--read-write` at 0a186c5, with | 272980 | 11980 | 45360 |
+| `--read-write` with the builders, with | 272982 | 11980 | 45360 |
+
+The ghost functions `Window_First` and `Window_Last` of the runtime are not compiled; they are in the rows with the
+builders and are not a difference. The configuration that Alire generates for this crate compiles with
+`-ffunction-sections` and `-fdata-sections`; the link needs `-Wl,--gc-sections` as well, which no project of this
+repository sets.
+
+What a maintainer may weigh: a separate option for the builders would give a user of `--read-write` who does not build
+the numbers of the second row (2541 lines, 1237 checks, 263 s) and a user who builds those of the third. It costs a
+second option in the generator, read where it now asks for `--read-write` to generate the builders and what they need
+(`Element_Start`, `X_Elements`, the `use type` clauses of the specifications), a flag in `scripts/survey.sh` and
+`scripts/diff-python.sh --build`, and the `options` file of the examples that build. It was not built, and its cost
+in code was not measured. Without `--read-write` nothing changes: the generated files of the
+652 descriptions of the test suite, the gallery and `compiler/diff-formats` are the same, byte for byte, as those of
+0a186c5 (501 of them are generated, 1132 files). With the option, the files differ from those of 0a186c5 only by
+additions: the packages `Builder` and their comments, the functions `X_Elements` (70 declarations and bodies), and
+context clauses in the specifications (145 lines `use type` or `with`, 80 of which are a `with` that the body no
+longer needs).
+
+#### Which shapes have a builder
+
+The numbers of the types that have a builder, counted in the files that the compiler generates with `--read-write` for
+the test suite, the gallery and `compiler/diff-formats` (the 652 descriptions of the three, one count for each file
+that is generated, a root is the type of the package and a type is any type in it):
+
+| Source | Packages | Roots with a builder (before) | Roots with a builder (now) | Types with (before) | Types with (now) | Types without (before) | Types without (now) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| the test suite | 298 | 156 | 158 | 307 | 310 | 237 | 234 |
+| the gallery | 69 | 14 | 17 | 220 | 229 | 148 | 139 |
+| `compiler/diff-formats` | 122 | 40 | 47 | 137 | 147 | 175 | 165 |
+
+"Before" is the first form of the builders (403dc69), which did not keep the values of a nested type that a later field
+reads, flags, enumerations compared with a label, or a `valid` over siblings; 0a186c5 has no builders. The three
+descriptions of the review that gave the change (a nested value read by a `size` and an `if`, a flag read by an `if`,
+a `valid` over siblings) have a builder at the root now, and so do the three new `x_build_*`.
+
+What has a builder, each built and compared with `Write` by `scripts/diff-python.sh --build` (the descriptions of
+`compiler/diff-formats` that are named `x_build_*` are for these shapes): numbers, enumerations, flags and bit fields
+(also across fields); the `if`, `size`, `repeat-expr`, `valid` and `switch-on` of a field over the numbers, flags and
+enumerations that were put before it, also those of a nested value that was built before (`size: hdr.len`, `if:
+hdr.flags.has_opt`, `repeat-expr: hdr.count`; `x_build_hdrlen`), an enumeration compared with a label and a flag as an
+`if` (`x_build_flagif`); `valid` with `min`, `max`, `eq`, `any-of` and ranges, also over fields before it
+(`x_build_validsib`); bytes and strings with `size`, `size-eos`, a terminator (`include`, `consume: false`) and
+padding; `contents`; a nested value, with and without `size`, with arguments that are numbers or Booleans; a
+repetition with `repeat-expr` or `repeat: eos` of nested values (a counter, `Finish_X`), and of numbers of a fixed
+size; a `switch-on` of integer literals (and `_`) whose cases are nested values; a repetition or a switch inside a
+nested value. A builder keeps only the values that something in the same compiler run reads (an `if`, a size, a count,
+a `valid`, an argument, or a parent that needs them); a value that only a type of another description would read is
+not kept. What has none, with the number of types of the suite (233 comments in the survey of the 302 generated
+descriptions) and what stands in the way:
+
+| Types | Reason | Why |
+|---:|---|---|
+| 24 | parse instances | `Write` copies the bytes that an instance covers from the input and writes them at its `pos`; a builder has no input, so each instance would be a step that writes at an arbitrary position and the proof that it does not overwrite a field is missing; not built |
+| 24 | values from outside: a parameter used as a whole, or a value of an enclosing type | the type needs more than numbers and Booleans from outside |
+| 23 | bytes or a string with a terminator of several bytes, or `size-eos` with a terminator or padding | the size of the bytes depends on where the terminator is; not built |
+| 22 | a repetition whose elements are not numbers of a fixed size or nested values | one step for each element with its own size and terminator; not built |
+| 18 | `process` | `Write` takes the bytes of the input that the process was applied to; a builder would have to apply the inverse, which the compiler does not know for a custom process; not built |
+| 14 | `valid` on a repetition, bytes or a string, or one that reads what the builder does not keep | the precondition cannot state it |
+| 9 | `repeat-until` | the step after an element depends on the element; the precondition would have to say what the condition reads; not built |
+| 9 | `switch-on` whose cases are not integer literals or not nested values | the key would have to be compared in the precondition |
+| 8 | a type cut from bytes with a terminator or padding | the bytes of the cut are not the bytes of the value (`Write` takes them from the input); not built |
+| 6 | a byte order from a value | the order is not known to `Start` |
+| 4 | `_io` in an `if`, size or count | a builder has no stream |
+| 4 | a parameter that is not a number or a Boolean | |
+| 3 | a type in a cycle | the writer of such a type is a procedure with a depth |
+| 3 | the first field has an `if` | `Start` would have to say which step is first |
+| 3 | an opaque or foreign type | the bytes are written from the span that `Parse` kept |
+| 59 | a field of a type that has none | the comment of a type is repeated in each type that has a field of it; several of the reasons above are counted again here |
+
+A type with a nested field whose value is larger than its `size` is not known to the builder (the type is not of a fixed
+size): `End_X` takes over the failure of `Sub`, so the writer of the caller fails with `Capacity_Exceeded` and the proof
+does not tell. A nested type with a conditional field of its own is rebuilt by asking the nested value, not its parent,
+whether the field is there (`x_build_nestopt`).
+
+A field of bytes or a string with a terminator and `eos-error: false` is written without the terminator if the
+writer has no room left for it, as `Write` does: such a field in a type cut with a `size` can be as long as the
+`size` (`term_bytes4`, `term_strz4`). A repetition `repeat: eos` of numbers always has its step, also for no elements
+(`repeat_eos_u4` with empty data).
+
+**Checked.** `scripts/diff-python.sh --build --inputs 40` over the 460 descriptions of the suite and of
+`compiler/diff-formats` (409 compared, 188 of them have a builder; before the three review formats and the three new
+`x_build_*` it was 179 of 406): 5664 values built through the builders, each compared with the bytes of `Write` (0
+different), read again by the Ada parser (5472, 192 skipped for a parser that fails on its own output, as with
+`--write`) and by the Python parser (5437, 227 skipped): 0 different, no description failed to build. The harness
+first found three descriptions that did not pass (`term_bytes4`, `term_strz4`, `repeat_eos_u4`, 53 inputs); the two
+paragraphs above are the corrections. `--write` over the same 409: 11383 values written, 269 in known classes, 0
+different. `--set --inputs 40` tries 92081 combinations (90711 before the three `x_build_*` and the review formats),
+`Check` holds for 85029 and 84956 are written, 0 different; `x_build_nest` and `x_build_nestopt` are in the known
+class `window-beyond-target`. The three descriptions of the review (a nested value read by a `size` and an `if`, a
+flag and an enumeration read by an `if`, a `valid` over siblings) with `--build --inputs 400`: 359 values built, 3 of
+3 with a builder, 0 different in all four comparisons. `scripts/survey.sh --prove --read-write` over the test suite
+compiles and proves 302 of 302 descriptions without a message (32 are rejected, as before). The inputs of these runs
+are synthetic (mutations of the data files of the tests); no personal data is in them.
+
+The Python target's `_write` is not run on a built object: the harness builds in Ada from the values of the parsed
+object, and a Python object that is built from nothing would need the values from the Ada accessors in a new dump
+format. The comparison with Python is the re-reading of the built bytes by the Python parser.
 
 ### Writing types that contain themselves
 

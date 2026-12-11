@@ -339,3 +339,9 @@ the same value.
 
 The comparison replays the asserts of the test on the value parsed from the
 output; defects that these asserts do not see would not show here.
+### The step that builds a value (2026-12-11)
+
+The builders add a package `Builder` to the types that can have one and change nothing in `Parse`, `Write` or `Check`:
+the run of `scripts/run-kaitai-suite.sh --round-trip` gives the same totals as the step before it (240 passed, 45
+canonical, 0 failed, 0 error, 1 known difference, 0 build failed, 32 not generated, 2 not translated, 320 in all), measured
+again with the builders in their final form.

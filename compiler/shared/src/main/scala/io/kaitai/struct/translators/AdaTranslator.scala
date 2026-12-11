@@ -386,6 +386,9 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
   private var inlining: List[String] = Nil
   /** Code that stands for the current record */
   var thisName: String = "This"
+
+  /** A builder reads the fields of nested values that it kept (`B.Hdr_Len` for `hdr.len`) and has no nested value to ask */
+  var builderPaths: Boolean = false
   /**
     * True while the expressions of a parse instance are translated: the accessor of an instance is called after the
     * parser has run, so it cannot know where the stream of the type was when the instance is first used
@@ -1870,6 +1873,11 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
     if (attr == Identifier.IO)
       unsupported("`_io` of a nested value")
     val member = provider.resolveMember(cs, attr)
+    if (builderPaths && obj.code.startsWith(thisName + ".")) member match {
+      case a: AttrSpec if a.cond.ifExpr.isEmpty && a.cond.repeat == NoRepeat && env.isStored(a) && !hasProcess(a.dataType) =>
+        return fromValue(a.dataType, s"${obj.code}_${env.memberName(cs, a.id)}", Nil)
+      case _ => unsupported(s"`$attr` of a nested value, which a builder does not keep")
+    }
     val pkg = env.packageOf(cs)
     val validGuard = if (knownValid.contains(obj.code)) Nil else List(s"$pkg.Valid (${obj.code})")
     val g0 = obj.guards ++ validGuard

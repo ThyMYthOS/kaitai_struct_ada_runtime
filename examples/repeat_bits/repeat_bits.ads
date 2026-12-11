@@ -244,6 +244,8 @@ is
        and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+   --  There is no Builder: repeated field `nibbles` whose elements are not numbers of a fixed size or nested values.
+
 private
 
    type Nibbles_Cursor is record

@@ -91,6 +91,8 @@ is
    function Has_Back_Ref (This : T) return Boolean
    with Pre => Valid (This);
 
+   --  There is no Builder: type in a cycle.
+
 private
 
    type T is record

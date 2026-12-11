@@ -20,6 +20,64 @@ is
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
 
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_Str_Pad, Window => W);
+      end Start;
+
+      procedure Put_Str_Pad
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 64);
+         B.Current := Step_Str_Term;
+      end Put_Str_Pad;
+
+      procedure Put_Str_Term
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 64);
+         B.Current := Step_Str_Term_And_Pad;
+      end Put_Str_Term;
+
+      procedure Put_Str_Term_And_Pad
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Bytes (Target, W, Source (Item.First .. Item.Last));
+         if Kaitai.Types.Size (Item) < Kaitai.Types.To_Size (20) then
+            Kaitai.Writers.Write_U1 (Target, W, 64);
+            Kaitai.Writers.Write_Padded
+              (Target, W, (1 .. 0 => 0), Kaitai.Types.To_Size (20) - Kaitai.Types.Size (Item) - 1, 43);
+         end if;
+         B.Current := Step_Str_Term_Include;
+      end Put_Str_Term_And_Pad;
+
+      procedure Put_Str_Term_Include
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 64);
+         B.Current := Step_Done;
+      end Put_Str_Term_Include;
+
+   end Builder;
+
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

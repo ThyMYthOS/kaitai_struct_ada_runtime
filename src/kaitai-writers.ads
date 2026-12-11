@@ -95,9 +95,21 @@ is
        (if Is_Valid'Result
         then Decoding.Has (Target, Next_Index (W), Remaining (W)) and then Within (Written (W), Target));
 
+   --  The index in the target of the first byte of the window of a writer
+   function Window_First (W : Writer) return Length
+   with Ghost;
+
+   --  The index in the target of the last byte of the window of a writer
+   function Window_Last (W : Writer) return Length
+   with Ghost;
+
    --  True if Left and Right cover the same bytes
    function Same_Window (Left, Right : Writer) return Boolean
-   with Post => (if Same_Window'Result then Size (Left) = Size (Right));
+   with
+     Post =>
+       Same_Window'Result
+       = (Window_First (Left) = Window_First (Right) and then Window_Last (Left) = Window_Last (Right))
+       and then (if Same_Window'Result then Size (Left) = Size (Right));
 
    --  What an operation that refuses to write does to a writer: it fails
    --  for Reason, or keeps an earlier failure, and changes nothing else
@@ -769,6 +781,12 @@ private
 
    function Is_Valid (W : Writer; Target : Bytes) return Boolean
    is (W.Last < W.First or else (W.First >= Target'First and then W.Last <= Target'Last));
+
+   function Window_First (W : Writer) return Length
+   is (W.First);
+
+   function Window_Last (W : Writer) return Length
+   is (W.Last);
 
    function Same_Window (Left, Right : Writer) return Boolean
    is (Left.First = Right.First and then Left.Last = Right.Last);

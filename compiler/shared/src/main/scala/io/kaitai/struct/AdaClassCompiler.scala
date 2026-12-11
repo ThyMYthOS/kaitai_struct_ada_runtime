@@ -66,7 +66,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       List("Has_", "Get_", "Parse_").foreach(pre => out += (pre + b).toLowerCase)
       List("_count", "_first", "_cursor", "_value", "_bits", "_case", "_kind", "_variant", "_expected", "_io", "_is_none", "_raw", "_window")
         .foreach(suf => out += (b + suf).toLowerCase)
-      if (config.readWrite) { out += s"${b}_span".toLowerCase; out += s"set_$b".toLowerCase; out += s"set_${b}_value".toLowerCase; out += s"set_${b}_bits".toLowerCase }
+      if (config.readWrite) { out += s"${b}_span".toLowerCase; out += s"${b}_elements".toLowerCase; out += s"set_$b".toLowerCase; out += s"set_${b}_value".toLowerCase; out += s"set_${b}_bits".toLowerCase }
       out += s"parse_${b}_element".toLowerCase
       out += s"${b}_first_element".toLowerCase
       out += s"${b}_last_element".toLowerCase
@@ -97,7 +97,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case _ =>
       }
     cs.types.keys.foreach(t => out += (base(t) + "_type").toLowerCase)
-    if (config.readWrite) out += "check"
+    if (config.readWrite) { out += "check"; out += "builder"; out += "current" }
     refsOf(cs).foreach(r => out += r.adaName.toLowerCase)
     if (isRecursive(cs)) out += "depth"
     cs.seq.foreach(a => if (isLate(cs, a) || isConverted(cs, a)) out += (base(idRaw(a.id)) + "_start").toLowerCase)
@@ -3555,6 +3555,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val sc = new Scope
     genMembers(cs, o, sc)
     w3Emit(cs, o, hasBelongs(cs))
+    val builderOut = if (config.readWrite) genBuilder(cs) else (Nil, Nil)
 
     // ---- T and its public interface
     val orderPar = if (hasOrderParam(cs)) List(s"Order : ${KT}Byte_Order") else Nil
@@ -3657,6 +3658,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       opSpec("Write", writeDoc(belongsOk, writeHasDepth(cs), false, instanceNote(cs), hasSetters(cs)))
     }
     if (!afterWrite) specB ++= writeSpec
+    if (!afterWrite) specB ++= ind(builderOut._1)
     writeSegments.zipWithIndex.foreach { case (_, i) =>
       specB ++= ind(writePieceDoc(belongsOk))
       specB += s"   procedure Write_Part_${i + 1} (This : T; ${if (belongsOk) s"Buffer : ${KT}Bytes; " else ""}Target : in out ${KT}Bytes; W : in out ${KW}Writer)"
@@ -3686,6 +3688,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       specB += ""
     }
     if (afterWrite) specB ++= writeSpec
+    if (afterWrite) specB ++= ind(builderOut._1)
     specB += "private"
     specB += ""
     specB ++= ind(o.privTypes.toList)
@@ -3786,6 +3789,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     bodyB += ""
     bodyB ++= o.bodyAfter
     bodyB ++= o.setBodies
+    bodyB ++= builderOut._2
     if (config.readWrite && !composedWrite && !childWrite) {
       val text = o.write.mkString("\n")
       val unused = List("Buffer" -> belongsOk, "This" -> true, "Target" -> true, "W" -> true, "Depth" -> writeHasDepth(cs)).collect {
@@ -5159,10 +5163,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     * The test of the `valid` of a field as a Boolean expression of `This`, true where `Parse` accepts the value. None if
     * `Check` cannot say it: the expression reads bytes, has a float, or is not one that the translator can state here.
     */
-  private def w3ValidTerm(cs: ClassSpec, a: AttrSpec, rc: RC): Option[String] = withNow(cs) {
+  private def w3ValidTerm(cs: ClassSpec, a: AttrSpec, rc: RC, item: Option[String] = None, bld: Boolean = false): Option[String] = withNow(cs) {
     a.valid.flatMap { v =>
       val dt = a.dataType
-      val target = s"This.${plain(idRaw(a.id))}"
+      val target = item.getOrElse(s"This.${plain(idRaw(a.id))}")
       def cmp(op: Ast.cmpop, e: Ast.expr) = Ast.expr.Compare(UnderscoreName, op, e)
       def stated(code: String, guards: List[String]): String = if (guards.isEmpty) code else s"${conjoin(guards)} and then $code"
       def pass(e: Ast.expr): Option[String] =
@@ -5171,13 +5175,19 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           try {
             tr.buffer = Some("Buffer")
             tr.io = Some(rc.s)
-            tr.thisName = "This"
+            tr.thisName = if (bld) "B" else "This"
+            tr.builderPaths = bld
             tr.knownValid = Set()
             tr.iterator = Some((dt, target))
             tr.iteratorTyped = false
             tr.finiteKnown = Set()
-            val t = try tr.translate(e) finally tr.iterator = None
-            if (t.usesBuffer || (t.code :: t.guards).exists(_.contains("Buffer"))) None else Some(stated(t.code, t.guards))
+            val t = try tr.translate(e) finally { tr.iterator = None; tr.thisName = "This"; tr.builderPaths = false }
+            val kept = builderObs(cs).map(_.name)
+            val refs = "\\bB\\.([A-Za-z0-9_]+)".r.findAllMatchIn(t.code).map(_.group(1)).toList
+            val rest = "\\bB\\.[A-Za-z0-9_]+".r.replaceAllIn(t.code, "")
+            if (t.usesBuffer || (t.code :: t.guards).exists(_.contains("Buffer"))) None
+            else if (bld && (t.guards.exists(_.contains("B.")) || "\\bB\\b".r.findFirstIn(rest).isDefined || !refs.forall(kept.contains))) None
+            else Some(stated(t.code, t.guards))
           } catch { case _: AdaUnsupported => None }
       v match {
         case ValidationEq(e) => pass(cmp(Ast.cmpop.Eq, e))
@@ -5396,6 +5406,831 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       P(s"True if This is a value that Parse could have given: Valid holds, and $what."),
       Gap,
       P("Parse establishes it, so a value that was parsed and not changed satisfies it. A setter can break it. Write requires it, and so does everything that relies on a value reading back as it was set.")))
+  }
+
+  // ----------------------------------------------- W4: builders (only with `--read-write`)
+
+  private val builderMemo = mutable.Map[String, Option[String]]()
+
+  /** The expressions of a field that read the fields before it: the `if`, the count, the size */
+  private def builderExprs(b: AttrSpec): List[Ast.expr] = {
+    def sizes(dt: DataType): List[Ast.expr] = dt match {
+      case BytesLimitType(size, _, _, _, _) => List(size)
+      case StrFromBytesType(bt, _, _) => sizes(bt)
+      case ut: UserTypeFromBytes => ut.args.toList ++ sizes(ut.bytes)
+      case st: SwitchType => st.on :: st.cases.values.toList.flatMap(sizes)
+      case ut: UserType => ut.args.toList
+      case _ => Nil
+    }
+    b.cond.ifExpr.toList ++ (b.cond.repeat match { case RepeatExpr(e) => List(e); case _ => Nil }) ++ sizes(b.dataType)
+  }
+
+  /** The expressions of the `valid` of a field */
+  private def validExprs(a: AttrSpec): List[Ast.expr] = a.valid.toList.flatMap {
+    case ValidationEq(e) => List(e)
+    case ValidationMin(e) => List(e)
+    case ValidationMax(e) => List(e)
+    case ValidationRange(lo, hi) => List(lo, hi)
+    case ValidationAnyOf(vs) => vs.toList
+    case ValidationExpr(e) => List(e)
+    case _ => Nil
+  }
+
+  /** The chains of names that an expression reads (`hdr.flags.has_opt` is one, `len` another) */
+  private def exprPaths(e: Ast.expr): List[List[String]] = {
+    def chain(x: Ast.expr): Option[List[String]] = x match {
+      case Ast.expr.Name(Ast.identifier(n)) if !n.startsWith("_") => Some(List(n))
+      case Ast.expr.Attribute(v, Ast.identifier(a)) => chain(v).map(_ :+ a)
+      case _ => None
+    }
+    chain(e) match {
+      case Some(p) => List(p)
+      case None => exprKids(e).flatMap(exprPaths)
+    }
+  }
+
+  /** A value that the builder of a type keeps for the expressions that read it: a field of its own, or a field of a nested value, which it takes from the builder of the nested value when that is ended */
+  private case class Obs(name: String, owner: AttrSpec, ada: String, from: Option[(UserType, String)])
+
+  private val obsMemo = mutable.Map[String, List[Obs]]()
+
+  private def isLeafKind(dt: DataType): Boolean = dt match {
+    case _: Int1Type | _: IntMultiType | _: BitsType1 | _: BitsType | _: EnumType => true
+    case _ => false
+  }
+
+  /** The name that the builder of `c` keeps the value at the path under, and its Ada type: a field that is a number or a flag, directly or through nested values without `if` or repetition */
+  private def resolvePath(c: ClassSpec, t: List[String]): Option[(String, String)] = withNow(c) {
+    memberOpt(c, t.head) match {
+      case Some(a: AttrSpec) if !hasCond(a) && a.cond.repeat == NoRepeat && !isContents(a) =>
+        t.tail match {
+          case Nil => if (isLeafKind(a.dataType)) Some((plain(idRaw(a.id)), storedType(a.dataType, a.path)._1)) else None
+          case rest =>
+            a.dataType match {
+              case ut: UserType if ut.classSpec.isDefined && !ut.classSpec.exists(_ eq c) =>
+                resolvePath(ut.classSpec.get, rest).map { case (n, ty) => (plain(idRaw(a.id)) + "_" + n, ty) }
+              case _ => None
+            }
+        }
+      case _ => None
+    }
+  }
+
+  /** What the expressions after a nested value of the type read below it, in the types that use `cs` (and what their users read below them) */
+  private def builderDemand(cs: ClassSpec, seen: Set[String] = Set()): Set[List[String]] =
+    if (seen.contains(cs.nameAsStr)) Set()
+    else
+      usersOf(cs).flatMap { u =>
+        val useq = u.seq.toList
+        useq.zipWithIndex.flatMap { case (a, i) =>
+          a.dataType match {
+            case ut: UserType if a.cond.repeat == NoRepeat && !hasCond(a) && !isContents(a) && ut.classSpec.exists(_.nameAsStr == cs.nameAsStr) =>
+              val reads = (for ((b, j) <- useq.zipWithIndex if j > i; e <- builderExprs(b) ++ validExprs(b); p <- exprPaths(e)) yield p) ++
+                builderDemand(u, seen + cs.nameAsStr)
+              reads.collect { case h :: t if h == a.id.humanReadable && t.nonEmpty => t }
+            case _ => Nil
+          }
+        }
+      }.toSet
+
+  /** The values that the builder of the type keeps: those that a later `if`, size, count or `valid` reads (directly, or below a nested value), and those that the types that use it read of it */
+  private def builderObs(cs: ClassSpec): List[Obs] = obsMemo.getOrElseUpdate(w3Key(cs), withNow(cs) {
+    val seq = cs.seq.toList
+    val demand = builderDemand(cs)
+    seq.zipWithIndex.flatMap { case (a, i) =>
+      if (hasCond(a) || a.cond.repeat != NoRepeat || isContents(a)) Nil
+      else {
+        val nm = a.id.humanReadable
+        val later = seq.drop(i + 1)
+        val reads = (for (b <- later; e <- builderExprs(b) ++ validExprs(b); p <- exprPaths(e)) yield p) ++ demand.toList
+        a.dataType match {
+          case dt if isLeafKind(dt) =>
+            if (later.exists(b => namesField(cs, builderExprs(b) ++ validExprs(b), a)) || demand.contains(List(nm))) List(Obs(plain(idRaw(a.id)), a, storedType(dt, a.path)._1, None))
+            else Nil
+          case ut: UserType if ut.classSpec.isDefined && !ut.classSpec.exists(_ eq cs) =>
+            reads.collect { case h :: t if h == nm && t.nonEmpty => t }.distinct.flatMap { t =>
+              resolvePath(ut.classSpec.get, t).map { case (n, ty) => Obs(plain(idRaw(a.id)) + "_" + n, a, ty, Some((ut, n))) }
+            }
+          case _ => Nil
+        }
+      }
+    }
+  })
+
+  /** The expression with the values that the builder keeps as `B.X`, over the observers (`Given_X (B)`) */
+  private def builderGiven(code: String): String = "\\bB\\.([A-Za-z0-9_]+)".r.replaceAllIn(code, m => s"Given_${m.group(1)} (B)")
+
+  /**
+    * An expression of the description as code over the builder `B`: its fields are `B.X`, only those that the builder
+    * keeps. None: it reads something else, or its value is not always defined.
+    */
+  private def builderTranslate(cs: ClassSpec, e: Ast.expr): Option[String] = builderTr(cs, e).map(_.code)
+
+  /** The code of the argument for the parameter, over `B`, and what must hold for it to fit the parameter; None: the builder cannot state it */
+  private def builderArg(cs: ClassSpec, e: Ast.expr, pd: ParamDefSpec): Option[(String, List[String])] =
+    builderTr(cs, e).flatMap { t =>
+      try Some(convertArg(t, paramAda(pd), pd)) catch { case _: AdaUnsupported => None }
+    }
+
+  /** The parameters of the type that the builder takes and keeps: numbers and booleans */
+  private def builderParams(cs: ClassSpec): List[ParamDefSpec] =
+    keptParams(cs).filter(p => p.dataType match { case _: Int1Type | _: IntMultiType | _: BooleanType => true; case _ => false })
+
+  private def builderTr(cs: ClassSpec, e: Ast.expr): Option[ATr] =
+    if (exprHasFloat(e)) None
+    else
+      try {
+        tr.buffer = Some("Buffer")
+        tr.io = Some("S")
+        tr.thisName = "B"
+        tr.builderPaths = true
+        tr.knownValid = Set()
+        tr.iterator = None
+        tr.iteratorTyped = false
+        tr.finiteKnown = Set()
+        val t = try withNow(cs)(tr.translate(e)) finally { tr.thisName = "This"; tr.builderPaths = false }
+        val kept = builderObs(cs).map(_.name) ++ builderParams(cs).map(pd => plain(idRaw(pd.id)))
+        val refs = "\\bB\\.([A-Za-z0-9_]+)".r.findAllMatchIn(t.code).map(_.group(1)).toList
+        val rest = "\\bB\\.[A-Za-z0-9_]+".r.replaceAllIn(t.code, "")
+        if (t.usesBuffer || t.guards.nonEmpty || t.code.contains("Buffer") || "\\bB\\b".r.findFirstIn(rest).isDefined || !refs.forall(kept.contains)) None
+        else Some(t)
+      } catch { case _: AdaUnsupported | _: io.kaitai.struct.precompile.FieldNotFoundError => None }
+
+  /** A field of bytes or a string that the builder puts: the bytes (without the terminator) and the size that the description gives */
+  private case class BForm(bt: BytesType, size: Option[Ast.expr], enc: Option[String])
+
+  private def builderBytes(dt: DataType): Option[BForm] = {
+    def ok(bt: BytesType): Option[Option[Ast.expr]] = bt match {
+      case BytesLimitType(size, term, _, _, None) if term.forall(_.size == 1) => Some(Some(size))
+      case BytesEosType(None, false, None, None) => Some(None)
+      case BytesTerminatedType(term, include, consume, _, None) if term.size == 1 && (consume || !include) => Some(None)
+      case _ => None
+    }
+    dt match {
+      case bt: BytesType => ok(bt).map(sz => BForm(bt, sz, None))
+      case StrFromBytesType(bt, enc, _) => ok(bt).map(sz => BForm(bt, sz, Some(enc)))
+      case _ => None
+    }
+  }
+
+  /** Why a field with a type that depends on a value has no step */
+  private def switchWhy(cs: ClassSpec, a: AttrSpec, st: SwitchType): Option[String] = {
+    val k = idRaw(a.id)
+    def key(x: Ast.expr): Boolean = x == SwitchType.ELSE_CONST || x.isInstanceOf[Ast.expr.IntNum]
+    if (a.valid.isDefined) Some(s"`valid` on the `switch-on` field `$k`")
+    else if (!st.cases.keys.forall(key)) Some(s"`switch-on` field `$k` with cases that are not integers")
+    else if (st.cases.keys.exists(x => x != SwitchType.ELSE_CONST && builderTranslate(cs, Ast.expr.Compare(st.on, Ast.cmpop.Eq, x)).isEmpty))
+      Some(s"the `switch-on` of `$k`, which reads more than the integers before it")
+    else
+      st.cases.values.toList.distinct.flatMap {
+        case ut: UserTypeInstream if !ut.classSpec.exists(_ eq cs) => nestedWhy(cs, a, ut)
+        case ut: UserTypeFromBytes if !ut.classSpec.exists(_ eq cs) =>
+          ut.bytes match {
+            case BytesLimitType(size, None, false, None, None) =>
+              if (builderTranslate(cs, size).isEmpty) Some(s"the `size` of a case of `$k`, which reads more than the integers before it") else nestedWhy(cs, a, ut)
+            case BytesEosType(None, false, None, None) => nestedWhy(cs, a, ut)
+            case _ => Some(s"a case of `$k` cut from bytes with a terminator or padding")
+          }
+        case _ => Some(s"`switch-on` field `$k` with a case that is not a nested value")
+      }.headOption
+  }
+
+  /** Why a repeated field has no step, apart from its count */
+  private def repeatedWhy(cs: ClassSpec, a: AttrSpec): Option[String] = {
+    val k = idRaw(a.id)
+    a.dataType match {
+      case _ if a.valid.isDefined => Some(s"`valid` on the repeated field `$k`")
+      case dt if AdaTranslator.fixedElement(dt).isDefined => None
+      case ut: UserTypeInstream if !ut.classSpec.exists(_ eq cs) => nestedWhy(cs, a, ut)
+      case _: UserTypeInstream => Some(s"field `$k` of the type itself")
+      case _ => Some(s"repeated field `$k` whose elements are not numbers of a fixed size or nested values")
+    }
+  }
+
+  /** Why a field of a user type has no step */
+  private def nestedWhy(cs0: ClassSpec, a: AttrSpec, ut: UserType): Option[String] = {
+    val cur = cs0
+    val k = idRaw(a.id)
+    ut.classSpec match {
+      case Some(c) if c.meta.isOpaque || foreignTypes.contains(c.nameAsStr) => Some(s"field `$k` of an opaque or foreign type")
+      case Some(c) if ut.args.size != c.params.size || ut.args.zip(c.params).exists { case (x, pd) => builderParams(c).contains(pd) && builderArg(cur, x, pd).isEmpty } =>
+        Some(s"an argument of field `$k` that reads more than the integers before it, or that does not fit the parameter")
+      case Some(_) if a.valid.isDefined => Some(s"`valid` on the nested value `$k`")
+      case Some(c) => builderWhy(c).map(r => s"field `$k` of a type that has no builder ($r)")
+      case None => Some(s"field `$k` of an unknown type")
+    }
+  }
+
+  /** Why a field has no step of the builder of its type: what the first version of the builder does not cover. None: it has one. */
+  private def builderFieldWhy(cs: ClassSpec, a: AttrSpec): Option[String] = {
+    val k = idRaw(a.id)
+    val dt = a.dataType
+    def itself: Boolean = dt match { case ut: UserType => ut.classSpec.exists(_ eq cs); case _ => false }
+    def cond: Option[String] =
+      a.cond.ifExpr.flatMap(e => if (builderTranslate(cs, e).isEmpty) Some(s"the `if` of `$k`, which reads more than the integers before it") else None)
+    if (isContents(a)) (if (hasCond(a)) Some(s"`contents` with a condition (`$k`)") else None)
+    else if (AdaTranslator.hasProcess(dt)) Some(s"`process` on `$k`")
+    else if (base(k) == "Done" || base(k).endsWith("_End")) Some(s"a field named `$k`")
+    else if (itself && a.cond.repeat == NoRepeat) Some(s"field `$k` of the type itself")
+    else
+      cond.orElse(a.cond.repeat match {
+        case RepeatExpr(e) =>
+          repeatedWhy(cs, a).orElse(if (builderTranslate(cs, e).isEmpty) Some(s"the `repeat-expr` of `$k`, which reads more than the integers before it") else None)
+        case RepeatEos => repeatedWhy(cs, a)
+        case NoRepeat =>
+          dt match {
+            case st: SwitchType => switchWhy(cs, a, st)
+            case _ if w3Kind(dt).isDefined =>
+              if (a.valid.isDefined && builderValid(cs, a, "Item").isEmpty) Some(s"`valid` of `$k` that the builder cannot state") else None
+            case _ if builderBytes(dt).isDefined =>
+              if (a.valid.isDefined) Some(s"`valid` on the bytes or string `$k`")
+              else if (builderBytes(dt).get.size.exists(e => builderTranslate(cs, e).isEmpty)) Some(s"the `size` of `$k`, which reads more than the integers before it")
+              else None
+            case _: BytesType | _: StrType => Some(s"bytes or string `$k` with a terminator of several bytes, or with `size-eos` and a terminator or padding")
+            case ut: UserTypeInstream => nestedWhy(cs, a, ut)
+            case ut: UserTypeFromBytes =>
+              ut.bytes match {
+                case BytesLimitType(size, None, false, None, None) =>
+                  if (builderTranslate(cs, size).isEmpty) Some(s"the `size` of `$k`, which reads more than the integers before it")
+                  else nestedWhy(cs, a, ut)
+                case BytesEosType(None, false, None, None) => nestedWhy(cs, a, ut)
+                case _ => Some(s"field `$k` of a type cut from bytes with a terminator or padding")
+              }
+            case other => Some(s"field `$k` of type $other")
+          }
+        case _ => Some(s"`repeat-until` field `$k`")
+      })
+  }
+
+  /** Why the type gets no builder; None: it gets one */
+  private def builderWhy(cs: ClassSpec): Option[String] = builderMemo.getOrElseUpdate(w3Key(cs), keepOps { withNow(cs) {
+    if (!config.readWrite) Some("no --read-write")
+    else if (cs.meta.isOpaque) Some("opaque type")
+    else if (isRecursive(cs) || deferredWrite(cs)) Some("type in a cycle")
+    else if (cs.instances.values.exists(_.isInstanceOf[ParseInstanceSpec])) Some("parse instances")
+    else if (wholeParams(cs).nonEmpty || refsOf(cs).nonEmpty) Some("values from outside: a parameter that is used as a whole, or a value of an enclosing type")
+    else if (cs.params.exists(pd => !builderParams(cs).contains(pd))) Some("a parameter that is not a number or a boolean")
+    else if (storesOrder(cs) || hasOrderParam(cs)) Some("byte order from a value")
+    else if (cs.seq.headOption.exists(hasCond)) Some("the first field has an `if`")
+    else if (cs.seq.exists(a => builderExprs(a).exists(mentionsIo))) Some("an `if`, size or count uses `_io`, which a builder has no stream for")
+    else cs.seq.toList.flatMap(a => builderFieldWhy(cs, a)).headOption
+  } })
+
+  /** The operators that the translator noted while `f` ran are dropped, and so are the functions that make values that it
+    * asked for: what `f` translated only to find out whether a builder can be made is not in the text of the package,
+    * and the numbers of the functions of the types that follow are those that they have without the option */
+  private def keepOps[A](f: => A): A = {
+    val saved = tr.ops.toSet
+    val made = madeFns.keySet.toSet
+    try f
+    finally {
+      tr.ops.clear(); tr.ops ++= saved
+      madeFns.keys.filterNot(made.contains).toList.foreach(madeFns.remove)
+    }
+  }
+
+  /** The test of the `valid` of a number as a Boolean expression of `item`, which must be all that it reads. None: the builder cannot state it. */
+  private def builderValid(cs: ClassSpec, a: AttrSpec, item: String): Option[String] =
+    if (a.valid.isEmpty) None
+    else w3ValidTerm(cs, a, w3Rc(cs), Some(item), bld = true).filterNot(t => "\\bThis\\b".r.findFirstIn(t).isDefined).map(builderGiven)
+
+  /** The size in bytes of a value of the type if it is the same for all values (numbers, fixed bytes, nested such types) */
+  private def builderFixed(c: ClassSpec): Option[Long] = {
+    val parts = c.seq.toList.map { a =>
+      if (hasCond(a) || a.cond.repeat != NoRepeat || isContents(a)) None
+      else a.dataType match {
+        case dt if AdaTranslator.fixedElement(dt).isDefined => AdaTranslator.fixedElement(dt).map(_.toLong)
+        case BytesLimitType(Ast.expr.IntNum(n), None, false, None, None) => Some(n.toLong)
+        case StrFromBytesType(BytesLimitType(Ast.expr.IntNum(n), None, false, None, None), _, _) => Some(n.toLong)
+        case ut: UserTypeInstream if !(ut.classSpec.exists(_ eq c)) => ut.classSpec.flatMap(builderFixed)
+        case _ => None
+      }
+    }
+    if (parts.forall(_.isDefined)) Some(parts.flatten.sum) else None
+  }
+
+  /** The arguments that `Start` of the builder of the type takes (its parameters, read from the value `value` of the type) */
+  def rebuildStart(cs: ClassSpec, pkg: String, value: String): String = withNow(cs) {
+    builderParams(cs).map(pd => s", $pkg.${plain(idRaw(pd.id))} ($value)").mkString
+  }
+
+  /** A repetition that the rebuild walks with the cursor of the field; `finish` ends a repetition to the end of the stream */
+  case class RebuildLoop(pkg: String, bs: String, finish: Option[String])
+
+  /** A nested value of the rebuild: its class, the statement that begins it, its value, the statement that ends it, the guard, the writer it is built on, the loop */
+  case class RebuildNested(cls: ClassSpec, begin: String, value: String, end: String, guard: String, writer: String, loop: Option[RebuildLoop])
+
+  /** Whether the compiler gives the type a builder; the harness of `scripts/diff-python.sh --build` asks */
+  def hasBuilder(cs: ClassSpec): Boolean = withNow(cs)(builderWhy(cs).isEmpty)
+
+  /**
+    * What the harness of `scripts/diff-python.sh --build` calls to build a value again from its accessors: for each field
+    * of the type, in order, either the statements that put it (`B` the builder, `Target`, `W`, `This` the value, `Buffer`)
+    * or, for a nested value, the class, the statement that begins it with the builder `Child`, the expression of the value
+    * and the statement that ends it. Only for a type that has a builder.
+    */
+  def rebuildSteps(cs: ClassSpec, pkg: String): List[Either[String, RebuildNested]] = withNow(cs) {
+    cs.seq.toList.flatMap { a0 =>
+      a0.dataType match {
+        case st: SwitchType if a0.cond.repeat == NoRepeat && !isContents(a0) =>
+          val bs0 = base(idRaw(a0.id))
+          val has = if (hasCond(a0)) s"$pkg.${hasNm(bs0)} (This) and then " else ""
+          switchVariants(st).map { case (vdt, vn) =>
+            val ut = vdt.asInstanceOf[UserType]
+            val g = s"""$has$pkg."=" ($pkg.${bs0}_Case (This), $pkg.${bs0}_Is_$vn)"""
+            val acc = s"$pkg.${bs0}_As_$vn (This)"
+            ut match {
+              case f: UserTypeFromBytes if f.bytes.isInstanceOf[BytesLimitType] =>
+                Right(RebuildNested(ut.classSpec.get, s"$pkg.Builder.Begin_${bs0}_As_$vn (B, Target, W, Sub, Child);", acc, s"$pkg.Builder.End_${bs0}_As_$vn (B, W, Sub, Child);", g, "Sub", None))
+              case _ =>
+                Right(RebuildNested(ut.classSpec.get, s"$pkg.Builder.Begin_${bs0}_As_$vn (B, W, Child);", acc, s"$pkg.Builder.End_${bs0}_As_$vn (B, Child);", g, "W", None))
+            }
+          }
+        case _ => List(rebuildOne(cs, pkg, a0))
+      }
+    }
+  }
+
+  private def rebuildOne(cs: ClassSpec, pkg: String, a: AttrSpec): Either[String, RebuildNested] = {
+    {
+      val bs = base(idRaw(a.id))
+      val nm = plain(idRaw(a.id))
+      val args = "B, Target, W"
+      val guard = if (hasCond(a)) s"$pkg.${hasNm(bs)} (This)" else ""
+      def wrap(st: String): String = if (guard.isEmpty) st else s"if $guard then $st end if;"
+      if (isContents(a)) Left(wrap(s"$pkg.Builder.Put_$bs ($args);"))
+      else if (a.cond.repeat != NoRepeat && a.dataType.isInstanceOf[UserType])
+        Right(RebuildNested(a.dataType.asInstanceOf[UserType].classSpec.get, s"$pkg.Builder.Begin_$bs (B, W, Child);", "E", s"$pkg.Builder.End_$bs (B, Child);", guard, "W",
+          Some(RebuildLoop(pkg, bs, if (a.cond.repeat == RepeatEos) Some(s"$pkg.Builder.Finish_$bs (B);") else None))))
+      else if (a.cond.repeat == RepeatEos) Left(wrap(s"$pkg.Builder.Put_$bs ($args, Buffer, $pkg.${bs}_Elements (This, Buffer));"))
+      else if (a.cond.repeat != NoRepeat) Left(wrap(s"if $pkg.${bs}_Count (This) > 0 then $pkg.Builder.Put_$bs ($args, Buffer, $pkg.${bs}_Elements (This, Buffer)); end if;"))
+      else
+        a.dataType match {
+          case _: EnumType => Left(wrap(s"$pkg.Builder.Put_${bs}_Value ($args, $pkg.${bs}_Value (This));"))
+          case _: FloatMultiType => Left(wrap(s"$pkg.Builder.Put_${bs}_Bits ($args, $pkg.${bs}_Bits (This));"))
+          case _: BytesType | _: StrType => Left(wrap(s"$pkg.Builder.Put_$bs ($args, Buffer, $pkg.$nm (This));"))
+          case ut: UserTypeInstream =>
+            Right(RebuildNested(ut.classSpec.get, s"$pkg.Builder.Begin_$bs (B, W, Child);", s"$pkg.$nm (This)", s"$pkg.Builder.End_$bs (B, Child);", guard, "W", None))
+          case ut: UserTypeFromBytes =>
+            ut.bytes match {
+              case BytesLimitType(_, None, false, None, None) =>
+                Right(RebuildNested(ut.classSpec.get, s"$pkg.Builder.Begin_$bs (B, Target, W, Sub, Child);", s"$pkg.$nm (This)", s"$pkg.Builder.End_$bs (B, W, Sub, Child);", guard, "Sub", None))
+              case _ =>
+                Right(RebuildNested(ut.classSpec.get, s"$pkg.Builder.Begin_$bs (B, W, Child);", s"$pkg.$nm (This)", s"$pkg.Builder.End_$bs (B, Child);", guard, "W", None))
+            }
+          case _ => Left(wrap(s"$pkg.Builder.Put_$bs ($args, $pkg.$nm (This));"))
+        }
+    }
+  }
+
+  /** Whether the builder of the type has a field that is built with the builder of another type */
+  private def hasNestedStep(cs: ClassSpec): Boolean = cs.seq.exists { a =>
+    a.dataType match {
+      case _: UserType => true
+      case st: SwitchType => st.cases.values.exists(_.isInstanceOf[UserType])
+      case _ => false
+    }
+  }
+
+  /** The first step of the builder of a type */
+  private def firstStep(c: ClassSpec): String = c.seq.headOption.map(a => "Step_" + base(idRaw(a.id))).getOrElse("Step_Done")
+
+  /** The beginning of the comment of the type that has no builder: what the survey of the reasons looks for */
+  private val NoBuilder = "There is no Builder:"
+
+  /** The specification and the body of the package `Builder` of a type, or the comment that says why there is none */
+  private def genBuilder(cs: ClassSpec): (List[String], List[String]) = {
+    val saveLevel = level
+    level += 1
+    val made = madeFns.keySet.toSet
+    try {
+      def none(why: String) = (render(List(P(s"$NoBuilder ${why.stripSuffix(".")}.")), 3 * level) ++ List(""), Nil)
+      builderWhy(cs) match {
+        case Some(why) => none(why)
+        case None =>
+          try genBuilderOk(cs)
+          catch { case e: AdaUnsupported => none(e.getMessage) }
+      }
+    } finally {
+      level = saveLevel
+      madeFns.keys.filterNot(made.contains).toList.foreach(madeFns.remove)
+    }
+  }
+
+  private def genBuilderOk(cs: ClassSpec): (List[String], List[String]) = withNow(cs) {
+    val seq = cs.seq.toList
+    val steps = seq.map(a => "Step_" + base(idRaw(a.id)))
+    val obs = builderObs(cs)
+    // the values of nested values that the builder takes when the nested value is ended: by the field
+    def nestedObs(a: AttrSpec): List[Obs] = obs.filter(o => o.from.isDefined && o.owner.id == a.id)
+    def directObs(a: AttrSpec): Option[Obs] = obs.find(o => o.from.isEmpty && o.owner.id == a.id)
+    // the expression over the components of the builder (in the body) and over what its observers give (in a contract)
+    def given(code: String): String = builderGiven(code)
+    // the step that comes when field j is reached, or `rest` if the field is not there
+    def entry(j: Int, rest: String): String = {
+      val a = seq(j)
+      val count = a.cond.repeat match {
+        case RepeatExpr(e) => Some(s"${KT}To_Count (${builderTranslate(cs, e).get}) > 0")
+        case _ => None
+      }
+      val sw = a.dataType match {
+        case st: SwitchType if !isContents(a) && !st.cases.contains(SwitchType.ELSE_CONST) =>
+          List(st.cases.keys.map(kk => builderTranslate(cs, Ast.expr.Compare(st.on, Ast.cmpop.Eq, kk)).get).mkString("(", " or else ", ")"))
+        case _ => Nil
+      }
+      val conds = a.cond.ifExpr.flatMap(e => builderTranslate(cs, e)).toList ++ sw ++ count.toList
+      if (conds.isEmpty) steps(j) else s"(if ${conds.mkString(" and then ")} then ${steps(j)} else $rest)"
+    }
+    def chain(j: Int): String = if (j >= seq.size) "Step_Done" else entry(j, chain(j + 1))
+    def isNested(a: AttrSpec): Boolean = !isContents(a) && a.cond.repeat == NoRepeat && a.dataType.isInstanceOf[UserType]
+    def isSwitch(a: AttrSpec): Boolean = !isContents(a) && a.cond.repeat == NoRepeat && a.dataType.isInstanceOf[SwitchType]
+    def isRepNested(a: AttrSpec): Boolean = a.cond.repeat != NoRepeat && !isContents(a) && a.dataType.isInstanceOf[UserType]
+    def isRepCount(a: AttrSpec): Boolean = isRepNested(a) && a.cond.repeat.isInstanceOf[RepeatExpr]
+    // the number of elements put so far of each repeated nested value with a count: the rest of the steps keep it
+    def frameFor(i: Int): String =
+      (builderParams(cs).map(pd => s" and then Given_${plain(idRaw(pd.id))} (B) = Given_${plain(idRaw(pd.id))} (B'Old)") ++
+        seq.zipWithIndex.collect {
+          case (b, j) if j != i && isRepCount(b) => s" and then Done_${base(idRaw(b.id))} (B) = Done_${base(idRaw(b.id))} (B'Old)"
+        }).mkString + obs.filter(o => seq.indexWhere(_.id == o.owner.id) < i).map(o => s" and then Given_${o.name} (B) = Given_${o.name} (B'Old)").mkString
+    val allSteps = seq.zipWithIndex.flatMap { case (a, i) => steps(i) :: (if (isNested(a) || isRepNested(a) || isSwitch(a)) List(steps(i) + "_End") else Nil) } :+ "Step_Done"
+    val first = allSteps.head
+    val spec = ListBuffer[String]()
+    val body = ListBuffer[String]()
+    val TgtDecl = s"Target : in out ${KT}Bytes; W : in out ${KW}Writer"
+    val common = s"${KW}Is_Valid (W, Target)"
+    val keep = s"${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W)"
+    def com(head: String, doc: DocSpec = DocSpec.EMPTY, after: List[String] = Nil): List[String] = describe(List(head), doc, after)
+    def decl(name: String, params: String, pre0: String, post0: String, doc: List[String]): Unit = {
+      val pre = if (params.contains("W : ") && !name.startsWith("Start")) pre0 + s" and then ${KW}Same_Window (Window (B), W)" else pre0
+      val post = if (params.startsWith("B : in out T")) post0 + (" and then " + KW + "\"=\" (Window (B), Window (B'Old))") else post0
+      val tagged = "(?:^|; )([A-Z][A-Za-z0-9_]*) : ".r.findAllMatchIn(params).map(_.group(1)).toList.flatMap { pn =>
+        tag("param", pn, pn match {
+          case "B" => "The builder; it must be at this step and is at the next one afterwards"
+          case "Target" => "The bytes that W writes to"
+          case "W" => "Where the bytes go; it must be a valid writer on Target"
+          case "Item" => "The value of the field"
+          case "Source" => "The bytes that Item is a part of"
+          case "Sub" => "The writer over just the bytes of the value"
+          case "Child" => "The builder of the value"
+          case other => s"The value of the parameter `${other.toLowerCase}` of the type"
+        })
+      }
+      spec ++= doc ++ ind(List("--") ++ tagged)
+      spec += s"   procedure $name ($params)"
+      spec += "   with"
+      spec += "     Inline,"
+      spec += s"     Pre  => $pre,"
+      spec += s"     Post => $post;"
+      spec += ""
+    }
+    def defn(name: String, params: String, stmts: List[String], unused: List[String] = Nil): Unit = {
+      body += s"procedure $name ($params) is"
+      unused.foreach(u => body += s"   pragma Warnings (Off, $u);")
+      body += "begin"
+      body ++= ind(stmts)
+      body += s"end $name;"
+      body += ""
+    }
+    spec ++= com(s"Builds a ${q(cs.nameAsStr)} field by field: the values are given in the order of the description, and the contract of each step says which one comes next",
+      DocSpec.EMPTY, List("The bytes go to the writer that the caller passes, as for Write. A step puts the field and moves on, also where the writer has failed (it keeps the first failure)",
+        "The value is not made in memory; to read it, parse the bytes that were written"))
+    spec += "package Builder is"
+    spec += ""
+    val childPkgs = seq.flatMap(a => a.dataType match { case ut: UserType if isNested(a) || isRepNested(a) => List(userPkg(ut)); case st: SwitchType if isSwitch(a) => st.cases.values.toList.collect { case ut: UserType => userPkg(ut) }; case _ => Nil }).distinct
+    spec ++= ind(com("The field that the builder expects next. Step_Done: the value is complete") ++ List("--") ++
+      allSteps.flatMap(st => tag("enum", st,
+        if (st == "Step_Done") "The value is complete"
+        else if (st.endsWith("_End")) s"The caller has begun the value of the field ${q(st.stripPrefix("Step_").stripSuffix("_End").toLowerCase)} and ends it"
+        else s"The field ${q(st.stripPrefix("Step_").toLowerCase)} comes next")))
+    spec += s"   type Step is (${allSteps.mkString(", ")});"
+    spec += ""
+    childPkgs.foreach(p => spec += s"   use type $p.Builder.Step;")
+    if (childPkgs.nonEmpty) spec += ""
+    spec ++= ind(com(s"The state of a builder of a ${q(cs.nameAsStr)}: which step comes next, and the values that later steps depend on"))
+    spec += "   type T is private;"
+    spec += ""
+    spec ++= ind(com("The step that the next operation must be"))
+    spec += "   function Next_Step (B : T) return Step;"
+    spec += ""
+    spec ++= ind(com("The writer that the builder was started with, as it was then: the window of the target that every step writes to"))
+    spec += s"   function Window (B : T) return ${KW}Writer;"
+    spec += ""
+    if (hasNestedStep(cs)) {
+      spec ++= ind(com("The writer of the value that was begun last, as it was then: End_<Field> requires that the builder it is given has the same one, so that it is the builder of this value and not of another"))
+      spec += s"   function Element_Start (B : T) return ${KW}Writer;"
+      spec += ""
+    }
+    val bparams = builderParams(cs)
+    bparams.foreach { pd =>
+      val st = paramAda(pd)
+      if (st != "Boolean") opTypes += st.stripPrefix(KT)
+      spec ++= ind(com(s"The value that was given for the parameter ${q(idRaw(pd.id))}"))
+      spec += s"   function Given_${plain(idRaw(pd.id))} (B : T) return $st;"
+      spec += ""
+    }
+    obs.foreach { o =>
+      if (o.ada != "Boolean") opTypes += o.ada.stripPrefix(KT)
+      spec ++= ind(com(
+        if (o.from.isEmpty) s"The value that was put for the field ${q(idRaw(o.owner.id))}, which a later expression reads. It is ${defaultOf(o.ada)} before"
+        else s"The value of ${q(o.name.toLowerCase)} of the value of the field ${q(idRaw(o.owner.id))}, which a later expression reads. It is ${defaultOf(o.ada)} before the value is ended"))
+      spec += s"   function Given_${o.name} (B : T) return ${o.ada};"
+      spec += ""
+    }
+    seq.filter(isSwitch).foreach { a =>
+      spec ++= ind(com(s"Which case of the field ${q(idRaw(a.id))} was begun: 1, 2, ... in the order of its types, 0 before"))
+      spec += s"   function Chosen_${base(idRaw(a.id))} (B : T) return Natural;"
+      spec += ""
+    }
+    seq.filter(isRepCount).foreach { a =>
+      opTypes += "Length"
+      spec ++= ind(com(s"The number of elements of the repeated field ${q(idRaw(a.id))} that were put so far"))
+      spec += s"   function Done_${base(idRaw(a.id))} (B : T) return ${KT}Length;"
+      spec += ""
+    }
+    spec ++= ind(com(s"Starts a value: the first step is $first") ++ List("--") ++ tag("param", "B", "The builder") ++
+      tag("param", "W", "The writer that the steps write to; every step must be given a writer that covers the same bytes") ++
+      bparams.flatMap(pd => tag("param", plain(idRaw(pd.id)), s"The value of the parameter ${q(idRaw(pd.id))} of the type")))
+    val pdecl = bparams.map(pd => s"; ${plain(idRaw(pd.id))} : ${paramAda(pd)}").mkString
+    val wdecl = s"; W : ${KW}Writer"
+    spec += s"   procedure Start (B : out T$wdecl$pdecl)"
+    spec += "   with"
+    spec += "     Inline,"
+    spec += s"     Post => Next_Step (B) = $first${(" and then " + KW + "\"=\" (Window (B), W)")}${bparams.map(pd => s" and then Given_${plain(idRaw(pd.id))} (B) = ${plain(idRaw(pd.id))}").mkString}${seq.filter(isRepCount).map(a => s" and then Done_${base(idRaw(a.id))} (B) = 0").mkString};"
+    spec += ""
+    body += s"procedure Start (B : out T$wdecl$pdecl) is"
+    body += "begin"
+    body += s"   B := (Current => $first${", Window => W"}${if (hasNestedStep(cs)) ", Element_Start => W" else ""}${bparams.map(pd => s", ${plain(idRaw(pd.id))} => ${plain(idRaw(pd.id))}").mkString}${obs.map(o => s", ${o.name} => ${defaultOf(o.ada)}").mkString}${seq.filter(isRepCount).map(a => s", Done_${base(idRaw(a.id))} => 0").mkString}${seq.filter(isSwitch).map(a => s", Chosen_${base(idRaw(a.id))} => 0").mkString});"
+    body += "end Start;"
+    body += ""
+    seq.zipWithIndex.foreach { case (a, i) =>
+      val step = steps(i)
+      val k = idRaw(a.id)
+      val bs = base(k)
+      val dt = a.dataType
+      val isObs = directObs(a).isDefined
+      val nxtB = chain(i + 1)
+      val nxtSpec = given(nxtB)
+      val pre0 = s"Next_Step (B) = $step and then $common"
+      val set = (if (isObs) List(s"B.${plain(k)} := Item;") else Nil) ++ List(s"B.Current := $nxtB;")
+      val obsPost = if (isObs) s" and then Given_${plain(k)} (B) = Item" else ""
+      val align =
+        if (i == 0 && alignedTypes.contains(cs) && (dt match {
+              case _: BitsType | _: BitsType1 => true
+              case EnumType(_, _, _: BitsType) => true
+              case _ => false
+            })) List(s"${KW}Align_To_Byte (W);")
+        else Nil
+      val rcw = writeCtx(cs, new Scope, a.path)
+      val frame = frameFor(i)
+      val post = s"Next_Step (B) = $nxtSpec$obsPost and then $keep$frame"
+      val params = s"B : in out T; $TgtDecl"
+      def startArgs(ut: UserType): (String, String) = {
+        val c = ut.classSpec.get
+        val pairs = ut.args.zip(c.params).filter(ap => builderParams(c).contains(ap._2)).map { case (x, pd) => builderArg(cs, x, pd).get }
+        (pairs.map(pr => ", " + pr._1).mkString, pairs.flatMap(_._2).map(g => s" and then (${given(g)})").mkString)
+      }
+      val wpar = s"W : ${KW}Writer;"
+      val wst = ", W"
+      def nested(ut: UserType, sfx: String, casePre0: String, chosen: Option[Int]): Unit = {
+        val (sa, sx) = startArgs(ut)
+        val casePre = casePre0 + sx
+        val chosenPre = chosen.map(n => s" and then Chosen_$bs (B) = $n").getOrElse("")
+        val chosenPost = chosen.map(n => s" and then Chosen_$bs (B) = $n").getOrElse("")
+        val chosenSet = chosen.map(n => s"B.Chosen_$bs := $n;").toList
+        val nobs = nestedObs(a)
+        val nobsPost = nobs.map(o => s" and then Given_${o.name} (B) = ${userPkg(ut)}.Builder.Given_${o.from.get._2} (Child)").mkString
+        val nobsSet = nobs.map(o => s"B.${o.name} := ${userPkg(ut)}.Builder.Given_${o.from.get._2} (Child);")
+              val c = ut.classSpec.get
+              val pkg = userPkg(ut)
+              val endStep = step + "_End"
+              val sized = ut match {
+                case f: UserTypeFromBytes => f.bytes match { case BytesLimitType(size, None, false, None, None) => Some(size); case _ => None }
+                case _ => None
+              }
+              sized match {
+                case None =>
+                  decl(s"Begin_$bs$sfx", s"B : in out T; $wpar Child : out $pkg.Builder.T", s"Next_Step (B) = $step$casePre",
+                    s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.${firstStep(c)}${(" and then " + KW + "\"=\" (" + pkg + ".Builder.Window (Child), W)")} and then ${KW + "\"=\""} (Element_Start (B), W)${frameFor(i)}$chosenPost",
+                    ind(com(s"Begins field ${q(k)}, ${whatIs(dt)}: the caller builds the value with the builder of its type, on the same writer, and then calls End_$bs$sfx", a.doc)))
+                  defn(s"Begin_$bs$sfx", s"B : in out T; $wpar Child : out $pkg.Builder.T", List(s"B.Current := $endStep;", "B.Element_Start := W;") ++ chosenSet ++ List(s"$pkg.Builder.Start (Child$wst$sa);"))
+                  val ps = s"B : in out T; Child : $pkg.Builder.T"
+                  decl(s"End_$bs$sfx", ps, s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.Step_Done and then ${KW + "\"=\""} ($pkg.Builder.Window (Child), Element_Start (B))$chosenPre", s"Next_Step (B) = $nxtSpec$nobsPost${frameFor(i)}",
+                    ind(com(s"Ends field ${q(k)}, ${whatIs(dt)}, which the caller built with the builder of its type, started by Begin_$bs$sfx, on the same writer", a.doc,
+                      List("It requires that the value is complete"))))
+                  defn(s"End_$bs$sfx", ps, nobsSet ++ set, List("Child"))
+                case Some(sizeExpr) =>
+                  val size = builderTranslate(cs, sizeExpr).get
+                  opTypes += "Length"
+                  val minSize = builderFixed(c).filter(_ > 0).map(n => s" and then ${KT}To_Size (${given(size)}) >= $n").getOrElse("")
+                  val bps = s"B : in out T; $TgtDecl; Sub : out ${KW}Writer; Child : out $pkg.Builder.T"
+                  decl(s"Begin_$bs$sfx", bps, s"$pre0$casePre$minSize",
+                    s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.${firstStep(c)}${(" and then " + KW + "\"=\" (" + pkg + ".Builder.Window (Child), Sub)")} and then ${KW + "\"=\""} (Element_Start (B), Sub) and then ${KW}Is_Valid (W, Target) and then ${KW}Is_Valid (Sub, Target) and then ${KW}Same_Window (W'Old, W)${frameFor(i)}$chosenPost",
+                    ind(com(s"Begins field ${q(k)}, ${whatIs(dt)}, which the description cuts from the stream with a size: moves W past the bytes, which are zero, and makes Sub a writer over just them",
+                      a.doc, List("The caller builds the value with the builder of its type on Sub, and then calls End_" + bs,
+                        "The size is the value that was given for the field it reads" + (if (minSize.nonEmpty) ", at least as large as the fixed size of the type" else "")))))
+                  defn(s"Begin_$bs$sfx", bps, List(s"B.Current := $endStep;") ++ chosenSet ++ List(s"${KW}Subwriter (Target, W, ${KT}To_Size ($size), Sub);", "B.Element_Start := Sub;", s"$pkg.Builder.Start (Child${", Sub"}$sa);"))
+                  val eps = s"B : in out T; W : in out ${KW}Writer; Sub : ${KW}Writer; Child : $pkg.Builder.T"
+                  decl(s"End_$bs$sfx", eps, s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.Step_Done$chosenPre${s" and then ${KW}Same_Window ($pkg.Builder.Window (Child), Sub)"} and then ${KW + "\"=\""} ($pkg.Builder.Window (Child), Element_Start (B))",
+                    s"Next_Step (B) = $nxtSpec$nobsPost and then ${KW}Same_Window (W'Old, W)${frameFor(i)}",
+                    ind(com(s"Ends field ${q(k)}, ${whatIs(dt)}, which the caller built with the builder of its type on Sub, begun by Begin_$bs$sfx", a.doc,
+                      List("It requires that the value is complete. The bytes that the value did not write stay zero", "If the writer Sub has failed, so has W"))))
+                  defn(s"End_$bs$sfx", eps, List(s"${KW}Join (W, Sub);") ++ nobsSet ++ set, List("Child"))
+              }
+      }
+      if (isContents(a)) {
+        decl(s"Put_$bs", params, pre0, post, ind(com(s"Puts field ${q(k)}, the fixed bytes of the description")))
+        defn(s"Put_$bs", params, align ++ List(s"${KW}Write_Bytes (Target, W, ${bs}_Expected);") ++ set)
+      } else if (isRepNested(a)) {
+        val ut = dt.asInstanceOf[UserType]
+        val c = ut.classSpec.get
+        val pkg = userPkg(ut)
+        val endStep = step + "_End"
+        val done = s"Done_$bs"
+        val (sa, sx) = startArgs(ut)
+        val count = a.cond.repeat match { case RepeatExpr(e) => builderTranslate(cs, e) ; case _ => None }
+        opTypes += "Length"
+        val roomSpec = count.map(n => s" and then $done (B) < ${KT}To_Count (${given(n)})").getOrElse("")
+        decl(s"Begin_$bs", s"B : in out T; $wpar Child : out $pkg.Builder.T", s"Next_Step (B) = $step$roomSpec$sx",
+          s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.${firstStep(c)}${(" and then " + KW + "\"=\" (" + pkg + ".Builder.Window (Child), W)")} and then ${KW + "\"=\""} (Element_Start (B), W)${if (count.isDefined) s" and then $done (B) = $done (B'Old)" else ""}${frameFor(i)}",
+          ind(com(s"Begins an element of field ${q(k)}, ${whatIs(dt)} repeated: the caller builds the value with the builder of its type, on the same writer, and then calls End_$bs", a.doc)))
+        defn(s"Begin_$bs", s"B : in out T; $wpar Child : out $pkg.Builder.T", List(s"B.Current := $endStep;", "B.Element_Start := W;", s"$pkg.Builder.Start (Child$wst$sa);"))
+        val ps = s"B : in out T; Child : $pkg.Builder.T"
+        count match {
+          case Some(n) =>
+            decl(s"End_$bs", ps, s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.Step_Done and then ${KW + "\"=\""} ($pkg.Builder.Window (Child), Element_Start (B))$roomSpec",
+              s"$done (B) = $done (B'Old) + 1 and then Next_Step (B) = (if $done (B'Old) + 1 < ${KT}To_Count (${given(n)}) then $step else $nxtSpec)${frameFor(i)}",
+              ind(com(s"Ends an element of field ${q(k)}, which the caller built with the builder of its type, begun by Begin_$bs", a.doc,
+                List("It requires that the value is complete. The next step is the next element, or, after the last, the field after this one"))))
+            defn(s"End_$bs", ps, List(s"B.$done := B.$done + 1;", s"B.Current := (if B.$done < ${KT}To_Count ($n) then $step else $nxtB);"), List("Child"))
+          case None =>
+            decl(s"End_$bs", ps, s"Next_Step (B) = $endStep and then $pkg.Builder.Next_Step (Child) = $pkg.Builder.Step_Done and then ${KW + "\"=\""} ($pkg.Builder.Window (Child), Element_Start (B))",
+              s"Next_Step (B) = $step${frameFor(i)}",
+              ind(com(s"Ends an element of field ${q(k)}, which the caller built with the builder of its type, begun by Begin_$bs", a.doc,
+                List("It requires that the value is complete. Elements go on until the caller calls Finish_" + bs))))
+            defn(s"End_$bs", ps, List(s"B.Current := $step;"), List("Child"))
+            decl(s"Finish_$bs", "B : in out T", s"Next_Step (B) = $step", s"Next_Step (B) = $nxtSpec${frameFor(i)}",
+              ind(com(s"Ends field ${q(k)}, ${whatIs(dt)} repeated to the end of the stream: the elements are all there")))
+            defn(s"Finish_$bs", "B : in out T", set)
+        }
+      } else if (a.cond.repeat != NoRepeat) {
+        val w = AdaTranslator.fixedElement(dt).get
+        val count = a.cond.repeat match { case RepeatExpr(e) => builderTranslate(cs, e); case _ => None }
+        opTypes += "Length"
+        val ps = s"$params; Source : ${KT}Bytes; Item : ${KT}Slice"
+        val sizeTerm = count.map(n => s" and then ${KT}Size (Item) / $w = ${KT}To_Count (${given(n)})").getOrElse("")
+        decl(s"Put_$bs", ps, s"$pre0 and then ${KT}Within (Item, Source) and then ${KT}Size (Item) mod $w = 0$sizeTerm", post,
+          ind(com(s"Puts the elements of field ${q(k)}, ${whatIs(dt)} repeated, from the bytes of Item in Source", a.doc,
+            List(if (count.isDefined) s"Item has the bytes of as many elements of $w bytes as the description counts" else s"Item has the bytes of any number of elements of $w bytes"))))
+        defn(s"Put_$bs", ps, align ++ List(s"${KW}Write_Bytes (Target, W, Source (Item.First .. Item.Last));") ++ set)
+      } else
+        dt match {
+          case et: EnumType =>
+            val spec0 = et.enumSpec.get
+            val stored = storedType(dt, a.path)._1
+            val bits = narrowBits(dt)
+            if (bits.isDefined) opTypes += stored.stripPrefix(KT)
+            val bitsPre = bits.map(w => { opTypes += "U64"; s" and then Item < 2 ** $w" }).getOrElse("")
+            val vt = builderValid(cs, a, "Item").map(t => { opTypes += "S64"; s" and then ($t)" }).getOrElse("")
+            decl(s"Put_${bs}_Value", s"$params; Item : $stored", pre0 + bitsPre + vt, post,
+              ind(com(s"Puts field ${q(k)} as the integer that is in the data", a.doc, List("It need not be the number of a label of the enumeration" + (if (a.valid.isDefined) ", unless the description says so (`valid`)" else "")))))
+            defn(s"Put_${bs}_Value", s"$params; Item : $stored", align ++ writeInt(dt, "Item", rcw) ++ set)
+            if (!isWide(spec0) && stored != KT + "U64") {
+              opTypes += "S64"
+              val tyName = enumTypeName(spec0)
+              val pkgPrefix = tyName.split('.').dropRight(1).mkString(".")
+              val qual = if (pkgPrefix.isEmpty) "" else pkgPrefix + "."
+              val range = bits match {
+                case Some(w) => s"${qual}To_Integer (Item) in 0 .. 2 ** $w - 1"
+                case None => s"${qual}To_Integer (Item) in ${KT}S64 ($stored'First) .. ${KT}S64 ($stored'Last)"
+              }
+              val s64 = stored == KT + "S64"
+              val rhs = if (s64) s"${qual}To_Integer (Item)" else s"$stored (${qual}To_Integer (Item))"
+              val vt2 = builderValid(cs, a, rhs).map(t => s" and then ($t)").getOrElse("")
+              val postL = post.replace(s" and then Given_${plain(k)} (B) = Item", s" and then Given_${plain(k)} (B) = $rhs")
+              val setL = set.map(x => if (x == s"B.${plain(k)} := Item;") s"B.${plain(k)} := $rhs;" else x)
+              decl(s"Put_$bs", s"$params; Item : $tyName", pre0 + (if (s64 && bits.isEmpty) "" else s" and then $range") + vt2, postL,
+                ind(com(s"Puts field ${q(k)} as a label of $tyName", a.doc)))
+              defn(s"Put_$bs", s"$params; Item : $tyName", align ++ writeInt(dt, rhs, rcw) ++ setL)
+            }
+          case _: FloatMultiType =>
+            val stored = storedType(dt, a.path)._1
+            decl(s"Put_${bs}_Bits", s"$params; Item : $stored", pre0, post, ind(com(s"Puts field ${q(k)}, ${whatIs(dt)}, as the unsigned integer of its bits", a.doc)))
+            defn(s"Put_${bs}_Bits", s"$params; Item : $stored", align ++ writeInt(dt, "Item", rcw) ++ set)
+          case _ if w3Kind(dt).isDefined =>
+            val stored = storedType(dt, a.path)._1
+            val bits = narrowBits(dt)
+            if (stored != "Boolean" && bits.isDefined) opTypes += stored.stripPrefix(KT)
+            val bitsPre = bits.map(w => { opTypes += "U64"; s" and then Item < 2 ** $w" }).getOrElse("")
+            val vt = builderValid(cs, a, "Item").map(t => { opTypes += "S64"; s" and then ($t)" }).getOrElse("")
+            decl(s"Put_$bs", s"$params; Item : $stored", pre0 + bitsPre + vt, post,
+              ind(com(s"Puts field ${q(k)}, ${whatIs(dt)}", a.doc, if (a.valid.isDefined) List("The description restricts the value (`valid`): the precondition says it") else Nil)))
+            defn(s"Put_$bs", s"$params; Item : $stored", align ++ writeInt(dt, "Item", rcw) ++ set)
+          case _ if builderBytes(dt).isDefined =>
+            val f = builderBytes(dt).get
+            val sizeB = f.size.map(e => builderTranslate(cs, e).get)
+            val sizeS = sizeB.map(given)
+            val encPre = f.enc.map(encodingName(_, a.path)).filter(_ != "Kaitai.Strings.Single_Byte").map(e => s" and then ${KStr}Is_Valid (Source, Item, $e)").getOrElse("")
+            val src = "Source (Item.First .. Item.Last)"
+            val none = "(1 .. 0 => 0)"
+            val (sizePre, stmts, what) = f.bt match {
+              case BytesLimitType(_, None, _, None, _) =>
+                (s" and then ${KT}S64 (${KT}Size (Item)) = ${sizeS.get}", List(s"${KW}Write_Bytes (Target, W, $src);"), "The size of Item is the size that the description gives")
+              case BytesLimitType(_, term, include, pad, _) =>
+                val t = term.map(x => unsignedByte(x.head))
+                val padByte = pad.getOrElse(t.get)
+                val sz = s"${KT}To_Size (${sizeB.get})"
+                val termPre = t.filter(_ => !include).map(x => s" and then not ${KW}Has_Byte ($src, $x)").getOrElse("")
+                val body =
+                  if (t.isDefined && pad.isDefined && pad.get != t.get && !include)
+                    List(s"${KW}Write_Bytes (Target, W, $src);", s"if ${KT}Size (Item) < $sz then", s"   ${KW}Write_U1 (Target, W, ${t.get});",
+                      s"   ${KW}Write_Padded (Target, W, $none, $sz - ${KT}Size (Item) - 1, $padByte);", "end if;")
+                  else List(s"${KW}Write_Padded (Target, W, $src, $sz, $padByte);")
+                (s" and then ${KT}S64 (${KT}Size (Item)) <= ${sizeS.get}$termPre", body,
+                  "Item is at most as large as the size that the description gives, without the terminator, and the rest is filled")
+              case BytesEosType(_, _, _, _) =>
+                ("", List(s"${KW}Write_Bytes (Target, W, $src);"), "Item is all there is, up to the end of the stream")
+              case BytesTerminatedType(term, include, consume, eosError, _) =>
+                val t = unsignedByte(term.head)
+                if (include) ("", List(s"${KW}Write_Bytes (Target, W, $src);"), "Item is the bytes up to and with the terminator, if there is one")
+                else if (consume && eosError) (s" and then not ${KW}Has_Byte ($src, $t)", List(s"${KW}Write_Bytes_Term (Target, W, $src, $t);"), "Item does not hold the terminator, which is written after it")
+                else if (consume) {
+                  opTypes += "Length"
+                  (s" and then not ${KW}Has_Byte ($src, $t)", List(s"${KW}Write_Bytes (Target, W, $src);", s"if ${KW}Remaining (W) > 0 then", s"   ${KW}Write_U1 (Target, W, $t);", "end if;"),
+                    "Item does not hold the terminator, which is written after it if there is room (`eos-error: false`)")
+                }
+                else (s" and then not ${KW}Has_Byte ($src, $t)", List(s"${KW}Write_Bytes (Target, W, $src);") ++ writeTermLeft(t, eosError),
+                  "Item does not hold the terminator, which is written after it and left for the next field to read")
+            }
+            if (sizePre.contains(s"${KT}S64 (")) opTypes += "S64"
+            if (stmts.exists(_.contains("Size (Item) <"))) opTypes += "Length"
+            val ps = s"$params; Source : ${KT}Bytes; Item : ${KT}Slice"
+            decl(s"Put_$bs", ps, s"$pre0 and then ${KT}Within (Item, Source)$sizePre$encPre", post,
+              ind(com(s"Puts field ${q(k)}, ${whatIs(dt)}, from the bytes of Item in Source", a.doc,
+                List(what + (if (encPre.nonEmpty) ", and the bytes are valid in the encoding" else "")))))
+            defn(s"Put_$bs", ps, align ++ stmts ++ set)
+          case st: SwitchType =>
+            val variants = switchVariants(st)
+            val keyOf = (k: Ast.expr) => builderTranslate(cs, Ast.expr.Compare(st.on, Ast.cmpop.Eq, k)).get
+            val labeled = st.cases.toList.filter(_._1 != SwitchType.ELSE_CONST).map(_._1)
+            variants.zipWithIndex.foreach { case ((vdt, vn), n0) =>
+              val keys = st.cases.toList.collect { case (kk, d) if d == vdt => kk }
+              val test =
+                if (keys.contains(SwitchType.ELSE_CONST)) labeled.filterNot(kk => st.cases(kk) == vdt).map(kk => s"not (${keyOf(kk)})").mkString(" and then ")
+                else keys.map(keyOf).mkString(" or else ")
+              val casePre = if (test.isEmpty) "" else s" and then (${given(test)})"
+              nested(vdt.asInstanceOf[UserType], "_As_" + vn, casePre, Some(n0 + 1))
+            }
+          case ut: UserType => nested(ut, "", "", None)
+          case other => throw new AdaUnsupported(s"type $other")
+        }
+    }
+    spec += "private"
+    spec += ""
+    spec += "   type T is record"
+    spec += s"      Current : Step := $first;"
+    spec += s"      Window : ${KW}Writer;"
+    if (hasNestedStep(cs)) spec += s"      Element_Start : ${KW}Writer;"
+    bparams.foreach(pd => spec += s"      ${plain(idRaw(pd.id))} : ${paramAda(pd)} := ${defaultOf(paramAda(pd))};")
+    seq.filter(isRepCount).foreach(a => spec += s"      Done_${base(idRaw(a.id))} : ${KT}Length := 0;")
+    seq.filter(isSwitch).foreach(a => spec += s"      Chosen_${base(idRaw(a.id))} : Natural := 0;")
+    obs.foreach(o => spec += s"      ${o.name} : ${o.ada} := ${defaultOf(o.ada)};")
+    spec += "   end record;"
+    spec += ""
+    spec += "   function Next_Step (B : T) return Step"
+    spec += "   is (B.Current);"
+    spec += ""
+    spec += s"   function Window (B : T) return ${KW}Writer"
+    spec += "   is (B.Window);"
+    spec += ""
+    if (hasNestedStep(cs)) {
+      spec += s"   function Element_Start (B : T) return ${KW}Writer"
+      spec += "   is (B.Element_Start);"
+      spec += ""
+    }
+    bparams.foreach { pd =>
+      spec += s"   function Given_${plain(idRaw(pd.id))} (B : T) return ${paramAda(pd)}"
+      spec += s"   is (B.${plain(idRaw(pd.id))});"
+      spec += ""
+    }
+    seq.filter(isSwitch).foreach { a =>
+      spec += s"   function Chosen_${base(idRaw(a.id))} (B : T) return Natural"
+      spec += s"   is (B.Chosen_${base(idRaw(a.id))});"
+      spec += ""
+    }
+    seq.filter(isRepCount).foreach { a =>
+      spec += s"   function Done_${base(idRaw(a.id))} (B : T) return ${KT}Length"
+      spec += s"   is (B.Done_${base(idRaw(a.id))});"
+      spec += ""
+    }
+    obs.foreach { o =>
+      spec += s"   function Given_${o.name} (B : T) return ${o.ada}"
+      spec += s"   is (B.${o.name});"
+      spec += ""
+    }
+    spec += "end Builder;"
+    spec += ""
+    val bodyAll = List("package body Builder is", "") ++ ind(body.toList) ++ List("end Builder;", "")
+    (spec.toList, bodyAll)
   }
 
   private def genMembers(cs: ClassSpec, o: Out, sc: Scope): Unit = {
@@ -6942,6 +7777,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     accessor(o, s"${bs}_Count", KT + "Length", pre, None, s"${KT}Size (This.$nm) / $size",
       comment = describe(List(s"Number of elements of the repeated field ${q(k)}"), DocSpec.EMPTY, there))
     opTypes += "Length"
+    if (config.readWrite && hasBuilder(cs))
+      accessor(o, s"${bs}_Elements", KT + "Slice", s"$pre and then Belongs_To (This, Buffer)", Some(s"${KT}Within (${bs}_Elements'Result, Buffer)"), s"This.$nm", s"This : T; Buffer : ${KT}Bytes",
+        comment = describe(List(s"The bytes of all elements of the repeated field ${q(k)}, in Buffer"), DocSpec.EMPTY, there))
     val full = s"$pre and then ${KT}Within (This.$nm, Buffer)".replace(s"$pre and then ${KT}Within (This.$nm, Buffer)", s"$pre and then Belongs_To (This, Buffer) and then Index < ${bs}_Count (This)")
     val at = s"This.$nm.First + Index * $size"
     val dec = "Kaitai.Decoding."

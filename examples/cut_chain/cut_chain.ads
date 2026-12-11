@@ -115,6 +115,8 @@ is
       function Depth (This : T) return Natural
       with Pre => Valid (This);
 
+      --  There is no Builder: type in a cycle.
+
       --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
       --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
       --  this procedure.
@@ -203,6 +205,8 @@ is
       --  Field `body`, a `body`
       function Body_Field (This : T) return Body_Type.T
       with Pre => Valid (This), Post => Body_Type.Valid (Body_Field'Result);
+
+      --  There is no Builder: type in a cycle.
 
       --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
       --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
@@ -297,6 +301,8 @@ is
       function Depth (This : T) return Natural
       with Pre => Valid (This);
 
+      --  There is no Builder: type in a cycle.
+
       --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
       --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
       --  this procedure.
@@ -384,6 +390,8 @@ is
       --  Field `vault`, a `vault`
       function Vault (This : T) return Vault_Type.T
       with Pre => Valid (This), Post => Vault_Type.Valid (Vault'Result);
+
+      --  There is no Builder: type in a cycle.
 
       --  Writes some of the fields of This, those that Write of the type in the package Deferred does not leave to the
       --  parts that are parsed late. Write is put together from these procedures and those parts, so call Write, not
@@ -677,6 +685,8 @@ is
    with
      Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   --  There is no Builder: type in a cycle.
 
 private
 

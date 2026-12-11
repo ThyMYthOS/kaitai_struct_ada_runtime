@@ -2,6 +2,7 @@
 
 with Kaitai.Streams;
 with Kaitai.Types;
+with Kaitai.Strings;
 with Kaitai.Writers;
 
 package Term_Strz4
@@ -104,6 +105,80 @@ is
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+      --  Builds a `term_strz4::s1_type` field by field: the values are given in the order of the description, and
+      --  the contract of each step says which one comes next. The bytes go to the writer that the caller passes, as
+      --  for Write. A step puts the field and moves on, also where the writer has failed (it keeps the first
+      --  failure). The value is not made in memory; to read it, parse the bytes that were written.
+      package Builder is
+
+         --  The field that the builder expects next. Step_Done: the value is complete
+         --
+         --  @enum Step_Value The field `value` comes next
+         --  @enum Step_Done The value is complete
+         type Step is (Step_Value, Step_Done);
+
+         --  The state of a builder of a `term_strz4::s1_type`: which step comes next, and the values that later steps
+         --  depend on
+         type T is private;
+
+         --  The step that the next operation must be
+         function Next_Step (B : T) return Step;
+
+         --  The writer that the builder was started with, as it was then: the window of the target that every step
+         --  writes to
+         function Window (B : T) return Kaitai.Writers.Writer;
+
+         --  Starts a value: the first step is Step_Value
+         --
+         --  @param B The builder
+         --  @param W The writer that the steps write to; every step must be given a writer that covers the same bytes
+         procedure Start (B : out T; W : Kaitai.Writers.Writer)
+         with Inline, Post => Next_Step (B) = Step_Value and then Kaitai.Writers."=" (Window (B), W);
+
+         --  Puts field `value`, a string in UTF-8, from the bytes of Item in Source. Item does not hold the terminator,
+         --  which is written after it if there is room (`eos-error: false`), and the bytes are valid in the encoding.
+         --
+         --  @param B The builder; it must be at this step and is at the next one afterwards
+         --  @param Target The bytes that W writes to
+         --  @param W Where the bytes go; it must be a valid writer on Target
+         --  @param Source The bytes that Item is a part of
+         --  @param Item The value of the field
+         procedure Put_Value
+           (B      : in out T;
+            Target : in out Kaitai.Types.Bytes;
+            W      : in out Kaitai.Writers.Writer;
+            Source : Kaitai.Types.Bytes;
+            Item   : Kaitai.Types.Slice)
+         with
+           Inline,
+           Pre  =>
+             Next_Step (B) = Step_Value
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Types.Within (Item, Source)
+             and then not Kaitai.Writers.Has_Byte (Source (Item.First .. Item.Last), 124)
+             and then Kaitai.Strings.Is_Valid (Source, Item, Kaitai.Strings.UTF_8)
+             and then Kaitai.Writers.Same_Window (Window (B), W),
+           Post =>
+             Next_Step (B) = Step_Done
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Writers.Same_Window (W'Old, W)
+             and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      private
+
+         type T is record
+            Current : Step := Step_Value;
+            Window  : Kaitai.Writers.Writer;
+         end record;
+
+         function Next_Step (B : T) return Step
+         is (B.Current);
+
+         function Window (B : T) return Kaitai.Writers.Writer
+         is (B.Window);
+
+      end Builder;
+
    private
 
       type T is record
@@ -186,6 +261,80 @@ is
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+      --  Builds a `term_strz4::s2_type` field by field: the values are given in the order of the description, and
+      --  the contract of each step says which one comes next. The bytes go to the writer that the caller passes, as
+      --  for Write. A step puts the field and moves on, also where the writer has failed (it keeps the first
+      --  failure). The value is not made in memory; to read it, parse the bytes that were written.
+      package Builder is
+
+         --  The field that the builder expects next. Step_Done: the value is complete
+         --
+         --  @enum Step_Value The field `value` comes next
+         --  @enum Step_Done The value is complete
+         type Step is (Step_Value, Step_Done);
+
+         --  The state of a builder of a `term_strz4::s2_type`: which step comes next, and the values that later steps
+         --  depend on
+         type T is private;
+
+         --  The step that the next operation must be
+         function Next_Step (B : T) return Step;
+
+         --  The writer that the builder was started with, as it was then: the window of the target that every step
+         --  writes to
+         function Window (B : T) return Kaitai.Writers.Writer;
+
+         --  Starts a value: the first step is Step_Value
+         --
+         --  @param B The builder
+         --  @param W The writer that the steps write to; every step must be given a writer that covers the same bytes
+         procedure Start (B : out T; W : Kaitai.Writers.Writer)
+         with Inline, Post => Next_Step (B) = Step_Value and then Kaitai.Writers."=" (Window (B), W);
+
+         --  Puts field `value`, a string in UTF-8, from the bytes of Item in Source. Item does not hold the terminator,
+         --  which is written after it and left for the next field to read, and the bytes are valid in the encoding.
+         --
+         --  @param B The builder; it must be at this step and is at the next one afterwards
+         --  @param Target The bytes that W writes to
+         --  @param W Where the bytes go; it must be a valid writer on Target
+         --  @param Source The bytes that Item is a part of
+         --  @param Item The value of the field
+         procedure Put_Value
+           (B      : in out T;
+            Target : in out Kaitai.Types.Bytes;
+            W      : in out Kaitai.Writers.Writer;
+            Source : Kaitai.Types.Bytes;
+            Item   : Kaitai.Types.Slice)
+         with
+           Inline,
+           Pre  =>
+             Next_Step (B) = Step_Value
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Types.Within (Item, Source)
+             and then not Kaitai.Writers.Has_Byte (Source (Item.First .. Item.Last), 124)
+             and then Kaitai.Strings.Is_Valid (Source, Item, Kaitai.Strings.UTF_8)
+             and then Kaitai.Writers.Same_Window (Window (B), W),
+           Post =>
+             Next_Step (B) = Step_Done
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Writers.Same_Window (W'Old, W)
+             and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      private
+
+         type T is record
+            Current : Step := Step_Value;
+            Window  : Kaitai.Writers.Writer;
+         end record;
+
+         function Next_Step (B : T) return Step
+         is (B.Current);
+
+         function Window (B : T) return Kaitai.Writers.Writer
+         is (B.Window);
+
+      end Builder;
+
    private
 
       type T is record
@@ -267,6 +416,79 @@ is
       with
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+      --  Builds a `term_strz4::s3_type` field by field: the values are given in the order of the description, and
+      --  the contract of each step says which one comes next. The bytes go to the writer that the caller passes, as
+      --  for Write. A step puts the field and moves on, also where the writer has failed (it keeps the first
+      --  failure). The value is not made in memory; to read it, parse the bytes that were written.
+      package Builder is
+
+         --  The field that the builder expects next. Step_Done: the value is complete
+         --
+         --  @enum Step_Value The field `value` comes next
+         --  @enum Step_Done The value is complete
+         type Step is (Step_Value, Step_Done);
+
+         --  The state of a builder of a `term_strz4::s3_type`: which step comes next, and the values that later steps
+         --  depend on
+         type T is private;
+
+         --  The step that the next operation must be
+         function Next_Step (B : T) return Step;
+
+         --  The writer that the builder was started with, as it was then: the window of the target that every step
+         --  writes to
+         function Window (B : T) return Kaitai.Writers.Writer;
+
+         --  Starts a value: the first step is Step_Value
+         --
+         --  @param B The builder
+         --  @param W The writer that the steps write to; every step must be given a writer that covers the same bytes
+         procedure Start (B : out T; W : Kaitai.Writers.Writer)
+         with Inline, Post => Next_Step (B) = Step_Value and then Kaitai.Writers."=" (Window (B), W);
+
+         --  Puts field `value`, a string in UTF-8, from the bytes of Item in Source. Item is the bytes up to and with
+         --  the terminator, if there is one, and the bytes are valid in the encoding.
+         --
+         --  @param B The builder; it must be at this step and is at the next one afterwards
+         --  @param Target The bytes that W writes to
+         --  @param W Where the bytes go; it must be a valid writer on Target
+         --  @param Source The bytes that Item is a part of
+         --  @param Item The value of the field
+         procedure Put_Value
+           (B      : in out T;
+            Target : in out Kaitai.Types.Bytes;
+            W      : in out Kaitai.Writers.Writer;
+            Source : Kaitai.Types.Bytes;
+            Item   : Kaitai.Types.Slice)
+         with
+           Inline,
+           Pre  =>
+             Next_Step (B) = Step_Value
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Types.Within (Item, Source)
+             and then Kaitai.Strings.Is_Valid (Source, Item, Kaitai.Strings.UTF_8)
+             and then Kaitai.Writers.Same_Window (Window (B), W),
+           Post =>
+             Next_Step (B) = Step_Done
+             and then Kaitai.Writers.Is_Valid (W, Target)
+             and then Kaitai.Writers.Same_Window (W'Old, W)
+             and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      private
+
+         type T is record
+            Current : Step := Step_Value;
+            Window  : Kaitai.Writers.Writer;
+         end record;
+
+         function Next_Step (B : T) return Step
+         is (B.Current);
+
+         function Window (B : T) return Kaitai.Writers.Writer
+         is (B.Window);
+
+      end Builder;
 
    private
 
@@ -409,6 +631,272 @@ is
        and then Belongs_To (This, Buffer)
        and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   --  Builds a `term_strz4` field by field: the values are given in the order of the description, and the contract
+   --  of each step says which one comes next. The bytes go to the writer that the caller passes, as for Write. A
+   --  step puts the field and moves on, also where the writer has failed (it keeps the first failure). The value is
+   --  not made in memory; to read it, parse the bytes that were written.
+   package Builder is
+
+      --  The field that the builder expects next. Step_Done: the value is complete
+      --
+      --  @enum Step_S1 The field `s1` comes next
+      --  @enum Step_S1_End The caller has begun the value of the field `s1` and ends it
+      --  @enum Step_Skip_Term1 The field `skip_term1` comes next
+      --  @enum Step_S2 The field `s2` comes next
+      --  @enum Step_S2_End The caller has begun the value of the field `s2` and ends it
+      --  @enum Step_Skip_Term2 The field `skip_term2` comes next
+      --  @enum Step_S3 The field `s3` comes next
+      --  @enum Step_S3_End The caller has begun the value of the field `s3` and ends it
+      --  @enum Step_Done The value is complete
+      type Step is
+        (Step_S1, Step_S1_End, Step_Skip_Term1, Step_S2, Step_S2_End, Step_Skip_Term2, Step_S3, Step_S3_End, Step_Done);
+
+      use type S1_Type_Type.Builder.Step;
+      use type S2_Type_Type.Builder.Step;
+      use type S3_Type_Type.Builder.Step;
+
+      --  The state of a builder of a `term_strz4`: which step comes next, and the values that later steps depend on
+      type T is private;
+
+      --  The step that the next operation must be
+      function Next_Step (B : T) return Step;
+
+      --  The writer that the builder was started with, as it was then: the window of the target that every step writes
+      --  to
+      function Window (B : T) return Kaitai.Writers.Writer;
+
+      --  The writer of the value that was begun last, as it was then: End_<Field> requires that the builder it is given
+      --  has the same one, so that it is the builder of this value and not of another
+      function Element_Start (B : T) return Kaitai.Writers.Writer;
+
+      --  Starts a value: the first step is Step_S1
+      --
+      --  @param B The builder
+      --  @param W The writer that the steps write to; every step must be given a writer that covers the same bytes
+      procedure Start (B : out T; W : Kaitai.Writers.Writer)
+      with Inline, Post => Next_Step (B) = Step_S1 and then Kaitai.Writers."=" (Window (B), W);
+
+      --  Begins field `s1`, a `s1_type`, which the description cuts from the stream with a size: moves W past the
+      --  bytes, which are zero, and makes Sub a writer over just them. The caller builds the value with the builder of
+      --  its type on Sub, and then calls End_S1. The size is the value that was given for the field it reads.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure Begin_S1
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Sub    : out Kaitai.Writers.Writer;
+         Child  : out S1_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S1
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_S1_End
+          and then S1_Type_Type.Builder.Next_Step (Child) = S1_Type_Type.Builder.Step_Value
+          and then Kaitai.Writers."=" (S1_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (Element_Start (B), Sub)
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Is_Valid (Sub, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Ends field `s1`, a `s1_type`, which the caller built with the builder of its type on Sub, begun by Begin_S1.
+      --  It requires that the value is complete. The bytes that the value did not write stay zero. If the writer Sub
+      --  has failed, so has W.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure End_S1
+        (B : in out T; W : in out Kaitai.Writers.Writer; Sub : Kaitai.Writers.Writer; Child : S1_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S1_End
+          and then S1_Type_Type.Builder.Next_Step (Child) = S1_Type_Type.Builder.Step_Done
+          and then Kaitai.Writers.Same_Window (S1_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (S1_Type_Type.Builder.Window (Child), Element_Start (B))
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Skip_Term1
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Puts field `skip_term1`, an unsigned integer of 1 byte
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Item The value of the field
+      procedure Put_Skip_Term1
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_Skip_Term1
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_S2
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Begins field `s2`, a `s2_type`, which the description cuts from the stream with a size: moves W past the
+      --  bytes, which are zero, and makes Sub a writer over just them. The caller builds the value with the builder of
+      --  its type on Sub, and then calls End_S2. The size is the value that was given for the field it reads.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure Begin_S2
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Sub    : out Kaitai.Writers.Writer;
+         Child  : out S2_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S2
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_S2_End
+          and then S2_Type_Type.Builder.Next_Step (Child) = S2_Type_Type.Builder.Step_Value
+          and then Kaitai.Writers."=" (S2_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (Element_Start (B), Sub)
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Is_Valid (Sub, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Ends field `s2`, a `s2_type`, which the caller built with the builder of its type on Sub, begun by Begin_S2.
+      --  It requires that the value is complete. The bytes that the value did not write stay zero. If the writer Sub
+      --  has failed, so has W.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure End_S2
+        (B : in out T; W : in out Kaitai.Writers.Writer; Sub : Kaitai.Writers.Writer; Child : S2_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S2_End
+          and then S2_Type_Type.Builder.Next_Step (Child) = S2_Type_Type.Builder.Step_Done
+          and then Kaitai.Writers.Same_Window (S2_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (S2_Type_Type.Builder.Window (Child), Element_Start (B))
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Skip_Term2
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Puts field `skip_term2`, an unsigned integer of 1 byte
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Item The value of the field
+      procedure Put_Skip_Term2
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_Skip_Term2
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_S3
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Begins field `s3`, a `s3_type`, which the description cuts from the stream with a size: moves W past the
+      --  bytes, which are zero, and makes Sub a writer over just them. The caller builds the value with the builder of
+      --  its type on Sub, and then calls End_S3. The size is the value that was given for the field it reads.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure Begin_S3
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Sub    : out Kaitai.Writers.Writer;
+         Child  : out S3_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S3
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_S3_End
+          and then S3_Type_Type.Builder.Next_Step (Child) = S3_Type_Type.Builder.Step_Value
+          and then Kaitai.Writers."=" (S3_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (Element_Start (B), Sub)
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Is_Valid (Sub, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Ends field `s3`, a `s3_type`, which the caller built with the builder of its type on Sub, begun by Begin_S3.
+      --  It requires that the value is complete. The bytes that the value did not write stay zero. If the writer Sub
+      --  has failed, so has W.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Sub The writer over just the bytes of the value
+      --  @param Child The builder of the value
+      procedure End_S3
+        (B : in out T; W : in out Kaitai.Writers.Writer; Sub : Kaitai.Writers.Writer; Child : S3_Type_Type.Builder.T)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_S3_End
+          and then S3_Type_Type.Builder.Next_Step (Child) = S3_Type_Type.Builder.Step_Done
+          and then Kaitai.Writers.Same_Window (S3_Type_Type.Builder.Window (Child), Sub)
+          and then Kaitai.Writers."=" (S3_Type_Type.Builder.Window (Child), Element_Start (B))
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Done
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+   private
+
+      type T is record
+         Current       : Step := Step_S1;
+         Window        : Kaitai.Writers.Writer;
+         Element_Start : Kaitai.Writers.Writer;
+      end record;
+
+      function Next_Step (B : T) return Step
+      is (B.Current);
+
+      function Window (B : T) return Kaitai.Writers.Writer
+      is (B.Window);
+
+      function Element_Start (B : T) return Kaitai.Writers.Writer
+      is (B.Element_Start);
+
+   end Builder;
 
 private
 

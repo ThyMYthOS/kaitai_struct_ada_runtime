@@ -28,6 +28,37 @@ is
       This.Three := Item;
    end Set_Three_Value;
 
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_One, Window => W);
+      end Start;
+
+      procedure Put_One_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Align_To_Byte (W);
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+         B.Current := Step_Two;
+      end Put_One_Value;
+
+      procedure Put_Two_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 8, Item);
+         B.Current := Step_Three;
+      end Put_Two_Value;
+
+      procedure Put_Three_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 1, Item);
+         B.Current := Step_Done;
+      end Put_Three_Value;
+
+   end Builder;
+
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin
       Kaitai.Writers.Align_To_Byte (W);

@@ -17,6 +17,23 @@ is
          This.Lo := Item;
       end Set_Lo;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Lo, Window => W);
+         end Start;
+
+         procedure Put_Lo
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+         is
+         begin
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+            B.Current := Step_Done;
+         end Put_Lo;
+
+      end Builder;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, This.Lo);
@@ -47,6 +64,43 @@ is
    begin
       This.D := Item;
    end Set_D;
+
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_A, Window => W, Element_Start => W);
+      end Start;
+
+      procedure Put_A
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Align_To_Byte (W);
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+         B.Current := Step_C;
+      end Put_A;
+
+      procedure Begin_C (B : in out T; W : Kaitai.Writers.Writer; Child : out Child_Type.Builder.T) is
+      begin
+         B.Current := Step_C_End;
+         B.Element_Start := W;
+         Child_Type.Builder.Start (Child, W);
+      end Begin_C;
+
+      procedure End_C (B : in out T; Child : Child_Type.Builder.T) is
+         pragma Warnings (Off, Child);
+      begin
+         B.Current := Step_D;
+      end End_C;
+
+      procedure Put_D
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, Item);
+         B.Current := Step_Done;
+      end Put_D;
+
+   end Builder;
 
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

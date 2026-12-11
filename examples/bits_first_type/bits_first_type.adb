@@ -26,6 +26,31 @@ is
          This.Mode := Item;
       end Set_Mode;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Ready, Window => W);
+         end Start;
+
+         procedure Put_Ready
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Boolean) is
+         begin
+            Kaitai.Writers.Align_To_Byte (W);
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 1, (if Item then 1 else 0));
+            B.Current := Step_Mode;
+         end Put_Ready;
+
+         procedure Put_Mode
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+         is
+         begin
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 3, Item);
+            B.Current := Step_Done;
+         end Put_Mode;
+
+      end Builder;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Align_To_Byte (W);
@@ -60,6 +85,44 @@ is
          This.Size := Item;
       end Set_Size;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Flags, Window => W, Element_Start => W);
+         end Start;
+
+         procedure Begin_Flags (B : in out T; W : Kaitai.Writers.Writer; Child : out Flags_Type_Type.Builder.T) is
+         begin
+            B.Current := Step_Flags_End;
+            B.Element_Start := W;
+            Flags_Type_Type.Builder.Start (Child, W);
+         end Begin_Flags;
+
+         procedure End_Flags (B : in out T; Child : Flags_Type_Type.Builder.T) is
+            pragma Warnings (Off, Child);
+         begin
+            B.Current := Step_Level;
+         end End_Flags;
+
+         procedure Put_Level
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+         is
+         begin
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+            B.Current := Step_Size;
+         end Put_Level;
+
+         procedure Put_Size
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8)
+         is
+         begin
+            Kaitai.Writers.Write_U1 (Target, W, Item);
+            B.Current := Step_Done;
+         end Put_Size;
+
+      end Builder;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Flags_Type_Type.Write (This.Flags, Target, W);
@@ -85,6 +148,35 @@ is
    begin
       This.Tail := Item;
    end Set_Tail;
+
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_Head, Window => W, Element_Start => W);
+      end Start;
+
+      procedure Begin_Head (B : in out T; W : Kaitai.Writers.Writer; Child : out Header_Type.Builder.T) is
+      begin
+         B.Current := Step_Head_End;
+         B.Element_Start := W;
+         Header_Type.Builder.Start (Child, W);
+      end Begin_Head;
+
+      procedure End_Head (B : in out T; Child : Header_Type.Builder.T) is
+         pragma Warnings (Off, Child);
+      begin
+         B.Current := Step_Tail;
+      end End_Head;
+
+      procedure Put_Tail
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, Item);
+         B.Current := Step_Done;
+      end Put_Tail;
+
+   end Builder;
 
    procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

@@ -113,6 +113,8 @@ is
            Pre  => Valid (This) and then Kaitai.Writers.Is_Valid (W, Target),
            Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+         --  There is no Builder: byte order from a value.
+
       private
 
          type T is record
@@ -199,6 +201,8 @@ is
       with
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+      --  There is no Builder: field `main` of a type that has no builder (byte order from a value).
 
    private
 
@@ -339,6 +343,9 @@ is
    with
      Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   --  There is no Builder: field `docs` of a type that has no builder (field `main` of a type that has no builder (byte
+   --  order from a value)).
 
 private
 

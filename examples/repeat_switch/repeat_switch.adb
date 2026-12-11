@@ -18,6 +18,34 @@ is
          This.V := Item;
       end Set_V;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_V, Window => W);
+         end Start;
+
+         procedure Put_V
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U16)
+         is
+         begin
+            Kaitai.Writers.Write_U2le (Target, W, Item);
+            B.Current := Step_Rest;
+         end Put_V;
+
+         procedure Put_Rest
+           (B      : in out T;
+            Target : in out Kaitai.Types.Bytes;
+            W      : in out Kaitai.Writers.Writer;
+            Source : Kaitai.Types.Bytes;
+            Item   : Kaitai.Types.Slice) is
+         begin
+            Kaitai.Writers.Write_Bytes (Target, W, Source (Item.First .. Item.Last));
+            B.Current := Step_Done;
+         end Put_Rest;
+
+      end Builder;
+
       procedure Write
         (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
@@ -34,6 +62,15 @@ is
       begin
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
+
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Done, Window => W);
+         end Start;
+
+      end Builder;
 
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
          pragma Warnings (Off, This);
@@ -63,6 +100,31 @@ is
       begin
          This.B := Item;
       end Set_B;
+
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_A, Window => W);
+         end Start;
+
+         procedure Put_A
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8)
+         is
+         begin
+            Kaitai.Writers.Write_U1 (Target, W, Item);
+            B.Current := Step_B;
+         end Put_A;
+
+         procedure Put_B
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U16)
+         is
+         begin
+            Kaitai.Writers.Write_U2le (Target, W, Item);
+            B.Current := Step_Done;
+         end Put_B;
+
+      end Builder;
 
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin

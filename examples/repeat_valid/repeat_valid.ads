@@ -219,6 +219,8 @@ is
      Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+   --  There is no Builder: `valid` on the repeated field `marks`.
+
 private
 
    type Marks_Cursor is record

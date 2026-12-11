@@ -17,6 +17,23 @@ is
          This.Lo := Item;
       end Set_Lo;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Lo, Window => W);
+         end Start;
+
+         procedure Put_Lo
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+         is
+         begin
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+            B.Current := Step_Done;
+         end Put_Lo;
+
+      end Builder;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, This.Lo);
@@ -85,6 +102,44 @@ is
    begin
       This.D := Item;
    end Set_D;
+
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_A, Window => W, Element_Start => W, Done_Items => 0);
+      end Start;
+
+      procedure Put_A
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Align_To_Byte (W);
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 4, Item);
+         B.Current := (if Kaitai.Types.To_Count (3) > 0 then Step_Items else Step_D);
+      end Put_A;
+
+      procedure Begin_Items (B : in out T; W : Kaitai.Writers.Writer; Child : out Nib_Type.Builder.T) is
+      begin
+         B.Current := Step_Items_End;
+         B.Element_Start := W;
+         Nib_Type.Builder.Start (Child, W);
+      end Begin_Items;
+
+      procedure End_Items (B : in out T; Child : Nib_Type.Builder.T) is
+         pragma Warnings (Off, Child);
+      begin
+         B.Done_Items := B.Done_Items + 1;
+         B.Current := (if B.Done_Items < Kaitai.Types.To_Count (3) then Step_Items else Step_D);
+      end End_Items;
+
+      procedure Put_D
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, Item);
+         B.Current := Step_Done;
+      end Put_D;
+
+   end Builder;
 
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is

@@ -20,6 +20,59 @@ is
       This.Is_Valid := Kaitai.Streams.OK (S);
    end Parse;
 
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_S1, Window => W);
+      end Start;
+
+      procedure Put_S1
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 64);
+         B.Current := Step_S2;
+      end Put_S1;
+
+      procedure Put_S2
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 43);
+         B.Current := Step_S3;
+      end Put_S2;
+
+      procedure Put_S3
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 43);
+         B.Current := Step_S4;
+      end Put_S3;
+
+      procedure Put_S4
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Padded (Target, W, Source (Item.First .. Item.Last), Kaitai.Types.To_Size (20), 46);
+         B.Current := Step_Done;
+      end Put_S4;
+
+   end Builder;
+
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
    begin

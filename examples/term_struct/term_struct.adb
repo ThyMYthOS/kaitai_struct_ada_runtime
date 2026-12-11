@@ -12,6 +12,26 @@ is
          This.Is_Valid := Kaitai.Streams.OK (S);
       end Parse;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Value, Window => W);
+         end Start;
+
+         procedure Put_Value
+           (B      : in out T;
+            Target : in out Kaitai.Types.Bytes;
+            W      : in out Kaitai.Writers.Writer;
+            Source : Kaitai.Types.Bytes;
+            Item   : Kaitai.Types.Slice) is
+         begin
+            Kaitai.Writers.Write_Bytes (Target, W, Source (Item.First .. Item.Last));
+            B.Current := Step_Done;
+         end Put_Value;
+
+      end Builder;
+
       procedure Write
         (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin

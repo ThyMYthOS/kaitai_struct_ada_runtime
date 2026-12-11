@@ -18,6 +18,24 @@ is
          This.Inner := Item;
       end Set_Inner;
 
+      package body Builder is
+
+         procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+         begin
+            B := (Current => Step_Inner, Window => W);
+         end Start;
+
+         procedure Put_Inner
+           (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+         is
+         begin
+            Kaitai.Writers.Align_To_Byte (W);
+            Kaitai.Writers.Write_Bits_Int_Be (Target, W, 19, Item);
+            B.Current := Step_Done;
+         end Put_Inner;
+
+      end Builder;
+
       procedure Write (This : T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer) is
       begin
          Kaitai.Writers.Align_To_Byte (W);
@@ -94,6 +112,123 @@ is
    begin
       This.Six := Item;
    end Set_Six;
+
+   package body Builder is
+
+      procedure Start (B : out T; W : Kaitai.Writers.Writer) is
+      begin
+         B := (Current => Step_One, Window => W, Element_Start => W);
+      end Start;
+
+      procedure Put_One
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Align_To_Byte (W);
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 6, Item);
+         B.Current := Step_Byte_1;
+      end Put_One;
+
+      procedure Put_Byte_1
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, Item);
+         B.Current := Step_Two;
+      end Put_Byte_1;
+
+      procedure Put_Two
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 3, Item);
+         B.Current := Step_Three;
+      end Put_Two;
+
+      procedure Put_Three
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Boolean) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 1, (if Item then 1 else 0));
+         B.Current := Step_Byte_2;
+      end Put_Three;
+
+      procedure Put_Byte_2
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Bytes (Target, W, Source (Item.First .. Item.Last));
+         B.Current := Step_Four;
+      end Put_Byte_2;
+
+      procedure Put_Four
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 14, Item);
+         B.Current := Step_Byte_3;
+      end Put_Four;
+
+      procedure Begin_Byte_3
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Sub    : out Kaitai.Writers.Writer;
+         Child  : out Foo_Type.Builder.T) is
+      begin
+         B.Current := Step_Byte_3_End;
+         Kaitai.Writers.Subwriter (Target, W, Kaitai.Types.To_Size (3), Sub);
+         B.Element_Start := Sub;
+         Foo_Type.Builder.Start (Child, Sub);
+      end Begin_Byte_3;
+
+      procedure End_Byte_3
+        (B : in out T; W : in out Kaitai.Writers.Writer; Sub : Kaitai.Writers.Writer; Child : Foo_Type.Builder.T)
+      is
+         pragma Warnings (Off, Child);
+      begin
+         Kaitai.Writers.Join (W, Sub);
+         B.Current := Step_Full_Byte;
+      end End_Byte_3;
+
+      procedure Put_Full_Byte
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 8, Item);
+         B.Current := Step_Byte_4;
+      end Put_Full_Byte;
+
+      procedure Put_Byte_4
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U8) is
+      begin
+         Kaitai.Writers.Write_U1 (Target, W, Item);
+         B.Current := Step_Five;
+      end Put_Byte_4;
+
+      procedure Put_Five
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 22, Item);
+         B.Current := Step_Bytes_Term;
+      end Put_Five;
+
+      procedure Put_Bytes_Term
+        (B      : in out T;
+         Target : in out Kaitai.Types.Bytes;
+         W      : in out Kaitai.Writers.Writer;
+         Source : Kaitai.Types.Bytes;
+         Item   : Kaitai.Types.Slice) is
+      begin
+         Kaitai.Writers.Write_Bytes (Target, W, Source (Item.First .. Item.Last));
+         B.Current := Step_Six;
+      end Put_Bytes_Term;
+
+      procedure Put_Six
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64) is
+      begin
+         Kaitai.Writers.Write_Bits_Int_Be (Target, W, 8, Item);
+         B.Current := Step_Done;
+      end Put_Six;
+
+   end Builder;
 
    procedure Write
      (This : T; Buffer : Kaitai.Types.Bytes; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer)

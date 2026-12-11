@@ -102,6 +102,9 @@ is
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+      --  There is no Builder: bytes or string `value` with a terminator of several bytes, or with `size-eos` and a
+      --  terminator or padding.
+
    private
 
       type T is record
@@ -184,6 +187,9 @@ is
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+      --  There is no Builder: bytes or string `value` with a terminator of several bytes, or with `size-eos` and a
+      --  terminator or padding.
+
    private
 
       type T is record
@@ -265,6 +271,9 @@ is
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+      --  There is no Builder: bytes or string `value` with a terminator of several bytes, or with `size-eos` and a
+      --  terminator or padding.
+
    private
 
       type T is record
@@ -345,6 +354,9 @@ is
       with
         Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
         Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+      --  There is no Builder: bytes or string `value` with a terminator of several bytes, or with `size-eos` and a
+      --  terminator or padding.
 
    private
 
@@ -436,6 +448,9 @@ is
    with
      Pre  => Valid (This) and then Belongs_To (This, Buffer) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
+
+   --  There is no Builder: field `str_pad` of a type that has no builder (bytes or string `value` with a terminator of
+   --  several bytes, or with `size-eos` and a terminator or padding).
 
 private
 

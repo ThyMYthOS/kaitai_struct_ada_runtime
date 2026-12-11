@@ -200,6 +200,116 @@ is
      Pre  => Valid (This) and then Check (This) and then Kaitai.Writers.Is_Valid (W, Target),
      Post => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W);
 
+   --  Builds a `bits_enum` field by field: the values are given in the order of the description, and the contract of
+   --  each step says which one comes next. The bytes go to the writer that the caller passes, as for Write. A step
+   --  puts the field and moves on, also where the writer has failed (it keeps the first failure). The value is not
+   --  made in memory; to read it, parse the bytes that were written.
+   package Builder is
+
+      --  The field that the builder expects next. Step_Done: the value is complete
+      --
+      --  @enum Step_One The field `one` comes next
+      --  @enum Step_Two The field `two` comes next
+      --  @enum Step_Three The field `three` comes next
+      --  @enum Step_Done The value is complete
+      type Step is (Step_One, Step_Two, Step_Three, Step_Done);
+
+      --  The state of a builder of a `bits_enum`: which step comes next, and the values that later steps depend on
+      type T is private;
+
+      --  The step that the next operation must be
+      function Next_Step (B : T) return Step;
+
+      --  The writer that the builder was started with, as it was then: the window of the target that every step writes
+      --  to
+      function Window (B : T) return Kaitai.Writers.Writer;
+
+      --  Starts a value: the first step is Step_One
+      --
+      --  @param B The builder
+      --  @param W The writer that the steps write to; every step must be given a writer that covers the same bytes
+      procedure Start (B : out T; W : Kaitai.Writers.Writer)
+      with Inline, Post => Next_Step (B) = Step_One and then Kaitai.Writers."=" (Window (B), W);
+
+      --  Puts field `one` as the integer that is in the data. It need not be the number of a label of the enumeration.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Item The value of the field
+      procedure Put_One_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_One
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Item < 2**4
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Two
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Puts field `two` as the integer that is in the data. It need not be the number of a label of the enumeration.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Item The value of the field
+      procedure Put_Two_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_Two
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Item < 2**8
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Three
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+      --  Puts field `three` as the integer that is in the data. It need not be the number of a label of the
+      --  enumeration.
+      --
+      --  @param B The builder; it must be at this step and is at the next one afterwards
+      --  @param Target The bytes that W writes to
+      --  @param W Where the bytes go; it must be a valid writer on Target
+      --  @param Item The value of the field
+      procedure Put_Three_Value
+        (B : in out T; Target : in out Kaitai.Types.Bytes; W : in out Kaitai.Writers.Writer; Item : Kaitai.Types.U64)
+      with
+        Inline,
+        Pre  =>
+          Next_Step (B) = Step_Three
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Item < 2**1
+          and then Kaitai.Writers.Same_Window (Window (B), W),
+        Post =>
+          Next_Step (B) = Step_Done
+          and then Kaitai.Writers.Is_Valid (W, Target)
+          and then Kaitai.Writers.Same_Window (W'Old, W)
+          and then Kaitai.Writers."=" (Window (B), Window (B'Old));
+
+   private
+
+      type T is record
+         Current : Step := Step_One;
+         Window  : Kaitai.Writers.Writer;
+      end record;
+
+      function Next_Step (B : T) return Step
+      is (B.Current);
+
+      function Window (B : T) return Kaitai.Writers.Writer
+      is (B.Window);
+
+   end Builder;
+
 private
 
    type T is record

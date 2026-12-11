@@ -123,6 +123,8 @@ is
      Post               => Kaitai.Writers.Is_Valid (W, Target) and then Kaitai.Writers.Same_Window (W'Old, W),
      Subprogram_Variant => (Decreases => Depth, Decreases => 2);
 
+   --  There is no Builder: type in a cycle.
+
 private
 
    type T is record

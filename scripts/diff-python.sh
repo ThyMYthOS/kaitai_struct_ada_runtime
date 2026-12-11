@@ -190,7 +190,7 @@ KNOWN_DIFFERENCES=(
 KNOWN_SET_DIFFERENCES=(
    "root-eof-after-set@@reread@@x_io_value@@^line [0-9]+: r\\.root_eof = [01] / r\\.root_eof = [01]  \\[set [a-z_0-9]+ = -?[0-9]+\\]\$@@an instance of the root with _io.eof: the dump of the value that was set was taken over the input, the dump of what was written over the shorter output, which ends where the value ends (the same as root-eof-after-cut of --write)"
    "cut-unused-rest-set@@py-bytes@@x_cut_nested@@^offset [0-9]+: Ada [0-9a-f]{2}, Python 00  \\[set [a-z_0-9.]+ = -?[0-9]+\\]\$@@a type cut from bytes at a terminator that does not read all of the cut keeps the rest of the cut in Ada and writes zeros in the Python target, as with cut-unused-rest of --write; the field that was set is not in the cut"
-   "window-beyond-target@@write@@buffered_struct|x_build_nest|x_build_nestopt@@^Check holds and Write fails: WRITEFAIL CAPACITY_EXCEEDED\$@@a field with the size of a type of fixed length is only checked to be large enough for the type, so the size can be larger than the room that the harness gives the written bytes (twice the input and 16): Write fails for lack of room, which is its documented result"
+   "window-beyond-target@@write@@buffered_struct|x_build_nest|x_build_nestopt|x_set_nest_deep@@^Check holds and Write fails: WRITEFAIL CAPACITY_EXCEEDED\$@@a field with the size of a type of fixed length is only checked to be large enough for the type, so the size can be larger than the room that the harness gives the written bytes (twice the input and 16): Write fails for lack of room, which is its documented result"
 )
 
 KNOWN_WRITE_DIFFERENCES=(

@@ -3638,7 +3638,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       (if (needsAlign(cs)) s"\n and then (if ${KS}OK (S) then ${KS}Bits_Left (S) = 0)," else ",")
     specB += s"  Post => ${KS}Is_Valid (S, Buffer) and then ${KS}Advanced (S'Old, S) and then Valid (This) = ${KS}OK (S)" +
       (if (belongsOk) " and then Belongs_To (This, Buffer)" else "") +
-      (if (hasSetters(cs)) "\n and then (if Valid (This) then Check (This)" + w3Consumed(cs).map { n => opTypes += "Length"; s" and then ${KS}Pos (S) = ${KS}Pos (S'Old) + $n" }.getOrElse("") + ")" else "") + (if (parseLoops(cs)) "," else ";")
+      {
+        val consumed = w3Consumed(cs).map { n => opTypes += "Length"; s"${KS}Pos (S) = ${KS}Pos (S'Old) + $n" }
+        val terms = (if (hasSetters(cs)) List("Check (This)") else Nil) ++ consumed
+        if (terms.nonEmpty) "\n and then (if Valid (This) then " + terms.mkString(" and then ") + ")" else ""
+      } + (if (parseLoops(cs)) "," else ";")
     if (parseLoops(cs)) specB += s"  Subprogram_Variant => (Decreases => Depth, Decreases => ${rankOf(cs)});"
     specB += ""
     specB ++= o.pub
@@ -5052,14 +5056,16 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /**
     * The number of bytes that `Parse` of the type consumes, for a type that is cut from bytes of a plain size by another
     * type: its `Check` says that the cut is large enough, and `Parse` of the other type can show it only if the type says
-    * how much it reads.
+    * how much it reads. The types of its fields that are read from the same stream have to say it too, for the same
+    * reason, and so on down.
     */
-  private def w3Consumed(cs: ClassSpec): Option[Int] =
-    if (!config.readWrite) None
+  private def w3Consumed(cs: ClassSpec, depth: Int = 0): Option[Int] =
+    if (!config.readWrite || depth > 8) None
     else
       w3FixedSize(cs).filter { _ =>
-        allClasses.exists(_.seq.exists(a => a.cond.repeat == NoRepeat && (a.dataType match {
+        allClasses.exists(c => c.seq.exists(a => a.cond.repeat == NoRepeat && (a.dataType match {
           case ut: UserTypeFromBytes => ut.classSpec.exists(_ eq cs) && (ut.bytes match { case BytesLimitType(_, None, false, None, None) => true; case _ => false })
+          case ut: UserTypeInstream => ut.classSpec.exists(_ eq cs) && !(c eq cs) && w3Consumed(c, depth + 1).isDefined
           case _ => false
         })))
       }

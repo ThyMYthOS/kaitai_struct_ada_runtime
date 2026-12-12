@@ -1,6 +1,75 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-12)
+
+The write path is complete for what the compiler generates. With `--read-write`, `Write` writes every format that
+`Parse` reads, the numbers of a value can be changed and checked before they are written, and a value can be built
+from nothing, field by field, with the order, the lengths and the counts in contracts that GNATprove checks in the
+caller. The comparison with the Python target covers writing, changing and building. Without the option the
+generated code is the same as that of 0.6.0.
+
+### Results
+
+- The compiler generates parsers for 302 of the 334 formats of the Kaitai Struct test suite, as 0.6.0 does, and all
+  302 are proven free of run-time errors. With `--read-write` it generates the same 302 (0.6.0: 281), all proven: no
+  format of the suite is rejected only with the option any more.
+- Of the 192 formats of the format gallery it generates 73, and 71 with `--read-write` (68). `image/gif` has checks
+  that are not proven and `image/webp` and `image/wmf` a flow warning, as in 0.6.0; the other formats are proven.
+- Of the 320 tests of the suite 285 pass and none fails unexpectedly (`compiler/SUITE.md`). With parsing, writing and
+  comparing, 240 tests pass and 45 give a documented canonical form (0.6.0: 242 and 24, of 266); none fails.
+- On 82410 inputs of 410 formats the Ada parsers and the Python parsers give the same result or both fail, except
+  for 690 inputs with a documented difference (`compiler/DIFF.md`). New: 11652 inputs written and read back by both
+  parsers, 92081 combinations of a field and a value set, checked and written, and 5664 values built through the
+  builders, without an unexplained difference.
+- 568 of the 1223 types of the suite, the gallery and our own descriptions have setters, and 687 have a builder
+  (`compiler/SURVEY.md`, with the reasons for the others).
+- The library and the parsers under `examples/` are proven (3454 and 10706 checks), and so are all 127 descriptions
+  of our own that are compared with Python (0.6.0: 75), 125 of them also with `--read-write`.
+- All tests but those of `Kaitai.Files` run on the simulated STM32F4 as well (19481 checks on the host, 19441 on the
+  target with each run-time library).
+
+### Changes that break
+
+None for callers of code generated without `--read-write`: the code that the compiler of 0.6.0 generated for the
+formats of the test suite and of the gallery is the same, byte for byte (616 and 150 files compared). The library
+only gains operations (`Kaitai.Writers.Seek_Zeroed`, `Write_Bytes_Term_Multi`, the ghost functions `Window_First` and
+`Window_Last`, `Kaitai.Streams.Span`); the postcondition of the ghost function `Kaitai.Writers.Same_Window` says more
+than before.
+
+With `--read-write` every format that 0.6.0 generates is generated, and no subprogram or type of a specification of
+0.6.0 is gone or has another profile (574 files of the suite and 140 of the gallery compared; 509 and 140 differ,
+by what is new). Three things behave differently, all described under "Changed" and "Fixed" below:
+
+- `Write` writes the parse instances that lie in the stream of their type, so its output can be longer than that of
+  0.6.0, and it fails if such an instance of the input does not parse, where 0.6.0 wrote the value without it.
+- `Write` of a type that has setters requires `Check (This)`. `Parse` ensures it, so a caller that parses and writes
+  is proven as before.
+- `Write` of a field with `terminator` and `consume: false` writes the terminator, and a value cut from bytes that
+  does not read all of the cut is written with the rest of the cut.
+
+### Changes to the proof
+
+- As for 0.6.0, the results were proven with the answers of the provers from earlier runs (the cache of GNATprove);
+  the weekly workflow proves the library and the examples without them.
+- A caller of a builder is proven only if it follows the order, the lengths and the counts of the description. One
+  misuse is accepted and documented: two builders of parents that are started with the very same writer before a byte
+  is written (`docs/codegen.md`, Building a value).
+
+### Known limits
+
+The limits of 0.6.0 hold, with these changes:
+
+- `Write` fails if a parse instance of the input does not parse, as the Python target does.
+- Parse instances with another `io` than the stream of their type, and those of types that contain themselves, are
+  not written (6 formats); four formats are rejected only with `--read-write` (`compiler/SURVEY.md`).
+- There are setters for numbers, enumerations, bit fields, Booleans and nested values as a whole, not for bytes,
+  strings or the elements of a repetition, and not in a type with parse instances or a `switch-on` field. A value
+  cannot grow or shrink.
+- There is no builder for a type with parse instances, `process`, `repeat-until`, or repeated strings or bytes; such
+  a type says why in a comment. A builder writes bytes; it does not make a value in memory.
+- The builders add lines and proof time to every type that can have one (for five formats 56 % more lines and 21 %
+  more proof time than `--read-write` without them) and no code to a program that does not call them, if it is
+  linked with `--gc-sections`.
 
 ### Added
 

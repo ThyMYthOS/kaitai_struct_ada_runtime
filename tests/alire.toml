@@ -1,6 +1,6 @@
 name = "kaitai_struct_tests"
 description = "Tests of the Kaitai Struct runtime library"
-version = "0.7.0"
+version = "0.8.0-dev"
 
 licenses = "MIT"
 maintainers = ["Manuel Stahl <thymythos@googlemail.com>"]

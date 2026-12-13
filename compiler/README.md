@@ -115,7 +115,9 @@ path of the attribute:
 It does not generate an approximation. `compiler/SURVEY.md` lists what
 happens to each of the 334 formats of the Kaitai Struct test suite, and
 `docs/codegen.md` describes the generated code for everything in the column
-"Generated".
+"Generated". `compiler/GALLERY.md` does the same for the 192 formats of
+`kaitai-io/kaitai_struct_formats`, with all the reasons for each rejected one
+and the order in which the constructs free the most formats.
 
 ### Fields
 
@@ -185,7 +187,8 @@ parsed values of the test inputs through the builders of their types, and compar
 the dumps that Ada and Python give of them.
 
 `compiler/SURVEY.md` lists what happens to the formats of the Kaitai
-Struct test suite.
+Struct test suite, and `compiler/GALLERY.md` what the formats of
+`kaitai-io/kaitai_struct_formats` need.
 
 `scripts/survey.sh --formats DIR` takes the descriptions of `DIR` instead of the
 formats of the test suite, for example

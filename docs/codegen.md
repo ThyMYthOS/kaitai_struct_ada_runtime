@@ -943,7 +943,25 @@ with
 ```
 
 Asking twice parses twice. The caller keeps the result if it needs it again.
-`io: _root._io` is a stream over the whole buffer, `Open (Buffer)`.
+
+`io: _root._io` is a stream over the whole buffer, `Open (Buffer)`, in the top-level type and in every type under
+it (the entries of a table that say where in the file their data is: `game/quake_pak`, `archive/android_dto`,
+`filesystem/gpt_partition_table`). `_root._io.size` is `Buffer'Length` in the same way. Both are what the other
+targets give where the top-level value was parsed from a stream over the whole buffer, which is what the generated
+code assumes of `_root._io` everywhere. Two uses are rejected, because the buffer of the type is not the input there
+and the other targets read something else (measured with `scripts/diff-python.sh` before the check existed: the
+bytes of the wrong buffer, without an error):
+
+- a type that is read from the processed bytes of a field (`process` with a `type`), or a type under it: its `Buffer`
+  is the storage of the processed bytes (`compiler/rejected/root_io_processed.ksy`);
+- a type of an imported description: `_root` is the top-level value of that description, which is the field of the
+  importing type, and `_root._io` is the stream that the field is read from, a part of the input
+  (`compiler/rejected/root_io_imported.ksy`). The imported description is generated on its own as before; the
+  description that imports it is rejected.
+
+With `--read-write`, an instance with `io: _root._io` is not written, in the top-level type as in the types under
+it: `Write` gives the fields of the `seq`, and the bytes that only such an instance reads are not in the output (see
+"Writing", "Not written").
 
 A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
 checked there, and `read_bytes (0)` and a type that reads nothing succeed). The procedure of an instance that can read
@@ -2254,12 +2272,13 @@ parent, so a type that uses `_parent` is rejected on such a field.
 
 A stream from outside is used by its `size`: `arg.size` of a parameter of type
 `io`, `first._io.size` (the size that the field `first` was cut with, or the size of
-the stream of the caller if it is not cut) and `_root._io.size`. An argument
+the stream of the caller if it is not cut) and `_root._io.size` (the length of the buffer, in every type of the
+description: see "`io: _root._io`" under the parse instances for where it is rejected). An argument
 that chooses between streams is chosen from by the caller
 (`(c ? first._io : _root._io).size` is `c ? first._io.size : _root._io.size`), and
 an element of a list that is given as an argument is read at compile time
 (`[first._io, _root._io][0]`). `.pos` and `.eof` of such a stream, and the stream
-as a whole (`io:` of a parse instance), are rejected: the stream of the parent
+as a whole (`io:` of a parse instance) other than `_root._io`, are rejected: the stream of the parent
 is at another position when the child is read.
 
 The value is taken when the parser of the parent calls. A reference to a
@@ -2390,7 +2409,7 @@ Where the rules above are silent, the compiler does the following.
   precondition adds `Belongs_To (This, Buffer)`. A value instance of an
   enumeration has `X_Value` and `X`.
 - A parse instance without `io` reads from `This.Io`; with `io: _root._io`
-  from `Open (Buffer)`. `pos` is required. An instance with `if` has `Has_X`.
+  from `Open (Buffer)`, in a nested type too. `pos` is required. An instance with `if` has `Has_X`.
   The result is an `out` parameter of the type of the value; the postcondition
   says `Within (Result, Buffer)` for a slice. A parse instance that an
   expression of the `seq` needs is read once by `Parse` and kept, and `T` has no

@@ -146,7 +146,7 @@ bcd_user_type_be, bcd_user_type_le, bits_byte_aligned, bits_byte_aligned_eof_be,
 | 5 | value instance that is an array, other than a repeated field under another name | expr_calc_array_ops, params_pass_array_int, params_pass_array_str, params_pass_array_struct, type_ternary_2nd_falsy |
 | 3 | `_io` of a value from outside other than `.size` | process_repeat_usertype_dynarg_custom, process_repeat_usertype_dynarg_rotate, process_repeat_usertype_dynarg_xor |
 | 3 | a value of `_parent` or `_root` that is not an integer, a boolean or an enumeration | index_to_param_eos, index_to_param_expr, index_to_param_until |
-| 2 | `_root` used as a value | nav_parent2, nav_parent3 |
+| 2 | parse instance whose type depends on a value | nav_parent2, nav_parent3 |
 | 2 | subscript of a repeated member that is not a numbered element the description uses | imports_params_def_array_usertype_imported, params_pass_array_usertype |
 | 1 | `.value` of a choice between a field and a field with `process`: the value of the second exists only when it is asked for | type_ternary |
 | 1 | `_io.pos` in an expression of a parse instance | instance_in_sized |

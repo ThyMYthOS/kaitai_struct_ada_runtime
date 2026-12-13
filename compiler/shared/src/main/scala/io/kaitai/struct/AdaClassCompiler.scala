@@ -526,6 +526,47 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       }
     }
 
+  /** The expression names the stream of the top-level value, `_root._io` */
+  private def mentionsRootIo(e: Ast.expr): Boolean = isRootIoExpr(e) || exprKids(e).exists(mentionsRootIo)
+
+  /** The type has `_root._io` in an expression or as the `io` of a parse instance */
+  private def usesRootIo(c: ClassSpec): Boolean =
+    outsideExprs(c).exists(mentionsRootIo) ||
+      c.instances.values.exists { case p: ParseInstanceSpec => p.io.exists(mentionsRootIo); case _ => false }
+
+  /**
+    * `_root._io` is generated as the stream over the whole of `Buffer`. That is the stream of the top-level value only
+    * where the type is read from the buffer of that value: not in a type that is read from the processed bytes of a
+    * field, whose buffer is the storage of the processed bytes, and not in a type of another description, whose
+    * top-level value is the field that has the type and whose stream is the one of that field.
+    */
+  private def checkRootIo(): Unit = {
+    val file = classFile(topClass)
+    def ofType(dt: DataType): List[ClassSpec] = dt match {
+      case ut: UserType => ut.classSpec.toList
+      case st: SwitchType => st.cases.values.toList.flatMap(ofType)
+      case _ => Nil
+    }
+    def withRootIo(from: ClassSpec): Option[ClassSpec] =
+      (from :: allClasses.filter(c => reaches(from, c))).find(c => !c.meta.isOpaque && classFile(c) == classFile(from) && usesRootIo(c))
+    allClasses.filter(c => classFile(c) == file && !c.meta.isOpaque).foreach { c =>
+      attrsOf(c).foreach { a =>
+        guard(a.path) {
+          ofType(a.dataType).foreach { u =>
+            if (classFile(u) != file)
+              withRootIo(u).foreach { x =>
+                unsupported(s"`_root._io` in the type `${x.nameAsStr}` of the imported description `${classFile(u)}`: the top-level value of that description is this field, and its stream is the one that the field is read from, not the whole input")
+              }
+            else if (processesOf(a.dataType).nonEmpty)
+              withRootIo(u).foreach { x =>
+                unsupported(s"`_root._io` in the type `${x.nameAsStr}`, which is read from the processed bytes of this field: the buffer of the type is not the input")
+              }
+          }
+        }
+      }
+    }
+  }
+
   private def reaches(from: ClassSpec, target: ClassSpec): Boolean = {
     val seen = ListBuffer[ClassSpec]()
     def go(c: ClassSpec): Boolean =
@@ -1717,6 +1758,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       typed match {
         // `_parent.x.to_s`: a method of the value of the chain, which is not a member of it
         case None => e match {
+          // `_root._io` is the stream over the whole buffer in every type: nothing of it comes from outside
+          case _ if isRootIoChain(e) => ()
           case Ast.expr.Attribute(v, Ast.identifier(m)) if isChain(v) && !isRootIoChain(v) && outTypeOf(cs, v).isDefined && ValueMethods.contains(m) => walk(v)
           case _ => walkOther(e, typed)
         }
@@ -3354,6 +3397,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     checkBitStart()
     checkBitOrder()
     checkForeign()
+    checkRootIo()
     refsOf(topClass)
     val (spec, body) = genClass(topClass)
     val srcName = topClass.fileName.map(f => new java.io.File(f).getName).getOrElse(topClass.name.head + ".ksy")

@@ -7,6 +7,9 @@ formats (121 with `--read-write`) that the backend rejects need which construct,
 most formats, and how much the generated parsers that exist agree with the Python target. Numbers come from runs that
 are kept (the directory of the run is named in each section); what is an estimate says so.
 
+The first step of "What to do first" is done since: `SURVEY.md`, "After 0.7.0: `_root._io` in a nested type". The
+numbers below are those before it.
+
 | | plain | `--read-write` |
 |---|---|---|
 | generated | 73 | 71 |

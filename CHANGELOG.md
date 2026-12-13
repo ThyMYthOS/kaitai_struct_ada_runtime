@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- `io: _root._io` on a parse instance of a nested type, and `_root._io.size` in a nested type: the stream over the
+  whole buffer, as in the top-level type. Eight more formats of the gallery are generated (81 of 192, 79 with
+  `--read-write`): `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`,
+  `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` and
+  `serialization/microsoft_cfb`. With `--read-write` the bytes of such an instance of a nested type are not written
+  (`docs/codegen.md`, "Writing").
+- `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
+
+### Changes that break
+
+- A description that imports a description with `_root._io` in it is rejected. It was generated before where the use
+  was in the top-level type of the imported description, and read from the whole input instead of the stream of the
+  field, without an error.
+
 ### Fixed
 
 - A repeated parse instance `x` beside a field `x_count`, which is the count of the instance, gave code that did not

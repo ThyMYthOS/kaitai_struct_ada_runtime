@@ -8487,7 +8487,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       val posT = T(p.pos.get, rc, "Pos")
       // a position beyond the end is not an error in the other targets, only a read there is: the stream goes to the end
       val seek = guarded(posT.guards, List(s"${KS}Seek (S, ${KT}Length'Min (${sizeCode(posT)}, ${KS}Size (S)));"), rc, init = false)
-      val loopI = loop.map(_.replace(s"This.${bs}_Count", "Count"))
+      // the whole name only: a field `x_count` beside the instance `x` is `This.X_Count_Field`
+      val loopI = loop.map(_.replaceAll(java.util.regex.Pattern.quote(s"This.${bs}_Count") + "\\b", "Count"))
       val bodyStmts = seek ++ List("Start := S;") ++ loopI ++ List(
         s"Position := (Io => Start, Left => (if ${KS}OK (S) then Count else 0)${if (usesIndex) ", Index => 0" else ""});",
         s"Outcome := ${KS}Status (S);")

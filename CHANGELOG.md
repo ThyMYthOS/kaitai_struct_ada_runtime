@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- A repeated parse instance `x` beside a field `x_count`, which is the count of the instance, gave code that did not
+  compile (`"Count_Field" is undefined`).
+
 ## 0.7.0 (2026-12-12)
 
 The write path is complete for what the compiler generates. With `--read-write`, `Write` writes every format that

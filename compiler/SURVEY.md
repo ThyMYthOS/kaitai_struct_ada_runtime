@@ -173,6 +173,20 @@ The eight formats are the ones that the inventory names for the step: `archive/a
 
 Two uses of `_root._io` are rejected with the step, because the buffer of the type is not the input there: in a type that is read from processed bytes, and in a description that is imported (`compiler/rejected/root_io_processed.ksy`, `root_io_imported.ksy`). The second was generated before for the top-level type of the imported description and read from the whole input (85 of 201 inputs of a description of four fields gave other bytes than Python); `image/jpeg` and `image/png`, which import `image/exif`, are rejected for it now where they had other reasons before. `GALLERY.md` is the inventory before the step and is not changed.
 
+### After 0.7.0: no `Write` that leaves an instance out (2026-12-16)
+
+`Write` did not write a parse instance with an `io` other than the stream of its type, or one whose type contains itself or is part of a cycle of types, and said so only in the documentation. The comparison with the Python target over the gallery showed what that means for a real format: `network/hccap`, `game/quake_pak` and `archive/mozilla_mar` were written with zeros where the data that the instances read is (`GALLERY.md`, and the step above). The compiler rejects a description with such an instance with `--read-write` now, after everything else, so that a description that is rejected without the option keeps its message. Measured by generating every description with `--read-write` before and after:
+
+| with `--read-write` | before | after | rejected for it |
+|---|---|---|---|
+| suite (334) | 302 | **300** | `cast_to_top` (cycle), `instance_io_user` (`io`) |
+| `compiler/diff-formats` (130) | 128 | **120** | `x_cycle_inst`, `x_cycle_inst_a`, `x_cycle_inst_b` (cycle), `x_inst_beyond`, `x_instances`, `x_io_window`, `x_root_io_imported`, `x_root_io_nested` (`io`) |
+| gallery (192) | 79 | **69** | `filesystem/lvm2` (cycle), `network/hccap`, `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`, `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak`, `serialization/microsoft_cfb` (`io`) |
+
+The generated files of all other descriptions are the same, byte for byte, and without the option nothing changes (302, 130 and 81 generated). Whether the bytes of an instance are lost depends on the input: an instance that reads the window of a field whose type reads all of the window loses nothing, and the round trips of the test descriptions above did compare equal. The compiler cannot see that from the description, so it rejects all of them. The step that writes these instances is planned (issue #31); it gives the formats back.
+
+Checked on the final tree: `scripts/check-rejected.sh` 111 of 111 (two new cases, `write_instance_io` and `write_instance_cycle`), the round trip of the suite passed 238, canonical 45, failed 0, not generated 34 (240, 45, 0 and 32 before), and `scripts/diff-python.sh --write --set --build` skips the rejected descriptions.
+
 ## With `--read-write`
 
 `scripts/survey.sh --read-write --prove` gives the compiler the

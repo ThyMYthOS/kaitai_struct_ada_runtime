@@ -232,6 +232,10 @@ of the test makes `Parse` fail, so there is no value to write. 34 of them are
 among the 240 that passed, because the failure is what the test expects; the
 other 206 printed `round trip: same` (and 45 printed `round trip: canonical`). The table and these numbers are those of the
 run of 2026-12-11 (acceptance of M11, `scripts/run-kaitai-suite.sh --round-trip`, tree 0279352). The steps below have the runs of their days.
+Since 2026-12-16 a description with a parse instance that `Write` does not write is rejected with `--read-write`
+(`SURVEY.md`, "After 0.7.0: no `Write` that leaves an instance out"): `cast_to_top` and `instance_io_user` are not
+generated in this run any more, and it gives passed 238, canonical 45, failed 0, known difference 1, not generated 34,
+not translated 2.
 The build log of this run is not free of warnings, unlike
 that of the plain run: all 286 test programs have `-gnatwu` or `-gnatwk`
 warnings about helper declarations that the program does not use (`S`,

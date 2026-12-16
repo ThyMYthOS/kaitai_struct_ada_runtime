@@ -959,9 +959,9 @@ bytes of the wrong buffer, without an error):
   (`compiler/rejected/root_io_imported.ksy`). The imported description is generated on its own as before; the
   description that imports it is rejected.
 
-With `--read-write`, an instance with `io: _root._io` is not written, in the top-level type as in the types under
-it: `Write` gives the fields of the `seq`, and the bytes that only such an instance reads are not in the output (see
-"Writing", "Not written").
+With `--read-write`, a description with an instance that has an `io` is rejected, in the top-level type as in the
+types under it: `Write` does not write such an instance, and the bytes that only the instance reads would be missing
+in the output (see "Writing", "Not written").
 
 A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
 checked there, and `read_bytes (0)` and a type that reads nothing succeed). The procedure of an instance that can read
@@ -2625,9 +2625,8 @@ no field reads (a description that skips bits) are written as zero, bytes
 that follow a terminator in a field with a size are written as the
 terminator byte, padding is written with the padding byte whatever was there,
 a terminator that `eos-error: false` allows to be missing is written if the
-writer has room for it, and a parse instance that is not written (see
-"Parse instances" below) is not in the output (a description whose `seq` needs
-one is rejected with `--read-write`). An
+writer has room for it. A description with a parse instance that `Write` cannot
+write (see "Parse instances" below) is rejected with `--read-write`. An
 element of a repetition is parsed again to be written; if the buffer is no
 longer what was parsed, the writer fails with `Validation_Expr`.
 
@@ -2835,15 +2834,18 @@ An instance whose size or position is not what the output gives (a position beyo
 reads as nothing, for an instance that reads nothing) writes nothing, and a repetition without elements does not move
 the writer.
 
-*Not written*, and rejected where the `seq` needs them: an `io` other than the stream of the type, a position that
+*Not written*, and so rejected with `--read-write`: an `io` other than the stream of the type, a position that
 depends on `_io.size` in a type that keeps no stream, a type that contains itself or is part of a cycle of types, an
 instance of the type that has it (through the types of fields and of instances; a parameter of the type that has the
 instance is no way, since no `Write` of the instance writes it: `enum_to_i_class_border_1`), one with `process`, a type that depends on a value, a type
 that is cut from bytes at a terminator or padding, and a type that is used in the stream of a type of a cycle, or as the
 rest of a stream (`size-eos`), where the writer cannot know where the stream starts and ends when the instances are
 written (types of a cycle are written in several parts, and the extent of a `size-eos` field is not known to the
-writer). The other parse instances are not in the output, as before; the round trip compares what they hold only where
-they are written.
+writer). A description with such an instance has no `Write`: the compiler rejects it with `--read-write` and names
+the instance. Before, such an instance was left out of the output, and the bytes that only the instance reads were
+zeros there or missing at the end, without a message (measured on the gallery: `network/hccap`, `game/quake_pak` and
+`archive/mozilla_mar` were written without the data that their instances read). Without the option the description
+is generated as before, with `Parse` and the procedure of the instance.
 
 *Names.* The instances are not called by name in `Write_Instances` except the cursor of a repetition, and that name is
 qualified by the package where a variable of the operation has the same name (`Pkg.W (This, ...)`); the reads of the

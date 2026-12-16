@@ -255,6 +255,10 @@ built; a field without a setter is not set (`compiler/SURVEY.md`, Open limits of
 fields of the top-level type, four of each nested type and sixteen of a description; a parse instance that `Write` does not
 write (`instances-not-written`, 6 formats) is left out of the comparison of the dumps (783 lines in the run).
 
+Since 2026-12-16 a description with a parse instance that `Write` does not write is rejected with `--read-write`
+(`compiler/SURVEY.md`, "After 0.7.0: no `Write` that leaves an instance out"), so `--write`, `--set` and `--build` skip
+it and the entry `instances-not-written` has no inputs any more; the numbers above are those of the runs before.
+
 ## Planted differences
 
 To see that the comparison finds what it should, a generated Ada parser was

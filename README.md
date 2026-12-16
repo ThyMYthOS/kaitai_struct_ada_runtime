@@ -19,8 +19,9 @@ the construct; [compiler/SURVEY.md](compiler/SURVEY.md) has the list. Of the
 difference, two cannot be translated, and 32 are for formats that are
 rejected ([compiler/SUITE.md](compiler/SUITE.md)). With the option
 `--read-write` the compiler also generates `Write`, which writes a parsed
-value again, for all 302 of them (240 tests write their input back, 45 write
-something that parses to the same value, none fails), setters for the number fields (integers,
+value again, for 300 of them (238 tests write their input back, 45 write
+something that parses to the same value, none fails; a format with an instance that `Write` would
+leave out is rejected with the option), setters for the number fields (integers,
 enumerations, Booleans, bit fields) with a function `Check` that `Write` requires.
 There are no operations yet that change bytes, strings or elements. A nested package
 `Builder` of a type makes the bytes of a value from nothing, field by field, with

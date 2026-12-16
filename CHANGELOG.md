@@ -5,15 +5,21 @@
 ### Added
 
 - `io: _root._io` on a parse instance of a nested type, and `_root._io.size` in a nested type: the stream over the
-  whole buffer, as in the top-level type. Eight more formats of the gallery are generated (81 of 192, 79 with
-  `--read-write`): `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`,
-  `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` and
-  `serialization/microsoft_cfb`. With `--read-write` the bytes of such an instance of a nested type are not written
-  (`docs/codegen.md`, "Writing").
+  whole buffer, as in the top-level type. Eight more formats of the gallery are generated (81 of 192):
+  `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`, `filesystem/gpt_partition_table`,
+  `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` and `serialization/microsoft_cfb`. With `--read-write` they are rejected, as every description with an instance that
+  has an `io` (see "Changes that break").
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
 
 ### Changes that break
 
+- With `--read-write`, a description with a parse instance that `Write` does not write is rejected, with a message that
+  names the instance: one with an `io` other than the stream of its type, or whose type contains itself or is part of a
+  cycle of types. `Write` left such an instance out before, and the bytes that only the instance reads were zeros in
+  the output or missing at its end, without a message (`network/hccap` was written without its EAPOL frame). Twenty
+  descriptions are rejected for it: `cast_to_top` and `instance_io_user` of the suite (300 of 334 are generated with
+  the option, 302 without), ten formats of the gallery (69 of 192 with the option, 81 without) and eight of our own.
+  Without the option they are generated as before.
 - A description that imports a description with `_root._io` in it is rejected. It was generated before where the use
   was in the top-level type of the imported description, and read from the whole input instead of the stream of the
   field, without an error.

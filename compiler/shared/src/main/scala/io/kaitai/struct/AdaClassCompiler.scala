@@ -50,11 +50,34 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   private def plain(raw: String): String = plainIn(provider.nowClass, raw)
 
-  private def plainIn(cs: ClassSpec, raw: String): String = {
+  private def plainIn(cs: ClassSpec, raw: String): String =
+    if (takesOtherName(cs, raw)) otherNames(cs).getOrElse(raw, base(raw) + "_Field") else base(raw)
+
+  /** The name of the description cannot be the Ada name as it is: it is reserved, derived, or not one identifier of its own */
+  private def takesOtherName(cs: ClassSpec, raw: String): Boolean = {
     val b = base(raw)
-    if (isReserved(b) || raw.endsWith("_") || raw.contains("__") || derivedNames(cs).contains(b.toLowerCase) || b.toLowerCase.startsWith("eval_")) b + "_Field"
-    else b
+    isReserved(b) || raw.endsWith("_") || raw.contains("__") || derivedNames(cs).contains(b.toLowerCase) || b.toLowerCase.startsWith("eval_")
   }
+
+  private val otherNamesMemo = mutable.Map[String, Map[String, String]]()
+
+  /**
+    * The Ada names of the members of the type that cannot have their own: `X_Field`, or `X_Field_2` and so on where
+    * that is the name of another member (a field `x_raw_field` beside `x_raw`, which gives way to the bytes of `x`) or a
+    * derived name. The members are gone over in the order of the description, so the names do not depend on the use.
+    */
+  private def otherNames(cs: ClassSpec): Map[String, String] = otherNamesMemo.getOrElseUpdate(cs.nameAsStr, {
+    val raws = (cs.params.map(p => idRaw(p.id)) ++ cs.seq.map(a => idRaw(a.id)) ++ cs.instances.keys.map(idRaw)).distinct
+    val (other, own) = raws.partition(takesOtherName(cs, _))
+    val taken = mutable.Set[String]() ++ own.map(base(_).toLowerCase)
+    other.map { raw =>
+      val b = base(raw)
+      def free(c: String): Boolean = !taken.contains(c.toLowerCase) && !derivedNames(cs).contains(c.toLowerCase) && !isReserved(c)
+      val name = (Iterator(s"${b}_Field") ++ Iterator.from(2).map(i => s"${b}_Field_$i")).find(free).get
+      taken += name.toLowerCase
+      raw -> name
+    }.toMap
+  })
 
   private val derivedMemo = mutable.Map[String, Set[String]]()
 

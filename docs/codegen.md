@@ -51,6 +51,12 @@ the description gets the suffix `_Field`. A parameter `has_trailer` next to a
 field `trailer` with a condition becomes `Has_Trailer_Field`, and the function
 that tells whether the field exists stays `Has_Trailer`. The compiler collects
 the derived names of a type first and renames afterwards.
+Where `X_Field` is the name of another member or a derived name, the member is
+`X_Field_2`, or the next number that is free: beside a field `x` with `process`,
+whose bytes are `X_Raw`, a field `x_raw` is `X_Raw_Field`, and it is `X_Raw_Field_2`
+if the description has a field `x_raw_field` as well (`x_field_names`). The
+members are gone over in the order of the description, parameters first, then
+the `seq`, then the instances.
 
 ## Names of the library
 

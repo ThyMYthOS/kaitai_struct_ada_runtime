@@ -33,6 +33,9 @@
 
 - `Kaitai.Arithmetic.Bit_Shift_Right` is proven with GNATprove 16.2 too: one of its assertions was not proven at
   `--level=1` by the provers of that version (Z3 5.4.1, cvc5 1.4.2, Alt-Ergo 2.6.5), and has two steps before it now.
+- A member that is renamed to `X_Field`, because its name is one that the generated code derives (a field `x_raw`
+  beside a field `x` with `process`), beside a member `x_field` gave two declarations of the same name, which did not
+  compile. The renamed member is `X_Field_2` there.
 - A repeated parse instance `x` beside a field `x_count`, which is the count of the instance, gave code that did not
   compile (`"Count_Field" is undefined`).
 

@@ -68,6 +68,8 @@ is
       else
          pragma Assert (V = U64 (Value - S64'First) + 2**63);
          pragma Assert (C >= V);
+         pragma Assert (V >= 2**63 and then V - 2**63 = U64 (Value - S64'First));
+         pragma Assert (S64 (V - 2**63) = Value - S64'First);
          pragma Assert (Decoding.To_S64 (V) = Value);
          pragma Assert (Decoding.To_S64 (C) >= Value);
       end if;

@@ -149,7 +149,12 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid
+       and then This.N <= 15
+       and then This.M <= 15
+       and then This.Wide <= 4095
+       and then This.Pad <= 15
+       and then This.Huge <= 9223372036854775807);
 
    function N (This : T) return Kaitai.Types.U64
    is (This.N);

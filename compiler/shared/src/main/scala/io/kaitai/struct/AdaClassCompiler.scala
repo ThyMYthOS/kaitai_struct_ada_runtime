@@ -2411,6 +2411,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     val (stored, default) = storedType(dt, p.path)
     o.comps += s"$nm : $stored${default.map(d => s" := $d").getOrElse("")};"
+    stateBits(o, dt, nm)
     if (flagged.contains(k)) o.comps += s"${hasNm(bs)} : Boolean := False;"
     val after = List("Parse read it once, where an expression of the `seq` first needed it, and keeps it in This") ++
       (if (p.io.isDefined) List("It is read from the whole of Buffer (`io: _root._io`)") else Nil)
@@ -2902,6 +2903,14 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     */
   private def bitsElementType(bs: String, dt: DataType): String =
     if (narrowBits(dt).isDefined) s"${bs}_Element" else intAda(dt)
+
+  /**
+    * The value of a bit field is below 2**w, and `Valid` says so of each component that holds one: a caller that has
+    * `Valid` then knows the guards of the value instances that use such a field (`Has_X`), wherever the value came
+    * from.
+    */
+  private def stateBits(o: Out, dt: DataType, nm: String): Unit =
+    narrowBits(dt).foreach { w => opTypes += "U64"; o.valid += s"This.$nm <= ${(BigInt(1) << w) - 1}" }
 
   private def floatBits(w: IntWidth): String = if (w.width == 4) KT + "U32" else KT + "U64"
 
@@ -7315,6 +7324,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val k = idRaw(a.id)
     val there = (if (hasName.isEmpty) Nil else List(s"Requires that it is there ($hasName)")) ++ w3NoSetter(cs, a)
     o.comps += s"$nm : $stored${default.map(d => s" := $d").getOrElse("")};"
+    stateBits(o, dt, nm)
     val target = s"This.$nm"
     val windowed = windowFields(cs).contains(k) && windowField(cs, a, checkLate = true).isEmpty
     if (windowed) {

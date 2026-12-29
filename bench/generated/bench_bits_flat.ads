@@ -23,6 +23,8 @@ is
    --
    --  Nothing here allocates memory or raises an exception.
 
+   use type Kaitai.Types.U64;
+
    --  A parsed `bench_bits_flat`. A variable that Parse has not filled is not valid (see Valid). It has no pointers and
    --  can be copied and kept freely.
    type T is private;
@@ -80,7 +82,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid and then This.A <= 7 and then This.B <= 31 and then This.C <= 4095 and then This.D <= 4095);
 
    function A (This : T) return Kaitai.Types.U64
    is (This.A);

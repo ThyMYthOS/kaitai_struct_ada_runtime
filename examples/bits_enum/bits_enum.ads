@@ -320,7 +320,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid and then This.One <= 15 and then This.Two <= 255 and then This.Three <= 1);
 
    function Check (This : T) return Boolean
    is (Valid (This));

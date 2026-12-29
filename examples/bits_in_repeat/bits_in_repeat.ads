@@ -183,7 +183,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid);
+      is (This.Is_Valid and then This.Lo <= 15);
 
       function Check (This : T) return Boolean
       is (Valid (This));
@@ -531,7 +531,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid and then This.A <= 15);
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Streams.Is_Valid (This.Items_Io, Buffer));

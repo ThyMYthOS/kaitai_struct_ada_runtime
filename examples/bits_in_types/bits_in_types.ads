@@ -179,7 +179,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid);
+      is (This.Is_Valid and then This.Lo <= 15);
 
       function Check (This : T) return Boolean
       is (Valid (This));
@@ -445,7 +445,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Child_Type.Valid (This.C));
+   is (This.Is_Valid and then This.A <= 15 and then Child_Type.Valid (This.C));
 
    function Check (This : T) return Boolean
    is (Valid (This) and then Child_Type.Check (This.C));

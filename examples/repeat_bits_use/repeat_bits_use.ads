@@ -233,7 +233,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid and then This.Head <= 7);
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Streams.Is_Valid (This.Flags_Io, Buffer) and then Kaitai.Streams.Is_Valid (This.Nibbles_Io, Buffer));

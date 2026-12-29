@@ -959,7 +959,7 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Limits_Type.Valid (This.Lim));
+   is (This.Is_Valid and then This.Low <= 15 and then This.High <= 15 and then Limits_Type.Valid (This.Lim));
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Types.Within (This.Name, Buffer));

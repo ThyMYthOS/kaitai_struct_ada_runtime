@@ -222,7 +222,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid);
+      is (This.Is_Valid and then This.Mode <= 7);
 
       function Check (This : T) return Boolean
       is (Valid (This));
@@ -493,7 +493,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags));
+      is (This.Is_Valid and then Flags_Type_Type.Valid (This.Flags) and then This.Level <= 15);
 
       function Check (This : T) return Boolean
       is (Valid (This) and then Flags_Type_Type.Check (This.Flags));

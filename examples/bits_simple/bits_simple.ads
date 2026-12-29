@@ -137,7 +137,17 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid);
+   is (This.Is_Valid
+       and then This.Byte_1 <= 255
+       and then This.Byte_2 <= 255
+       and then This.Bits_B <= 7
+       and then This.Bits_C <= 15
+       and then This.Large_Bits_1 <= 1023
+       and then This.Spacer <= 7
+       and then This.Large_Bits_2 <= 2047
+       and then This.Byte_8_9_10 <= 16777215
+       and then This.Byte_11_To_14 <= 4294967295
+       and then This.Byte_15_To_19 <= 1099511627775);
 
    function Byte_1 (This : T) return Kaitai.Types.U64
    is (This.Byte_1);

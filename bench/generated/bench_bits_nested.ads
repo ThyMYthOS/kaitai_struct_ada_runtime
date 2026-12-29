@@ -23,6 +23,8 @@ is
    --
    --  Nothing here allocates memory or raises an exception.
 
+   use type Kaitai.Types.U64;
+
    --  The type `inner` of the description (`bench_bits_nested::inner`)
    package Inner_Type is
 
@@ -76,7 +78,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid);
+      is (This.Is_Valid and then This.X <= 15 and then This.Y <= 15 and then This.Z <= 255);
 
       function X (This : T) return Kaitai.Types.U64
       is (This.X);

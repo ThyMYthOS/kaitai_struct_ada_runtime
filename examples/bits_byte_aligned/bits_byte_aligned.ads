@@ -188,7 +188,7 @@ is
       end record;
 
       function Valid (This : T) return Boolean
-      is (This.Is_Valid);
+      is (This.Is_Valid and then This.Inner <= 524287);
 
       function Check (This : T) return Boolean
       is (Valid (This));
@@ -941,7 +941,14 @@ private
    end record;
 
    function Valid (This : T) return Boolean
-   is (This.Is_Valid and then Foo_Type.Valid (This.Byte_3));
+   is (This.Is_Valid
+       and then This.One <= 63
+       and then This.Two <= 7
+       and then This.Four <= 16383
+       and then Foo_Type.Valid (This.Byte_3)
+       and then This.Full_Byte <= 255
+       and then This.Five <= 4194303
+       and then This.Six <= 255);
 
    function Belongs_To (This : T; Buffer : Kaitai.Types.Bytes) return Boolean
    is (Kaitai.Types.Within (This.Byte_2, Buffer) and then Kaitai.Types.Within (This.Bytes_Term, Buffer));

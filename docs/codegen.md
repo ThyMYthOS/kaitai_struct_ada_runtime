@@ -279,6 +279,20 @@ uses a parameter above its bits has no value. (A range on the component,
 with a range check: 4 to 13 instructions more for each `Parse` of the benchmark
 parsers of bit fields with run-time checks on, on x86-64 and on a Cortex-M4,
 and none less without.)
+
+A caller of the generated package knows the bound through `Valid`: for each bit
+field of N bits (N below 64) that the record holds, `Valid (This)` includes
+`This.X <= 2**N - 1`. `Parse` establishes it, as do `Build` and the setters,
+whose preconditions ask for the range. With a valid value in hand a caller
+proves `Has_V (This)` of a value instance `v` that computes with the field, and
+that `X (This)` is in its range, for example to convert it to a narrower type.
+`Valid` is the place for it rather than a postcondition of `Parse`, because a
+subprogram that is handed the value has `Valid` as its precondition and nothing
+of the `Parse` that made it. It costs no instruction in `Parse`; `Valid` itself
+makes one comparison more for each such field where it is executed. The guard
+of a parameter of a bit type is not covered: the caller of `Parse` chooses the
+value.
+
 The element of a repetition of bit fields has the subtype described under
 "Bit fields" of Repetitions, and the guard is left as `Fits` there, since a
 test that a value of the subtype is below 2**N is always true. A bit field of

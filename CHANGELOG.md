@@ -20,6 +20,11 @@
   descriptions are rejected for it: `cast_to_top` and `instance_io_user` of the suite (300 of 334 are generated with
   the option, 302 without), ten formats of the gallery (69 of 192 with the option, 81 without) and eight of our own.
   Without the option they are generated as before.
+- The Alire crate names only `kaitai_struct.gpr` as its project file. Alire adds every project file a crate names to
+  the projects of a crate that depends on it, so `kaitai_struct_files.gpr` was built for every user, and it does not
+  compile on a run-time library without `Ada.Streams.Stream_IO` (the light and embedded ones of a microcontroller). A
+  project that uses `Kaitai.Files` now says `with "kaitai_struct_files.gpr";` itself; Alire has the file on the project
+  path.
 - A description that imports a description with `_root._io` in it is rejected. It was generated before where the use
   was in the top-level type of the imported description, and read from the whole input instead of the stream of the
   field, without an error.

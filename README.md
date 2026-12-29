@@ -121,7 +121,7 @@ type declares; a caller that does not use it writes `Parse (R, Buffer, S)`.
 | `Kaitai.Processing`, `Kaitai.Zlib` | `process`: xor, rotation, zlib decompression |
 | `Kaitai.Arenas` | hands out parts of an array of the caller |
 | `Kaitai.Writers` | the counterpart of the stream for writing |
-| `Kaitai.Files` | reads a file into a buffer; in `kaitai_struct_files.gpr`, since it needs a file system |
+| `Kaitai.Files` | reads a file into a buffer; in `kaitai_struct_files.gpr`, since it needs a file system. A project that uses it names that project file itself (`with "kaitai_struct_files.gpr";`): the Alire crate adds only `kaitai_struct.gpr` to a project that depends on it, so that it builds on a run-time library without files |
 
 All of it is in SPARK and proven, except the body of `Kaitai.Files`, which
 handles the exceptions of the Ada file packages and is tested instead.

@@ -18,4 +18,4 @@ licenses = "MIT"
 website = "https://github.com/ThyMYthOS/kaitai_struct_ada_runtime"
 tags = ["kaitai", "parser", "binary", "spark", "embedded"]
 
-project-files = ["kaitai_struct.gpr", "kaitai_struct_files.gpr"]
+project-files = ["kaitai_struct.gpr"]

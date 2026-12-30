@@ -4142,9 +4142,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     out += ""
     out ++= render(List(P(s"The label of $n that has the number Value")))
     out += s"function To_$n (Value : $intT) return $n"
-    if (entries.exists(_._1 < 0)) {
+    // a chain of `if` needs two labels; the `case` of one label has no choice but `others`
+    val chained = entries.size > 1 && entries.exists(_._1 < 0)
+    // a negative number is the unary minus of a literal, which needs the operators of S64
+    if (entries.exists(_._1 < 0)) opTypes += "S64"
+    if (chained) {
       // GNAT is very slow on a case with a negative choice over a 64-bit type
-      opTypes += "S64"
       val chain = entries.dropRight(1).zipWithIndex.map { case ((v, s), i) =>
         s"${if (i == 0) "if" else "elsif"} Value = $v then ${enumLit(e, s.name)}"
       }
@@ -4159,7 +4162,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     out += ""
     out ++= render(List(P(s"The number of a label of $n, as it is in the data")))
     out += s"function To_Integer (Value : $n) return $intT"
-    if (entries.exists(_._1 < 0)) {
+    if (chained) {
       val chain = entries.dropRight(1).zipWithIndex.map { case ((v, s), i) =>
         s"${if (i == 0) "if" else "elsif"} Value = ${enumLit(e, s.name)} then $v"
       }

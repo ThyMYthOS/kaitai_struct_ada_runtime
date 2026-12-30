@@ -42,6 +42,10 @@
 
 - `Kaitai.Arithmetic.Bit_Shift_Right` is proven with GNATprove 16.2 too: one of its assertions was not proven at
   `--level=1` by the provers of that version (Z3 5.4.1, cvc5 1.4.2, Alt-Ergo 2.6.5), and has two steps before it now.
+- An enumeration with one label whose number is negative gave functions `To_<Enum>` and `To_Integer` with an empty
+  chain of `if` expressions, which did not compile. They are the `case` expressions of an enumeration with one label.
+- A description whose only computation is `~` (or whose only negative number is that of an enumeration label) gave a
+  package without the `use type` clause for `Kaitai.Types.S64`, which did not compile.
 - A member that is renamed to `X_Field`, because its name is one that the generated code derives (a field `x_raw`
   beside a field `x` with `process`), beside a member `x_field` gave two declarations of the same name, which did not
   compile. The renamed member is `X_Field_2` there.

@@ -1028,7 +1028,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           else if (p.pos.isEmpty) Some("it is a parse instance without `pos`")
           else if (AdaTranslator.hasProcess(p.dataType)) Some("it is a parse instance with `process`")
           else if (p.valid.isDefined) Some("it is a parse instance with `valid`: the check reads the fields of the type that has it")
-          else if (p.io.isDefined) Some("it is a parse instance with `io`: the stream of another field or of the root is not the one that the operation of `Deferred` is given")
+          else if (ioOf(p).isDefined) Some("it is a parse instance with `io`: the stream of another field or of the root is not the one that the operation of `Deferred` is given")
           else if (!p.dataType.isInstanceOf[UserType] || p.dataType.isInstanceOf[SwitchType]) Some("it is a parse instance that is not of a user type, or whose type depends on a value")
           else if (cycleWorld.exists(c => outsideExprs(c).exists(x => mentionsMember(x, e.id, c eq e.from))))
             Some("it is a parse instance that an expression reads (or a member of it): `Parse` parses it once and keeps it")
@@ -1361,7 +1361,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
 
   private def hasIo(cs: ClassSpec): Boolean =
     cs.instances.values.exists {
-      case p: ParseInstanceSpec => p.io.isEmpty && !isKept(cs, p)
+      case p: ParseInstanceSpec => ioOf(p).isEmpty && !isKept(cs, p)
       case _ => false
     }
 
@@ -2223,7 +2223,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         case _: SwitchType => Some("its type depends on a value")
         case _: FloatType => Some("it is a float")
         case _ =>
-          p.io match {
+          ioOf(p) match {
             case None => None
             case Some(e) if isRootIoExpr(e) =>
               if (attrExprs(p).exists(mentionsIoPos)) Some("it has `io: _root._io` and `_io.pos` or `_io.eof` in an expression") else None
@@ -2315,7 +2315,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     rc.scope.decls += s"$l : ${KS}Stream;"
     if (flag) rc.scope.needsInit = true
     val rcl = rc.copy(s = l, path = p.path)
-    val init = if (p.io.isDefined) s"$l := ${KS}Open (Buffer);" else s"$l := S;"
+    val init = if (ioOf(p).isDefined) s"$l := ${KS}Open (Buffer);" else s"$l := S;"
     val posT = T(p.pos.get, rcl, "Pos")
     val seek = guarded(posT.guards, List(seekPos(l, posT, p, p.dataType, p.cond.repeat != NoRepeat)), rcl, init = false)
     val target = s"This.$nm"
@@ -2414,7 +2414,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     stateBits(o, dt, nm)
     if (flagged.contains(k)) o.comps += s"${hasNm(bs)} : Boolean := False;"
     val after = List("Parse read it once, where an expression of the `seq` first needed it, and keeps it in This") ++
-      (if (p.io.isDefined) List("It is read from the whole of Buffer (`io: _root._io`)") else Nil)
+      (if (ioOf(p).isDefined) List("It is read from the whole of Buffer (`io: _root._io`)") else Nil)
     val pre = "Valid (This)"
     dt match {
       case et: EnumType =>
@@ -4717,7 +4717,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     */
   def instanceNotWritten(cs: ClassSpec, p: ParseInstanceSpec): Option[String] = {
     val kept = isKept(cs, p)
-    if (p.io.isDefined) Some("it has an `io` other than the stream of its type")
+    if (ioOf(p).isDefined) Some("it has an `io` other than the stream of its type")
     else if (!capable(cs) || isLate(cs, p) || isConverted(cs, p)) Some("its type contains itself or is part of a cycle of types")
     else if (shareUnsafe.contains(cs.nameAsStr))
       Some("its type is used in the stream of a type that contains itself or is part of a cycle of types, or as the rest of a stream (`size-eos`), where the writer cannot write the instances after the fields of the stream")
@@ -8961,12 +8961,12 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     }
     val sc = new Scope
     val rc = RC("L", if (storesOrder(cs)) "This.Order" else "", sc, path)
-    val rootIo = p.io match {
+    val rootIo = ioOf(p) match {
       case None => false
       case Some(e) if isRootIoExpr(e) => true
       case Some(_) => false
     }
-    val win: Option[Window] = p.io.filterNot(isRootIoExpr).map { e =>
+    val win: Option[Window] = ioOf(p).filterNot(isRootIoExpr).map { e =>
       windowIo(cs, e, checkLate = true) match {
         case Left(msg) => throw new AdaUnsupported(msg)
         case Right(w) => w
@@ -9216,6 +9216,19 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** The window of the `io` of a parse instance, for the callers of the procedure of the instance */
   def instanceWindow(cs: ClassSpec, p: ParseInstanceSpec): Option[Window] =
     p.io.filterNot(isRootIoExpr).flatMap(e => windowIo(cs, e, checkLate = false).toOption)
+
+  /**
+    * The parse instances that name `_root._io` in the top-level type of their description: the stream of the type is
+    * that of the top-level value, so they are instances without `io` (read from the stream that `Parse` was given, and
+    * written by `Write` as any instance of the stream of the type)
+    */
+  private lazy val ownRootIo: Set[List[String]] =
+    allClasses.filter(c => rootOf(c) eq c).flatMap { c =>
+      c.instances.values.collect { case p: ParseInstanceSpec if p.io.exists(isRootIoExpr) => p.path }
+    }.toSet
+
+  /** The `io` of a parse instance, if it is another stream than that of its type */
+  private def ioOf(p: ParseInstanceSpec): Option[Ast.expr] = if (ownRootIo.contains(p.path)) None else p.io
 
   private def isRootIoExpr(e: Ast.expr): Boolean = e match {
     case Ast.expr.Attribute(Ast.expr.Name(Ast.identifier(Identifier.ROOT)), Ast.identifier(Identifier.IO)) => true

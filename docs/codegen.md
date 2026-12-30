@@ -969,11 +969,13 @@ with
 
 Asking twice parses twice. The caller keeps the result if it needs it again.
 
-`io: _root._io` is a stream over the whole buffer, `Open (Buffer)`, in the top-level type and in every type under
-it (the entries of a table that say where in the file their data is: `game/quake_pak`, `archive/android_dto`,
-`filesystem/gpt_partition_table`). `_root._io.size` is `Buffer'Length` in the same way. Both are what the other
-targets give where the top-level value was parsed from a stream over the whole buffer, which is what the generated
-code assumes of `_root._io` everywhere. Two uses are rejected, because the buffer of the type is not the input there
+`io: _root._io` on an instance of the top-level type is the stream of that type, so the instance is one without `io`:
+it reads from `This.Io`, the stream that `Parse` was given. In every type under the top-level type it is a stream
+over the whole buffer, `Open (Buffer)` (the entries of a table that say where in the file their data is:
+`game/quake_pak`, `archive/android_dto`, `filesystem/gpt_partition_table`), and `_root._io.size` is `Buffer'Length`
+in every type. That is what the other targets give where the top-level value was parsed from a stream over the whole
+buffer, which is what the generated code assumes of `_root._io` in the types under the top-level type. Two uses are
+rejected, because the buffer of the type is not the input there
 and the other targets read something else (measured with `scripts/diff-python.sh` before the check existed: the
 bytes of the wrong buffer, without an error):
 
@@ -984,8 +986,8 @@ bytes of the wrong buffer, without an error):
   (`compiler/rejected/root_io_imported.ksy`). The imported description is generated on its own as before; the
   description that imports it is rejected.
 
-With `--read-write`, a description with an instance that has an `io` is rejected, in the top-level type as in the
-types under it: `Write` does not write such an instance, and the bytes that only the instance reads would be missing
+With `--read-write`, a description with an instance that has an `io` in a type under the top-level type is rejected:
+`Write` does not write such an instance, and the bytes that only the instance reads would be missing
 in the output (see "Writing", "Not written").
 
 A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
@@ -2433,8 +2435,8 @@ Where the rules above are silent, the compiler does the following.
   string length, a comparison of bytes) takes `Buffer` after `This`, and its
   precondition adds `Belongs_To (This, Buffer)`. A value instance of an
   enumeration has `X_Value` and `X`.
-- A parse instance without `io` reads from `This.Io`; with `io: _root._io`
-  from `Open (Buffer)`, in a nested type too. `pos` is required. An instance with `if` has `Has_X`.
+- A parse instance without `io` reads from `This.Io`, and so does one with `io: _root._io` in the top-level type; with
+  `io: _root._io` in a nested type it reads from `Open (Buffer)`. `pos` is required. An instance with `if` has `Has_X`.
   The result is an `out` parameter of the type of the value; the postcondition
   says `Within (Result, Buffer)` for a slice. A parse instance that an
   expression of the `seq` needs is read once by `Parse` and kept, and `T` has no

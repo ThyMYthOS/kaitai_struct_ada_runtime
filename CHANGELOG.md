@@ -9,6 +9,9 @@
   `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`, `filesystem/gpt_partition_table`,
   `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` and `serialization/microsoft_cfb`. With `--read-write` they are rejected, as every description with an instance that
   has an `io` (see "Changes that break").
+- `Write` writes a parse instance of the top-level type that has `io: _root._io`: the stream of the top-level type is
+  the stream of the top-level value, so the instance is one without `io`. Three of our own descriptions are generated
+  with `--read-write` again (`x_instances`, `x_root_io_imported`, and `x_kept`, whose `seq` needs such an instance).
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
 - The CI proves the library and the parsers under `examples/` with GNATprove 16.2.0 as well as with the pinned
   16.1.0, on every push and in the weekly proof without cached answers. `scripts/use-gnatprove.sh` fetches a second
@@ -22,6 +25,11 @@
 
 ### Changes that break
 
+- A parse instance of the top-level type with `io: _root._io` reads from the stream that `Parse` was given
+  (`This.Io`), not from a stream over the whole of `Buffer`. The two are the same where `Parse` is given a stream over
+  the whole buffer; where it is given a part of it, the instance now reads from that part, as the other targets do. A
+  top-level type whose only parse instances are such ones gets the component `Io`, `Belongs_To`, and the precondition
+  `Belongs_To (This, Buffer)` on the procedures of the instances (`filesystem/gpt_partition_table` of the gallery).
 - With `--read-write`, a description with a parse instance that `Write` does not write is rejected, with a message that
   names the instance: one with an `io` other than the stream of its type, or whose type contains itself or is part of a
   cycle of types. `Write` left such an instance out before, and the bytes that only the instance reads were zeros in

@@ -14,6 +14,8 @@
   caller that has a valid value can now prove the guard `Has_X` of a value instance that computes with a bit field,
   and that what the accessor of the field returns is in its range; neither was provable outside the generated package
   before. The accessors and the record are as they were, and `Parse` has the same instructions.
+- `Kaitai.Arithmetic.Sign_Extend (Value, Bits)`: the lowest `Bits` bits of `Value` read as a two's complement, for a
+  signed quantity in a bit field, which the description language does not have. Its postcondition gives the range.
 
 ### Changes that break
 

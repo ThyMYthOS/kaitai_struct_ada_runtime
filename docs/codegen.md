@@ -293,6 +293,11 @@ makes one comparison more for each such field where it is executed. The guard
 of a parameter of a bit type is not covered: the caller of `Parse` chooses the
 value.
 
+The description language has no signed bit field. For a signed quantity in a
+`bN`, `Kaitai.Arithmetic.Sign_Extend (X (This), N)` gives the value of the bits
+as a two's complement, with the range -2**(N-1) .. 2**(N-1) - 1 in its
+postcondition.
+
 The element of a repetition of bit fields has the subtype described under
 "Bit fields" of Repetitions, and the guard is left as `Fits` there, since a
 test that a value of the subtype is below 2**N is always true. A bit field of

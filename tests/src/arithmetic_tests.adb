@@ -149,6 +149,13 @@ package body Arithmetic_Tests is
       Check (Bit_Shift_Right (-16, 4) = -1 and then Bit_Shift_Right (-17, 4) = -2, "rounds down for a negative value");
       Check (Bit_Shift_Right (S64'First, 63) = -1 and then Bit_Shift_Right (S64'Last, 63) = 0, "by the largest amount");
       Check (Shift_OK (0) and then Shift_OK (63) and then not Shift_OK (64) and then not Shift_OK (-1), "amounts");
+      Check (Sign_Extend (0, 1) = 0 and then Sign_Extend (1, 1) = -1, "one bit is 0 or -1");
+      Check (Sign_Extend (2047, 12) = 2047 and then Sign_Extend (2048, 12) = -2048, "around the sign of 12 bits");
+      Check (Sign_Extend (4095, 12) = -1 and then Sign_Extend (16#F_F801#, 12) = -2047, "bits above are not looked at");
+      Check (Sign_Extend (2**62 - 1, 63) = 2**62 - 1 and then Sign_Extend (2**62, 63) = -2**62, "63 bits");
+      Check (Sign_Extend (U64'Last, 63) = -1, "63 bits of all ones");
+      Check (Sign_Extend (U64'Last, 64) = -1 and then Sign_Extend (2**63, 64) = S64'First, "64 bits are all of it");
+      Check (Sign_Extend (U64 (S64'Last), 64) = S64'Last, "the largest value");
    end Test_Bits;
 
    procedure Run is

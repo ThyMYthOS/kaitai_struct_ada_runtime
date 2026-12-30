@@ -76,4 +76,25 @@ is
       return Decoding.To_S64 (C);
    end Bit_Shift_Right;
 
+   function Sign_Extend (Value : U64; Bits : Kaitai.Bits.Bit_Count) return S64 is
+   begin
+      if Bits = 64 then
+         return Decoding.To_S64 (Value);
+      end if;
+      declare
+         Half : constant U64 := Shift_Left (U64'(1), Bits - 1);
+         Low  : constant U64 := Value and (Half - 1);
+      begin
+         pragma Assert (Half in 1 .. 2**62);
+         pragma Assert (Low < Half);
+         if (Value and Half) = 0 then
+            pragma Assert (if Value < Half then Low = Value);
+            return S64 (Low);
+         else
+            pragma Assert (Value >= Half);
+            return S64 (Low) - S64 (Half);
+         end if;
+      end;
+   end Sign_Extend;
+
 end Kaitai.Arithmetic;

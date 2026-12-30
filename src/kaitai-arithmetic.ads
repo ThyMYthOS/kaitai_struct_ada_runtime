@@ -13,6 +13,7 @@
 --  Nothing here raises an exception, and a parser that respects the
 --  preconditions is proven not to overflow.
 
+with Kaitai.Bits;
 with Kaitai.Decoding; use Kaitai.Decoding;
 with Kaitai.Types;    use Kaitai.Types;
 
@@ -132,6 +133,21 @@ is
      Inline_Always,
      Pre  => Shift_OK (Amount),
      Post => (if Value >= 0 then Bit_Shift_Right'Result in 0 .. Value else Bit_Shift_Right'Result in Value .. -1);
+
+   --  The value of the Bits lowest bits of Value, read as a two's complement: the description language has no
+   --  signed bit field, so a caller that has one in a bN (or in some bits of a larger integer) gets its value here.
+   --  The bits of Value above the lowest Bits are not looked at.  The result is in -2**(Bits - 1) .. 2**(Bits - 1) - 1,
+   --  and it is Value itself where that is below 2**(Bits - 1).
+   --
+   --     Offset := Sign_Extend (Header.Offset_Bits (H), 12);  --  in -2048 .. 2047
+   function Sign_Extend (Value : U64; Bits : Kaitai.Bits.Bit_Count) return S64
+   with
+     Post =>
+       (if Bits < 64
+        then
+          Sign_Extend'Result >= -S64 (Shift_Left (U64'(1), Bits - 1))
+          and then Sign_Extend'Result < S64 (Shift_Left (U64'(1), Bits - 1))
+          and then (if Value < Shift_Left (U64'(1), Bits - 1) then Sign_Extend'Result = S64 (Value)));
 
 private
 

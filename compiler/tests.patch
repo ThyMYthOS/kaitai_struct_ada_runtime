@@ -20,3 +20,15 @@ diff -ru a/translator/src/main/scala/io/kaitai/struct/testtranslator/TestTransla
      case "construct" => new ConstructSG(testSpec, provider)
      case "cpp_stl_98" => new CppStlSG(testSpec, provider, CppRuntimeConfig().copyAsCpp98())
      case "cpp_stl_11" => new CppStlSG(testSpec, provider, CppRuntimeConfig().copyAsCpp11())
+diff -ru a/translator/build.sbt b/translator/build.sbt
+--- a/translator/build.sbt	2026-11-25 00:17:36.000000000 +0000
++++ b/translator/build.sbt	2026-11-25 00:17:36.000000000 +0000
+@@ -5,7 +5,7 @@
+ scalaVersion := "2.13.18"
+ 
+ libraryDependencies ++= Seq(
+-  "io.kaitai" %% "kaitai-struct-compiler" % "2.0.0-SNAPSHOT",
++  "io.kaitai" %% "kaitai-struct-compiler" % "2.0.0-alpha.1",
+   "com.github.scopt" %% "scopt" % "4.1.0"
+ )
+ 

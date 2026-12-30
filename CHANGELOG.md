@@ -54,6 +54,10 @@
   chain of `if` expressions, which did not compile. They are the `case` expressions of an enumeration with one label.
 - A description whose only computation is `~` (or whose only negative number is that of an enumeration label) gave a
   package without the `use type` clause for `Kaitai.Types.S64`, which did not compile.
+- `Write` of a parse instance at a position that is counted from the end of the stream (`pos: _io.size - 4`), which
+  does not read up to the end, gave an output that was shorter than the stream of the input, in which the position is
+  another one: the output read back as another value (150 of 171 inputs of `x_inst_from_end`). Zeros now follow such
+  an instance up to the size of the stream of the input.
 - A `switch-on` with a case whose type is named as a reserved word of Ada (`entry`, `record`) gave a variant with a
   component of that name, which did not compile. The component and the variant are `Entry_Value` and
   `X_Is_Entry_Value` there.

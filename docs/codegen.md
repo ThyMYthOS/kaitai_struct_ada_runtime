@@ -2858,6 +2858,12 @@ for 81 (the writer still fails for 7). The Python target fails too. So the write
 not parse is not a value that can be written. Inputs that parse and have an instance that does not were written before
 instances were written (without the instance); they fail now (`CHANGELOG.md`, Changed).
 
+An instance whose `pos` uses `_io.size` lies at a position that is counted from the end of the stream. The position is
+the same in the output only if the stream is as long there as in the input, so after such an instance the writer
+writes zeros up to the size of the stream of the input (`Seek_Zeroed (Target, W, Size (This.Io))`), where the
+instance does not reach the end itself. Without them the output of `x_inst_from_end` read back as another value for
+150 of 171 inputs.
+
 An instance whose size or position is not what the output gives (a position beyond the end of the data, which `Parse`
 reads as nothing, for an instance that reads nothing) writes nothing, and a repetition without elements does not move
 the writer.

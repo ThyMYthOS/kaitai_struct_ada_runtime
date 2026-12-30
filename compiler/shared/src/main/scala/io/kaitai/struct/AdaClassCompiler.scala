@@ -4764,6 +4764,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         guarded(posT.guards, List(s"${KW}Seek_Zeroed (Target, W, $posCode);"), rcw)
       }
     val cond = if (p.cond.ifExpr.isDefined) s" and then ${hasNm(bs)} (This)" else ""
+    // a position that is counted from the end of the stream (`_io.size`) is the same in the output only if the stream
+    // is as long there: where the instance does not reach the end, zeros follow it up to the size of the input
+    val toEnd = if (!atKept && p.pos.exists(mentionsIo)) List(s"${KW}Seek_Zeroed (Target, W, ${KS}Size (This.Io));") else Nil
     val outcome = o.wscope2.fresh("Outcome")
     val body: List[String] =
       if (kept) {
@@ -4774,7 +4777,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       } else if (repeated) {
         o.wscope2.decls += s"$outcome : ${KT}Status_Kind;"
         opTypes += "Status_Kind"
-        return List(s"if ${KW}OK (W)$cond then") ++ ind(writeRepeat(cs, p, nm, bs, rcw, None, Some((outcome, seek)))) ++ List("end if;")
+        return List(s"if ${KW}OK (W)$cond then") ++ ind(writeRepeat(cs, p, nm, bs, rcw, None, Some((outcome, seek))) ++ toEnd) ++ List("end if;")
       } else {
         // the bytes of the input that the parse of the instance passes over, written where the instance lies
         val ir = instReads.getOrElse((cs.nameAsStr, k), throw new AdaUnsupported(s"`Write` of the parse instance `$k`"))
@@ -4794,7 +4797,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
             s"${KW}Write_Bytes (Target, W, Buffer (Inst_Span.First .. Inst_Span.Last));")) ++
             List("else", s"   ${KW}Fail (W, ${KS}Status (L));", "end if;")) ++ List("end;")
       }
-    List(s"if ${KW}OK (W)$cond then") ++ ind(body) ++ List("end if;")
+    List(s"if ${KW}OK (W)$cond then") ++ ind(body ++ toEnd) ++ List("end if;")
   }
 
   /** What the procedure of a parse instance does to read it: the move to its position, the reads, and the variables */

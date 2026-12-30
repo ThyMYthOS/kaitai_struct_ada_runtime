@@ -246,6 +246,8 @@ with a size and a terminator but no padding byte), `instance-not-parsed` 269 (20
 instance does not, so `Write` fails with the reason of the instance, as the Python target does), `python-window-over-instance`
 82 (4), `instances-not-written` 50 (3: `x_cycle_inst`, `x_cycle_inst_a`, `x_cycle_inst_b`), `cut-unused-rest` 47 (3),
 `process-unused-rest` 41 (3), `root-eof-after-cut` and `root-eof-after-cut-py` 7 each (1), `instance-bytes-of-input` 2 (1).
+`python-bytes-cut` (153 inputs of `x_inst_from_end`, a description that was added after that run) is the Python output
+cut at the last byte it wrote, where a position is counted from the end of the stream.
 The reasons are in the script and in `compiler/README.md`; the ids of `--set` (`root-eof-after-set`, `cut-unused-rest-set`,
 `window-beyond-target`, `ada-stricter`) are described there too. A skipped `py-bytes` is an input that the Python target cannot read
 or write (its `_check` fails, or `FETCHFAIL`); the reasons are counted in the `results.md` of a run.

@@ -1942,6 +1942,8 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       int(s"-${v.atom}", 1, v.guards ++ guard, -v.hi, -v.lo, v.usesBuffer)
     case Ast.unaryop.Invert =>
       requireInt(v)
+      // the unary minus of the literal needs the operators of S64
+      ops += "S64"
       int(s"Kaitai.Arithmetic.Bit_Xor (${v.code}, -1)", 0, v.guards, -v.hi - 1, -v.lo - 1, v.usesBuffer)
   }
 

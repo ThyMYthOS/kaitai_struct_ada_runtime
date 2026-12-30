@@ -7715,9 +7715,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
           case _: StrType => "Str"
           case other => throw new AdaUnsupported(s"switch with case of type $other mixed with other types")
         }
-        var n = baseName
+        // the name is that of a component: a type that is named as a reserved word of Ada (`entry`, `record`) gets another
+        val free = if (Reserved.contains(baseName.toLowerCase)) baseName + "_Value" else baseName
+        var n = free
         var i = 2
-        while (usedNames.contains(n) || n == "Kind") { n = s"${baseName}_$i"; i += 1 }
+        while (usedNames.contains(n) || n == "Kind") { n = s"${free}_$i"; i += 1 }
         usedNames += n
         variants += ((dt, n))
       }

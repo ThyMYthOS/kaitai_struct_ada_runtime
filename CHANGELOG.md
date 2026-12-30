@@ -54,6 +54,9 @@
   chain of `if` expressions, which did not compile. They are the `case` expressions of an enumeration with one label.
 - A description whose only computation is `~` (or whose only negative number is that of an enumeration label) gave a
   package without the `use type` clause for `Kaitai.Types.S64`, which did not compile.
+- A `switch-on` with a case whose type is named as a reserved word of Ada (`entry`, `record`) gave a variant with a
+  component of that name, which did not compile. The component and the variant are `Entry_Value` and
+  `X_Is_Entry_Value` there.
 - A member that is renamed to `X_Field`, because its name is one that the generated code derives (a field `x_raw`
   beside a field `x` with `process`), beside a member `x_field` gave two declarations of the same name, which did not
   compile. The renamed member is `X_Field_2` there.

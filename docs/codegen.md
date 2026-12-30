@@ -2419,7 +2419,8 @@ Where the rules above are silent, the compiler does the following.
 - A switch whose cases are all integers keeps one component of the widest
   type; without an `else` case it has `Has_X` as well. Otherwise it is a
   record with variants, one per distinct type of a case (a structure, or
-  `Bytes`/`Str` for a slice), named `X_Is_<Type>`; `X_Is_None` is the variant
+  `Bytes`/`Str` for a slice), named `X_Is_<Type>` (`X_Is_<Type>_Value` where the type is named as a reserved word of
+  Ada); `X_Is_None` is the variant
   of a value that no case covers and is always there. The cases of the
   switch are Ada cases when the expression is an integer or an enumeration
   and all labels are literals, and an `if` chain for strings and for bytes: `Byte_Arrays.Equal (Buffer, X, (16#49#))` compares

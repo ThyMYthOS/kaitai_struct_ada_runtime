@@ -250,10 +250,14 @@ echo "${#translated[@]} test programs generated"
 built=()
 if [ ${#translated[@]} -gt 0 ]; then
    step "building the test programs"
-   mains=$(printf '"test_%s.adb", ' "${translated[@]}")
    dirs=$(printf '"gen/%s", ' "${translated[@]}" ${support[@]+"${support[@]}"})
    dirs="$dirs\"$here/compiler/foreign\", "
-   cat > "$out/suite.gpr" <<EOF
+   # build_programs LOG NAME ...
+   build_programs() {
+      local log=$1 mains
+      shift
+      mains=$(printf '"test_%s.adb", ' "$@")
+      cat > "$out/suite.gpr" <<EOF
 with "$here/kaitai_struct.gpr";
 with "$here/kaitai_struct_files.gpr";
 
@@ -270,9 +274,21 @@ project Suite is
    end Compiler;
 end Suite;
 EOF
-   # -k: keep going after errors; contracts of the library are checked, as in its own tests
-   (cd "$out" && alr -C "$here" -n exec -- gprbuild -P "$out/suite.gpr" -p -k -j"$jobs" -XKAITAI_STRUCT_CONTRACTS=on) \
-      > "$out/build.log" 2>&1 || true
+      # -k: keep going after errors; contracts of the library are checked, as in its own tests
+      (cd "$out" && alr -C "$here" -n exec -- gprbuild -P "$out/suite.gpr" -p -k -j"$jobs" -XKAITAI_STRUCT_CONTRACTS=on) \
+         > "$log" 2>&1 || true
+   }
+   build_programs "$out/build.log" "${translated[@]}"
+   # gprbuild links nothing when one unit does not compile: build the other programs once more without the tests
+   # whose parser or program has errors
+   sound=()
+   for n in "${translated[@]}"; do
+      grep -Eq "^(test_)?$n(-deferred)?\.ad[sb]:[0-9]+:[0-9]+: error" "$out/build.log" || sound+=("$n")
+   done
+   if [ ${#sound[@]} -gt 0 ] && [ ${#sound[@]} -lt ${#translated[@]} ]; then
+      step "building again without $((${#translated[@]} - ${#sound[@]})) tests that do not compile"
+      build_programs "$out/build-again.log" "${sound[@]}"
+   fi
    for n in "${translated[@]}"; do
       if [ -x "$out/bin/test_$n" ]; then built+=("$n"); fi
    done

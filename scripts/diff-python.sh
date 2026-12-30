@@ -112,7 +112,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 KSC_DIR=${KSC_DIR:-$HOME/.cache/kaitai_struct_compiler}
 KST_DIR=${KST_DIR:-$HOME/.cache/kaitai_struct_tests}
-kst_commit=4108136c807f8df88df843de6571f1a7bf29c74e
+kst_commit=05c0a882dfa392af96edef06790005dd80c541bd
 out=$here/build/diff-python
 no_fail=0
 jobs=2
@@ -242,7 +242,7 @@ py=${PYTHON:-python3}
 # the release 0.11 of kaitaistruct on PyPI does not have, so the runtime comes from its
 # repository, at the commit that was current when this script was written
 py_runtime=${KAITAI_PYTHON_RUNTIME:-$HOME/.cache/kaitai_struct_python_runtime}
-py_runtime_commit=54076c90b5c81348c0d4d005d769247d0497a007
+py_runtime_commit=1bd8d541177f2f6f1afa5475af793134be2e6641
 if [ ! -f "$py_runtime/kaitaistruct.py" ]; then
    step "cloning kaitai_struct_python_runtime into $py_runtime"
    mkdir -p "$(dirname "$py_runtime")"

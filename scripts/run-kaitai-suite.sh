@@ -53,7 +53,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 KSC_DIR=${KSC_DIR:-$HOME/.cache/kaitai_struct_compiler}
 KST_DIR=${KST_DIR:-$HOME/.cache/kaitai_struct_tests}
-kst_commit=4108136c807f8df88df843de6571f1a7bf29c74e
+kst_commit=05c0a882dfa392af96edef06790005dd80c541bd
 out=$here/build/kaitai-suite
 no_fail=0
 jobs=2

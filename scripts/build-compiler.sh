@@ -14,7 +14,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 KSC_DIR=${KSC_DIR:-$HOME/.cache/kaitai_struct_compiler}
-commit=963fd6b3c633e87ed197c5a065f5c8a7d31c1328
+commit=578e494a1e8ddbde58c28f4183016c7767c0b17b
 sbt_version=1.12.9
 
 if [ ! -d "$KSC_DIR/.git" ]; then

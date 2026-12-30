@@ -17,7 +17,7 @@ upstream tree and are copied over a checkout of the compiler.
 | `upstream.patch` | the edits of existing upstream files: the registry (`LanguageCompilerStatic`), `Main.scala`, the option `--ada-max-depth` (`RuntimeConfig.scala`, `JavaMain.scala`), `MetaSpec.scala` (keeps `meta/title`, which upstream checks and drops), and `project/plugins.sbt` (`sbt-scalajs-crossproject` 1.3.2 instead of 1.0.0, which is no longer found) |
 
 Pinned upstream: `kaitai-io/kaitai_struct_compiler` at commit
-`963fd6b3c633e87ed197c5a065f5c8a7d31c1328`.
+`578e494a1e8ddbde58c28f4183016c7767c0b17b`.
 
 ## Build
 
@@ -67,7 +67,7 @@ The same by hand, from the root of this repository:
 
 ```
 git clone https://github.com/kaitai-io/kaitai_struct_compiler.git ksc
-git -C ksc checkout 963fd6b3c633e87ed197c5a065f5c8a7d31c1328
+git -C ksc checkout 578e494a1e8ddbde58c28f4183016c7767c0b17b
 cp -R compiler/shared ksc/                           # the emitter and the translator
 git -C ksc apply "$PWD/compiler/upstream.patch"      # registers the target, adds --ada-max-depth
 (cd ksc && sbt compilerJVM/stage)
@@ -203,7 +203,7 @@ again; the weekly run of `.github/workflows/proof.yml` proves without the cache.
 ## Running the Kaitai Struct test suite
 
 The official suite (`kaitai-io/kaitai_struct_tests`, pinned at commit
-`4108136c807f8df88df843de6571f1a7bf29c74e`) describes every test as a
+`05c0a882dfa392af96edef06790005dd80c541bd`) describes every test as a
 `formats/<name>.ksy`, a `spec/ks/<name>.kst` (data file and asserts) and a
 file in `src/`. Other targets translate the `.kst` files into native test
 code with the test translator of that repository. For Ada this is done by

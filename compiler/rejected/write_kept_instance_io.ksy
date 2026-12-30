@@ -1,4 +1,4 @@
-# error: it has an `io` other than the stream of its type
+# error: it reads the stream of the top-level value (`io: _root._io`) where the pass that writes such instances does not reach it
 # options: --read-write
 #
 # The size of `data` is the value of the parse instance `len`, which `Parse` keeps since the `seq` needs it. It is read

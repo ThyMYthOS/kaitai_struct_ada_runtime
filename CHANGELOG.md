@@ -12,6 +12,12 @@
 - `Write` writes a parse instance of the top-level type that has `io: _root._io`: the stream of the top-level type is
   the stream of the top-level value, so the instance is one without `io`. Three of our own descriptions are generated
   with `--read-write` again (`x_instances`, `x_root_io_imported`, and `x_kept`, whose `seq` needs such an instance).
+- `Write` writes a parse instance with `io: _root._io` of a type under the top-level type (the data of an entry of a
+  table, at an offset in the file): `Write` of the top-level type ends with a pass over all the values,
+  `Write_Root_Instances`, that writes each such instance at its position in the output. Seven formats of the gallery
+  are generated with `--read-write` again (`archive/android_bootldr_huawei`, `archive/android_dto`,
+  `archive/mozilla_mar`, `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak`),
+  and `x_root_io_nested` of our own.
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
 - The CI proves the library and the parsers under `examples/` with GNATprove 16.2.0 as well as with the pinned
   16.1.0, on every push and in the weekly proof without cached answers. `scripts/use-gnatprove.sh` fetches a second

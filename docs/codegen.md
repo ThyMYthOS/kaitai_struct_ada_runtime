@@ -986,8 +986,9 @@ bytes of the wrong buffer, without an error):
   (`compiler/rejected/root_io_imported.ksy`). The imported description is generated on its own as before; the
   description that imports it is rejected.
 
-With `--read-write`, a description with an instance that has an `io` in a type under the top-level type is rejected:
-`Write` does not write such an instance, and the bytes that only the instance reads would be missing
+With `--read-write`, an instance with `io: _root._io` in a type under the top-level type is written by a pass of its
+own (see "Writing", "Instances that read the stream of the top-level value"). A description with an instance that
+has any other `io`, or with one that the pass does not reach, is rejected: `Write` does not write such an instance, and the bytes that only the instance reads would be missing
 in the output (see "Writing", "Not written").
 
 A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
@@ -2868,7 +2869,44 @@ An instance whose size or position is not what the output gives (a position beyo
 reads as nothing, for an instance that reads nothing) writes nothing, and a repetition without elements does not move
 the writer.
 
-*Not written*, and so rejected with `--read-write`: an `io` other than the stream of the type, a position that
+*Instances that read the stream of the top-level value.* An instance with `io: _root._io` in a type under the
+top-level type (the data of an entry of a table, at an offset in the file) does not lie in the stream of its type, so
+`Write_Instances` of the type cannot write it: the writer of the type may be that of a window (`size`), and a
+second writer over the stream of the top-level value would fill the gaps before its position with zeros over what is
+written. `Write` of the top-level type therefore ends with one more pass, `Write_Root_Instances (This, Buffer,
+Target, W)`, with its own writer, which is the root stream of the output. Every type that has such an instance, or
+holds a value of such a type, has the procedure. It goes into the fields of the value (also those in a window, the
+cases of a `switch-on` and the elements of a repetition) and into its parse instances (one that `Parse` keeps from
+`This`, any other parsed again), calls the procedure of each value, and writes each instance of its own that reads
+`_root._io`: the instance is parsed again from `Open (Buffer)`, the writer moves to its position
+(`Seek_Zeroed`), and the bytes of `Buffer` that the parse passed over are written, as for an instance of the stream
+of the type. The pass leaves the writer where it was.
+
+The position is the one in the input. That it is the right one in the output was measured before the pass was built:
+in no output of `Write` does a field start at another offset than in the input (249 tests of the suite, 13221 outputs
+of the descriptions under `compiler/diff-formats`); the length can differ (bytes at the end that nothing reads are
+not written; a missing terminator is added at the end of the last field), so an instance can lie behind what the
+fields wrote, and `Seek_Zeroed` fills the gap.
+
+What the pass costs was measured on a file of the layout of `game/quake_pak` (bodies of 64 bytes, then the index),
+by counting instructions: `Write` takes 1925 instructions for each entry with 1000 entries and with 10000, and 749 of
+the same description without the bodies, so the pass grows with the number of instances and not faster (1.5 ms
+against 0.6 ms for the 1.3 MB of 10000 entries). On inputs made for the seven formats of the gallery that the pass
+gives back (1407 inputs, 991 that parse) every output of `Write` reads back as the input, in Ada and in the Python
+target, and a second `Write` gives the same bytes; the bytes differ from those of the Python target only where an
+instance does not read all the bytes it covers (`quake_pak`, the name of an entry after its terminator: Ada keeps the
+bytes of the input, Python writes zeros) and where the comparison cuts the output of Python
+(`gpt_partition_table`, a position counted from the end).
+
+The pass does not reach, and the description is rejected with `--read-write`, where the type with the instance (or a
+type that holds it) is the type of a field with `process`, of a repeated parse instance, of a parse instance whose
+type depends on a value, of a parse instance with an `io` of a field, or of a member of a type that contains itself
+or is part of a cycle; where the instance is one that the `seq` needs; where its `pos` uses `_io`; and where the
+instance has `repeat` and its elements hold such instances themselves. An instance that reads `_root._io` in the
+top-level type is one of the stream of that type and needs no pass.
+
+*Not written*, and so rejected with `--read-write`: an `io` other than the stream of the type and other than
+`_root._io` (the window of a field), a position that
 depends on `_io.size` in a type that keeps no stream, a type that contains itself or is part of a cycle of types, an
 instance of the type that has it (through the types of fields and of instances; a parameter of the type that has the
 instance is no way, since no `Write` of the instance writes it: `enum_to_i_class_border_1`), one with `process`, a type that depends on a value, a type

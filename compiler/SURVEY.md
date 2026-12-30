@@ -187,6 +187,22 @@ The generated files of all other descriptions are the same, byte for byte, and w
 
 Checked on the final tree: `scripts/check-rejected.sh` 111 of 111 (two new cases, `write_instance_io` and `write_instance_cycle`), the round trip of the suite passed 238, canonical 45, failed 0, not generated 34 (240, 45, 0 and 32 before), and `scripts/diff-python.sh --write --set --build` skips the rejected descriptions.
 
+### After 0.7.0: `Write` of the instances that read the stream of the top-level value (2026-12-30)
+
+The first two steps of the way that gives the formats of the section above back (issue #31). An instance with `io: _root._io` in the top-level type is an instance of the stream of that type, in `Parse` and in `Write`; one in a type under it is written by a pass of its own at the end of `Write` of the top-level type (`Write_Root_Instances`, `docs/codegen.md`, Writing). Measured by generating every description with the compiler before and after, plain and with `--read-write`:
+
+| with `--read-write` | before | after | given back |
+|---|---|---|---|
+| suite (334) | 298 | 298 | |
+| `compiler/diff-formats` (133 before, 136 after) | 123 | **130** | `x_instances`, `x_kept`, `x_root_io_imported` (top-level type), `x_root_io_nested` (pass); new: `x_root_io_reach`, `x_inst_from_end`, `x_switch_reserved` |
+| gallery (195, at `41667e5`) | 65 | **72** | `archive/android_bootldr_huawei`, `archive/android_dto`, `archive/mozilla_mar`, `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` |
+
+Still rejected for an instance: `network/hccap` (the `io` of a field), `serialization/microsoft_cfb` (`io: _root._io` in a type that contains itself, which the pass does not reach), `filesystem/lvm2` (a cycle); of our own `x_inst_beyond` and `x_io_window` (the `io` of a field) and the three `x_cycle_inst`; of the suite `instance_io_user` and `cast_to_top`. Without the option the generated code changes only where the top-level type has such an instance (it reads `This.Io` now, and the type has `Io` and `Belongs_To`).
+
+Before the pass was built, the outputs of `Write` were compared with their inputs field by field: no field starts at another offset in the output (249 tests of the suite, 13221 outputs of 123 descriptions of `compiler/diff-formats`), so the position of the input is the position in the output. The comparison with the Python target on inputs made for the seven formats (1407 inputs, 991 parsed by both, 416 rejected by both) found one defect, which is older than the step: an instance at a position counted from the end of the stream (`pos: _io.size - 512` in `gpt_partition_table`) that does not reach the end left the output shorter than the input, and all 153 outputs read back as another value. Zeros follow such an instance up to the size of the stream of the input now (`x_inst_from_end`: 150 of 171 outputs before, none after). After it: `write` 991 the same and 155 known (`instance-not-parsed`), read back by Ada and by Python and written twice 991 of 991 the same, bytes equal to those of Python 793, known 194 (`quake_pak` 41, `gpt_partition_table` 153), skipped 4.
+
+All nine descriptions that have the pass are proved without a message with `--read-write` at `--level=1 --timeout=5` (13 minutes without the cache for the seven of the gallery, 3 minutes for the nine with it). `Write` of a `quake_pak` file takes 1925 instructions for each entry with the pass, with 1000 entries as with 10000, and 749 for the same description without the bodies.
+
 ## With `--read-write`
 
 `scripts/survey.sh --read-write --prove` gives the compiler the

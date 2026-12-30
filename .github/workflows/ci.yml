@@ -97,6 +97,59 @@ jobs:
              echo "- [The documentation of \`main\`]($SITE)"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The proof with the newest GNATprove of the Alire index beside the pinned
+  # one of scripts/install-toolchain.sh, which the job `check` uses: a project
+  # that takes the crate from Alire proves with the newest, and its provers
+  # are of other versions.  Everything else stays with the pinned toolchain.
+  prove:
+    name: prove (GNATprove ${{ matrix.gnatprove }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        gnatprove: ['16.2.0']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache toolchain
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/bin/alr
+            ~/.local/bin/renode
+            ~/.local/share/alire
+            ~/.local/share/renode
+            ~/.alire
+            ~/.config/alire
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-toolchain.sh', '**/alire.toml') }}
+
+      - name: Install toolchain
+        run: scripts/install-toolchain.sh
+
+      - name: Cache GNATprove ${{ matrix.gnatprove }}
+        id: gnatprove
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/gnatprove-${{ matrix.gnatprove }}
+          key: gnatprove-tool-${{ runner.os }}-${{ runner.arch }}-${{ matrix.gnatprove }}-${{ hashFiles('scripts/use-gnatprove.sh') }}
+
+      # In front of the pinned one
+      - name: Use GNATprove ${{ matrix.gnatprove }}
+        run: scripts/use-gnatprove.sh ${{ matrix.gnatprove }}
+
+      - name: Cache proof results
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/gnatprove
+          key: gnatprove-${{ matrix.gnatprove }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            gnatprove-${{ matrix.gnatprove }}-${{ runner.os }}-
+
+      - name: Prove
+        run: |
+          gnatprove --version
+          GNATPROVE_CACHE="$HOME/.cache/gnatprove" scripts/check.sh prove
+
   # The parsers under examples/ are what the compiler backend in compiler/
   # generates.  The job builds the Kaitai Struct compiler with that backend
   # and compares.

@@ -10,6 +10,9 @@
   `font/grub2_font`, `game/fallout_dat`, `game/quake_pak` and `serialization/microsoft_cfb`. With `--read-write` they are rejected, as every description with an instance that
   has an `io` (see "Changes that break").
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
+- The CI proves the library and the parsers under `examples/` with GNATprove 16.2.0 as well as with the pinned
+  16.1.0, on every push and in the weekly proof without cached answers. `scripts/use-gnatprove.sh` fetches a second
+  version.
 - `Valid` of a generated type says that each bit field of N bits (N below 64) that the record holds is below 2**N. A
   caller that has a valid value can now prove the guard `Has_X` of a value instance that computes with a bit field,
   and that what the accessor of the field returns is in its range; neither was provable outside the generated package

@@ -208,8 +208,13 @@ procedure `Tests_Part_N`, a program `target_tests_N.adb` with its entry in `Main
 `tests/target/kaitai_struct_tests_target.gpr`, and a call in `tests_main`.
 
 A second CI job builds the compiler and checks that `examples/` is what it
-generates. The CI keeps the answers of the provers from run to run; once a
-week a separate workflow runs the step `prove` without them.
+generates. A third runs the step `prove` with GNATprove 16.2.0, the newest of
+the Alire index, beside the pinned 16.1.0: a project that takes the crate from
+Alire proves with the newest, and its provers are of other versions.
+`scripts/use-gnatprove.sh 16.2.0` fetches that version for a run on the
+development machine. The CI keeps the answers of the provers from run to run;
+once a week a separate workflow runs the step `prove` without them, with both
+versions.
 
 ## Configuration
 

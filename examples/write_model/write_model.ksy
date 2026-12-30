@@ -41,8 +41,10 @@ instances:
     type: entry(0)
 enums:
   kind:
-    1: small
-    2: big
+    type: u1
+    values:
+      1: small
+      2: big
 types:
   header:
     seq:

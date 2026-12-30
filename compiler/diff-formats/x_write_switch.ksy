@@ -15,8 +15,10 @@ seq:
     repeat-expr: num_items
 enums:
   kind:
-    1: small
-    2: big
+    type: u1
+    values:
+      1: small
+      2: big
 types:
   item:
     seq:

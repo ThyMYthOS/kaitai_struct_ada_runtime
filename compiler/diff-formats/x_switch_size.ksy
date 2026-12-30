@@ -8,9 +8,11 @@ seq:
     repeat: eos
 enums:
   kind:
-    1: num
-    2: pair
-    3: text
+    type: u1
+    values:
+      1: num
+      2: pair
+      3: text
 types:
   record:
     seq:

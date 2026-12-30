@@ -47,5 +47,7 @@ types:
           max: 100
 enums:
   mode:
-    1: idle
-    2: run
+    type: u1
+    values:
+      1: idle
+      2: run

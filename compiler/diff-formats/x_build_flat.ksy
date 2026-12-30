@@ -56,5 +56,7 @@ types:
         type: s4le
 enums:
   mode:
-    1: idle
-    2: run
+    type: u1
+    values:
+      1: idle
+      2: run

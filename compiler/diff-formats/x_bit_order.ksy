@@ -83,9 +83,11 @@ instances:
     type: le_pair
 enums:
   e:
-    0: zero
-    1: one
-    5: five
+    type: u1
+    values:
+      0: zero
+      1: one
+      5: five
 types:
   five_be:
     seq:

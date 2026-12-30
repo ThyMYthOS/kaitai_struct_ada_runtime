@@ -61,5 +61,7 @@ types:
         type: u1
 enums:
   kind:
-    1: plain
-    2: packed
+    type: u1
+    values:
+      1: plain
+      2: packed

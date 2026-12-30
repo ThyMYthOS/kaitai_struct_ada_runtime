@@ -23,5 +23,7 @@ seq:
     encoding: ASCII
 enums:
   kind:
-    1: one
-    2: two
+    type: u1
+    values:
+      1: one
+      2: two

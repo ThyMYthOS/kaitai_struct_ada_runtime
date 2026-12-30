@@ -55,5 +55,7 @@ types:
           max: 9
 enums:
   kind:
-    1: small
-    2: big
+    type: u1
+    values:
+      1: small
+      2: big

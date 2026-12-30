@@ -59,12 +59,14 @@ instances:
     doc: The entry that follows the name in the header, read without the flags of the header
 enums:
   kind:
-    1:
-      id: small
-      doc: A file of few entries
-    2:
-      id: big
-      doc: A file that has a tail
+    type: u1
+    values:
+      1:
+        id: small
+        doc: A file of few entries
+      2:
+        id: big
+        doc: A file that has a tail
 types:
   header:
     doc: Fixed part at the start of the file, with the name of the file

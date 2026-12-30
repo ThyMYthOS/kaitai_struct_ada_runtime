@@ -24,9 +24,11 @@ seq:
     type: tail_le
 enums:
   kind:
-    0: zero
-    1: one
-    2: two
+    type: u2
+    values:
+      0: zero
+      1: one
+      2: two
 types:
   tail_le:
     meta:

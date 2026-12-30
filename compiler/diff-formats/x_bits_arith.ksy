@@ -60,8 +60,10 @@ instances:
     value: kind.to_i + 1
 enums:
   e:
-    1: one
-    2: two
+    type: u1
+    values:
+      1: one
+      2: two
 types:
   sub:
     seq:

@@ -50,7 +50,7 @@ is
    --  Enumeration `mode`
    --  @enum Mode_Idle `idle`, 1
    --  @enum Mode_Run `run`, 2
-   type Mode_Enum is (Mode_Idle, Mode_Run);
+   type Mode_Enum is (Mode_Idle, Mode_Run) with Size => 8;
 
    --  True if Value is the number of a label of Mode_Enum
    function Is_Mode_Enum (Value : Kaitai.Types.S64) return Boolean

@@ -287,6 +287,7 @@ object AdaTranslator {
   val S64Min: BigInt = -(BigInt(1) << 63)
   val S64Max: BigInt = (BigInt(1) << 63) - 1
   val U64Max: BigInt = (BigInt(1) << 64) - 1
+  val U32Max: BigInt = (BigInt(1) << 32) - 1
   /** Largest magnitude of both operands for which Kaitai.Float_Arithmetic.Add_OK holds without a question: 2**1022 */
   val FloatAddLimit: Double = math.pow(2, 1022)
   /**
@@ -596,7 +597,10 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       }
     case Ast.expr.Name(id) => translateName(id.name)
     case Ast.expr.InternalName(id) => unsupported(s"internal name ${id.humanReadable}")
+    case Ast.expr.UnaryOp(Ast.unaryop.Invert, v) => truncated(e, translateUnary(Ast.unaryop.Invert, translate(v)))
     case Ast.expr.UnaryOp(op, v) => translateUnary(op, translate(v))
+    case Ast.expr.BinOp(l, Ast.operator.LShift, r) =>
+      truncated(e, translateBin(Ast.operator.LShift, translate(l), translate(r)))
     case Ast.expr.BinOp(l, op, r) => translateBin(op, translate(l), translate(r))
     case Ast.expr.Compare(l, op, r) => translateCompare(op, operand(l), operand(r))
     case Ast.expr.BoolOp(op, values) => translateBoolOp(op, values.map(translate))
@@ -1945,6 +1949,17 @@ class AdaTranslator(val provider: ClassTypeProvider, val env: AdaTranslatorEnv) 
       // the unary minus of the literal needs the operators of S64
       ops += "S64"
       int(s"Kaitai.Arithmetic.Bit_Xor (${v.code}, -1)", 0, v.guards, -v.hi - 1, -v.lo - 1, v.usesBuffer)
+  }
+
+  /**
+    * The value of `~` or `<<`, computed in S64, cut to the width of the result type of `e` where that type is `u4`:
+    * both can set bits above the width of their operands (Kaitai Struct 2.0, integer types in expressions). A `u8`
+    * result is left as it is: its values above 2**63-1 have no representation in S64.
+    */
+  private def truncated(e: Ast.expr, t: ATr): ATr = typeDetector.detectType(e) match {
+    case IntMultiType(false, Width4, _) if t.lo < 0 || t.hi > U32Max =>
+      int(s"Kaitai.Arithmetic.Bit_And (${t.code}, 16#FFFF_FFFF#)", 0, t.guards, 0, U32Max, t.usesBuffer)
+    case _ => t
   }
 
   private def requireInt(v: ATr): Unit = v.vt match {

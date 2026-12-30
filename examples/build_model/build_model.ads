@@ -49,7 +49,7 @@ is
    --  Enumeration `kind`
    --  @enum Kind_Plain `plain`, 1
    --  @enum Kind_Packed `packed`, 2
-   type Kind_Enum is (Kind_Plain, Kind_Packed);
+   type Kind_Enum is (Kind_Plain, Kind_Packed) with Size => 8;
 
    --  True if Value is the number of a label of Kind_Enum
    function Is_Kind_Enum (Value : Kaitai.Types.S64) return Boolean

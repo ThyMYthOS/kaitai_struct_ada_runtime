@@ -4130,11 +4130,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val lits = entries.map { case (_, s) => enumLit(e, s.name) }
     val values = entries.map(_._1.toString)
     val out = ListBuffer[String]()
-    out ++= render(List(P(s"Enumeration ${q(e.name.last)}")))
+    out ++= describe(List(s"Enumeration ${q(e.name.last)}"), e.doc)
     entries.foreach { case (v, ev) =>
       out ++= tag("enum", enumLit(e, ev.name), sentences(List(s"${q(ev.name)}, $v") ++ oneLine(ev.doc)))
     }
-    out += s"type $n is (${lits.mkString(", ")});"
+    // an object of the type is as wide as the integer that the description declares for the enumeration
+    val size = List(8, 16, 32, 64).find(_ >= e.intType.bitWidth).get
+    out += s"type $n is (${lits.mkString(", ")}) with Size => $size;"
     out += ""
     out ++= render(List(P(s"True if Value is the number of a label of $n")))
     out += s"function Is_$n (Value : $intT) return Boolean"

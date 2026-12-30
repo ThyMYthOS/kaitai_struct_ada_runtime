@@ -41,7 +41,7 @@ is
    --  @enum Animal_Dog `dog`, 1
    --  @enum Animal_Horse `horse`, 4
    --  @enum Animal_Platypus `platypus`, 5
-   type Animal_Enum is (Animal_Cat, Animal_Dog, Animal_Horse, Animal_Platypus);
+   type Animal_Enum is (Animal_Cat, Animal_Dog, Animal_Horse, Animal_Platypus) with Size => 8;
 
    --  True if Value is the number of a label of Animal_Enum
    function Is_Animal_Enum (Value : Kaitai.Types.S64) return Boolean

@@ -28,7 +28,8 @@ is
    --  @enum Constants_Int_Max `int_max`, 4294967295
    --  @enum Constants_Int_Over_Max `int_over_max`, 4294967296
    --  @enum Constants_Long_Max `long_max`, 18446744073709551615
-   type Constants_Enum is (Constants_Zero, Constants_Int_Max, Constants_Int_Over_Max, Constants_Long_Max);
+   type Constants_Enum is (Constants_Zero, Constants_Int_Max, Constants_Int_Over_Max, Constants_Long_Max)
+   with Size => 64;
 
    --  True if Value is the number of a label of Constants_Enum
    function Is_Constants_Enum (Value : Kaitai.Types.U64) return Boolean

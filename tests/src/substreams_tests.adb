@@ -255,6 +255,7 @@ package body Substreams_Tests is
       Seek (S, 3);
       Read_U1 (Data, S, V);
       Check (OK (S) and then V = 124, "positions count from the start of the slice");
+      Check (Pos (S) = 4 and then Offset (S, Data) = 7, "the offset counts from the start of the buffer");
 
       S := Open (Data, (First => 5, Last => 14));
       Check (Size (S) = 10 and then Next_Index (S) = 5, "the whole buffer");
@@ -264,6 +265,9 @@ package body Substreams_Tests is
       Check (Status (S) = End_Of_Stream, "has nothing to read");
       S := Open (Data, (First => 1, Last => 0));
       Check (OK (S) and then Is_EOF (S), "an empty slice outside the buffer");
+      Check (Offset (S, Data) = 0, "has the offset 0");
+      S := Open (Data, (First => 9, Last => 8));
+      Check (Offset (S, Data) = 4, "an empty slice inside the buffer has its offset");
    end Test_Open_Slice;
 
    procedure Run is

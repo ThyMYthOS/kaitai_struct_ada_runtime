@@ -77,6 +77,16 @@ is
        (if Is_Valid'Result
         then Decoding.Has (Buffer, Next_Index (S), Remaining (S)) and then Within (Rest (S), Buffer));
 
+   --  Number of bytes of Buffer before the byte the next read starts at: the position counted from the start
+   --  of the buffer and not from that of the stream.  A value that is read from a stream over a part of the
+   --  buffer is written at this position in a writer over all of the output.  It is 0 for a stream that
+   --  covers no byte and lies outside of Buffer.
+   function Offset (S : Stream; Buffer : Bytes) return Length
+   with
+     Post =>
+       Offset'Result <= Buffer'Length
+       and then (if Is_Valid (S, Buffer) and then Size (S) > 0 then Offset'Result = Next_Index (S) - Buffer'First);
+
    --  True if Left and Right cover the same bytes
    function Same_Window (Left, Right : Stream) return Boolean
    with Post => (if Same_Window'Result then Size (Left) = Size (Right));
@@ -805,6 +815,11 @@ private
 
    function Is_Valid (S : Stream; Buffer : Bytes) return Boolean
    is (S.Last < S.First or else (S.First >= Buffer'First and then S.Last <= Buffer'Last));
+
+   function Offset (S : Stream; Buffer : Bytes) return Length
+   is (if Buffer'Length > 0 and then S.Next >= Buffer'First and then S.Next - Buffer'First <= Buffer'Length
+       then S.Next - Buffer'First
+       else 0);
 
    function Same_Window (Left, Right : Stream) return Boolean
    is (Left.First = Right.First and then Left.Last = Right.Last);

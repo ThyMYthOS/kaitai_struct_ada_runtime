@@ -986,10 +986,11 @@ bytes of the wrong buffer, without an error):
   (`compiler/rejected/root_io_imported.ksy`). The imported description is generated on its own as before; the
   description that imports it is rejected.
 
-With `--read-write`, an instance with `io: _root._io` in a type under the top-level type is written by a pass of its
-own (see "Writing", "Instances that read the stream of the top-level value"). A description with an instance that
-has any other `io`, or with one that the pass does not reach, is rejected: `Write` does not write such an instance, and the bytes that only the instance reads would be missing
-in the output (see "Writing", "Not written").
+With `--read-write`, an instance with `io: _root._io` in a type under the top-level type, and one that reads the
+window of a field (`io: x._io`, `io: _root.x._io`), is written by a pass of its own (see "Writing", "Instances that
+read the stream of the top-level value or the window of a field"). A description with an instance that has any other
+`io`, or with one that the pass does not reach, is rejected: `Write` does not write such an instance, and the bytes
+that only the instance reads would be missing in the output (see "Writing", "Not written").
 
 A position at or beyond the end of the data is not an error in the other targets, only a read from it is (`seek` is not
 checked there, and `read_bytes (0)` and a type that reads nothing succeed). The procedure of an instance that can read
@@ -2869,18 +2870,18 @@ An instance whose size or position is not what the output gives (a position beyo
 reads as nothing, for an instance that reads nothing) writes nothing, and a repetition without elements does not move
 the writer.
 
-*Instances that read the stream of the top-level value.* An instance with `io: _root._io` in a type under the
-top-level type (the data of an entry of a table, at an offset in the file) does not lie in the stream of its type, so
-`Write_Instances` of the type cannot write it: the writer of the type may be that of a window (`size`), and a
-second writer over the stream of the top-level value would fill the gaps before its position with zeros over what is
-written. `Write` of the top-level type therefore ends with one more pass, `Write_Root_Instances (This, Buffer,
-Target, W)`, with its own writer, which is the root stream of the output. Every type that has such an instance, or
-holds a value of such a type, has the procedure. It goes into the fields of the value (also those in a window, the
-cases of a `switch-on` and the elements of a repetition) and into its parse instances (one that `Parse` keeps from
-`This`, any other parsed again), calls the procedure of each value, and writes each instance of its own that reads
-`_root._io`: the instance is parsed again from `Open (Buffer)`, the writer moves to its position
-(`Seek_Zeroed`), and the bytes of `Buffer` that the parse passed over are written, as for an instance of the stream
-of the type. The pass leaves the writer where it was.
+*Instances that read the stream of the top-level value or the window of a field.* An instance with `io: _root._io` in
+a type under the top-level type (the data of an entry of a table, at an offset in the file) does not lie in the stream
+of its type, so `Write_Instances` of the type cannot write it: the writer of the type may be that of a window
+(`size`), and a second writer over the stream of the top-level value would fill the gaps before its position with
+zeros over what is written. `Write` of the top-level type therefore ends with one more pass, `Write_Root_Instances
+(This, Buffer, Target, W)`, with its own writer, which is the root stream of the output. Every type that has such an
+instance, or holds a value of such a type, has the procedure. It goes into the fields of the value (also those in a
+window, the cases of a `switch-on` and the elements of a repetition) and into its parse instances (one that `Parse`
+keeps from `This`, any other parsed again), calls the procedure of each value, and writes each instance of its own
+that reads `_root._io`: the instance is parsed again from `Open (Buffer)`, the writer moves to its position
+(`Seek_Zeroed`), and the bytes of `Buffer` that the parse passed over are written, as for an instance of the stream of
+the type. The pass leaves the writer where it was.
 
 The position is the one in the input. That it is the right one in the output was measured before the pass was built:
 in no output of `Write` does a field start at another offset than in the input (249 tests of the suite, 13221 outputs
@@ -2905,19 +2906,30 @@ or is part of a cycle; where the instance is one that the `seq` needs; where its
 instance has `repeat` and its elements hold such instances themselves. An instance that reads `_root._io` in the
 top-level type is one of the stream of that type and needs no pass.
 
-*Not written*, and so rejected with `--read-write`: an `io` other than the stream of the type and other than
-`_root._io` (the window of a field), a position that
-depends on `_io.size` in a type that keeps no stream, a type that contains itself or is part of a cycle of types, an
-instance of the type that has it (through the types of fields and of instances; a parameter of the type that has the
-instance is no way, since no `Write` of the instance writes it: `enum_to_i_class_border_1`), one with `process`, a type that depends on a value, a type
-that is cut from bytes at a terminator or padding, and a type that is used in the stream of a type of a cycle, or as the
-rest of a stream (`size-eos`), where the writer cannot know where the stream starts and ends when the instances are
-written (types of a cycle are written in several parts, and the extent of a `size-eos` field is not known to the
-writer). A description with such an instance has no `Write`: the compiler rejects it with `--read-write` and names
-the instance. Before, such an instance was left out of the output, and the bytes that only the instance reads were
-zeros there or missing at the end, without a message (measured on the gallery: `network/hccap`, `game/quake_pak` and
-`archive/mozilla_mar` were written without the data that their instances read). Without the option the description
-is generated as before, with `Parse` and the procedure of the instance.
+An instance that reads the window of a field (`io: x._io` of a field of its own type, `io: _root.x._io` of a field of
+the top-level type) is written by the same pass, in the top-level type too. The window lies in the output where it
+lies in the input, and so does the instance in it: it is parsed again from `Open (Buffer, Window)`, and the writer
+moves to `Kaitai.Streams.Offset (Inst_Start, Buffer)`, the number of bytes of the buffer before the byte where the
+parse of the instance began. `Write_Root_Instances` of a type under the top-level type takes the windows of the root
+that its instances, or those of the values under it, read (`Root_X_Window`, as the procedure of the instance does);
+the top-level type passes them from its record. The instance is written after the field that has the window, so its
+bytes replace what the value of the field wrote there; they are the same bytes unless the value was set to another
+one. Four descriptions are generated with `--read-write` again for it: `network/hccap` of the gallery,
+`instance_io_user` of the suite, `x_io_window` and `x_inst_beyond`.
+
+*Not written*, and so rejected with `--read-write`: an `io` that is not the stream of the type, `_root._io` or the
+window of a field (the model has no stream for it, and the description is rejected without the option too), a position
+that depends on `_io.size` in a type that keeps no stream, a type that contains itself or is part of a cycle of types,
+an instance of the type that has it (through the types of fields and of instances; a parameter of the type that has
+the instance is no way, since no `Write` of the instance writes it: `enum_to_i_class_border_1`), one with `process`, a
+type that depends on a value, a type that is cut from bytes at a terminator or padding, and a type that is used in the
+stream of a type of a cycle, or as the rest of a stream (`size-eos`), where the writer cannot know where the stream
+starts and ends when the instances are written (types of a cycle are written in several parts, and the extent of a
+`size-eos` field is not known to the writer). A description with such an instance has no `Write`: the compiler rejects
+it with `--read-write` and names the instance. Before, such an instance was left out of the output, and the bytes that
+only the instance reads were zeros there or missing at the end, without a message (measured on the gallery:
+`network/hccap`, `game/quake_pak` and `archive/mozilla_mar` were written without the data that their instances read).
+Without the option the description is generated as before, with `Parse` and the procedure of the instance.
 
 *Names.* The instances are not called by name in `Write_Instances` except the cursor of a repetition, and that name is
 qualified by the package where a variable of the operation has the same name (`Pkg.W (This, ...)`); the reads of the

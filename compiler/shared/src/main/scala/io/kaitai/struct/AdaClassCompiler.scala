@@ -3648,7 +3648,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val depthDecl = if (isRecursive(cs)) List("Depth : Natural") else Nil
     val parseParams = (List("This : out T", s"Buffer : ${KT}Bytes", s"S : in out ${KS}Stream") ++ orderPar ++ paramDecls ++ wholeDecls ++ refDecls ++ depthDecl).mkString("; ")
     val belongsOk = hasBelongs(cs)
-    val rootParams = s"This : T; Buffer : ${KT}Bytes; Target : in out ${KT}Bytes; W : in out ${KW}Writer"
+    val rootWinPars = rootWins(cs)
+    val rootParams = s"This : T; Buffer : ${KT}Bytes; " + rootWinPars.map(w => s"${w.param} : ${KT}Slice; ").mkString +
+      s"Target : in out ${KT}Bytes; W : in out ${KW}Writer"
     val writeParams = "This : T; " + (if (belongsOk) s"Buffer : ${KT}Bytes; " else "") + s"Target : in out ${KT}Bytes; W : in out ${KW}Writer" +
       (if (writeHasDepth(cs)) "; Depth : Natural" else "")
     // Write of a type that has a late part is made in the package Deferred (see deferredWrite)
@@ -3744,10 +3746,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         opSpec("Write_Instances", writeInstancesDoc(belongsOk))
       }
       if (needsRoot(cs)) {
-        writeSpec ++= ind(writeRootDoc)
+        writeSpec ++= ind(writeRootDoc(rootWinPars))
         writeSpec += s"   procedure Write_Root_Instances ($rootParams)"
         writeSpec += "   with"
-        writeSpec += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}${KW}Is_Valid (W, Target),"
+        writeSpec += s"     Pre  => Valid (This) and then ${if (belongsOk) "Belongs_To (This, Buffer) and then " else ""}" +
+          rootWinPars.map(w => s"${KT}Within (${w.param}, Buffer) and then ").mkString + s"${KW}Is_Valid (W, Target),"
         writeSpec += s"     Post => ${KW}Is_Valid (W, Target) and then ${KW}Same_Window (W'Old, W);"
         writeSpec += ""
       }
@@ -3888,9 +3891,10 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     bodyB ++= builderOut._2
     // `Write` of the top-level type ends with the instances that read `_root._io`, of all the values under it
     val rootPass = if (needsRoot(cs) && (rootOf(cs) eq cs)) List("Write_Root_Instances (This, Buffer, Target, W);") else Nil
+    rootFrom = cs
     if (config.readWrite && !composedWrite && !childWrite && needsRoot(cs)) {
       val textR = o.writeRoot.mkString("\n")
-      val warnR = List("Buffer", "This", "Target").collect {
+      val warnR = (List("Buffer", "This", "Target") ++ rootWinPars.map(_.param)).collect {
         case n if !("\\b" + n + "\\b").r.findFirstIn(textR).isDefined => s"pragma Warnings (Off, $n);"
       }
       bodyB += s"procedure Write_Root_Instances ($rootParams) is"
@@ -4101,12 +4105,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
       tag("param", "W", "Where the stream of This is written, as it was for Write_Seq. Afterwards it is where it was, or it has failed")
 
   /** The comment of `Write_Root_Instances` */
-  private def writeRootDoc: List[String] =
+  private def writeRootDoc(wins: List[Window]): List[String] =
     render(List(
-      P("Writes the parse instances that read the stream of the top-level value (`io: _root._io`), of This and of every value under it, each at its position in the window of W, and leaves W where it was. W must be the writer that the top-level value is written with, after all that Write of that value writes otherwise: Write of the top-level type calls this procedure last, so call Write, not this procedure. Each instance is parsed again from Buffer, and the bytes of Buffer that it covers are written; if it cannot be parsed again, W has failed afterwards."),
+      P("Writes the parse instances that read the stream of the top-level value (`io: _root._io`) or the window of a field (`io: x._io`, `io: _root.x._io`), of This and of every value under it, each at its position in the window of W, and leaves W where it was. W must be the writer that the top-level value is written with, after all that Write of that value writes otherwise: Write of the top-level type calls this procedure last, so call Write, not this procedure. Each instance is parsed again from Buffer, and the bytes of Buffer that it covers are written; if it cannot be parsed again, W has failed afterwards."),
       Gap)) ++
       tag("param", "This", "The value whose instances to write. It must be valid") ++
       tag("param", "Buffer", "The buffer that This was parsed from, unchanged") ++
+      wins.flatMap(w => tag("param", w.param, s"The window of the field ${q(idRaw(w.field.id))} of the root: ${w.accessor} of the root")) ++
       tag("param", "Target", "Where the bytes go. W must be a writer over it (Kaitai.Writers.Is_Valid (W, Target))") ++
       tag("param", "W", "The writer of the top-level value. Afterwards it is where it was, or it has failed")
 
@@ -4764,6 +4769,8 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val kept = isKept(cs, p)
     if (ioOf(p).exists(isRootIoExpr) && !rootWritable(cs, p))
       Some("it reads the stream of the top-level value (`io: _root._io`) where the pass that writes such instances does not reach it")
+    else if (winOf(cs, p).isDefined && !rootWritable(cs, p))
+      Some("it reads the window of a field (`io`) where the pass that writes such instances does not reach it")
     else if (ioOf(p).isDefined && !rootWritable(cs, p)) Some("it has an `io` other than the stream of its type")
     else if (!capable(cs) || isLate(cs, p) || isConverted(cs, p)) Some("its type contains itself or is part of a cycle of types")
     else if (shareUnsafe.contains(cs.nameAsStr))
@@ -4794,7 +4801,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     */
   private lazy val needsRootSet: Set[String] = {
     val local = allClasses.filter(c => !c.meta.isOpaque && classFile(c) == classFile(topClass))
-    var s = local.filter(_.instances.values.exists { case p: ParseInstanceSpec => ioOf(p).exists(isRootIoExpr); case _ => false }).map(_.nameAsStr).toSet
+    var s = local.filter(c => c.instances.values.exists { case p: ParseInstanceSpec => passIo(c, p); case _ => false }).map(_.nameAsStr).toSet
     var changed = true
     while (changed) {
       val more = local.filter(c => !s.contains(c.nameAsStr) && members(c).exists(m => dataClasses(m.dataType).exists(d => s.contains(d.nameAsStr))))
@@ -4810,7 +4817,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
   /** `Write_Root_Instances` of the type goes into the values of the member, to write the instances under them */
   private def rootEdge(o: ClassSpec, m: AttrLikeSpec): Boolean = capable(o) && !AdaTranslator.hasProcess(m.dataType) && (m match {
     case p: ParseInstanceSpec =>
-      p.cond.repeat == NoRepeat && p.pos.isDefined && !p.dataType.isInstanceOf[SwitchType] && ioOf(p).forall(isRootIoExpr) &&
+      p.cond.repeat == NoRepeat && p.pos.isDefined && !p.dataType.isInstanceOf[SwitchType] && (ioOf(p).isEmpty || passIo(o, p)) &&
         (!isKept(o, p) || ioOf(p).isEmpty)
     case _ => true
   })
@@ -4842,14 +4849,53 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     */
   private def rootWritable(cs: ClassSpec, p: ParseInstanceSpec): Boolean = {
     val root = rootOf(cs)
-    config.readWrite && ioOf(p).exists(isRootIoExpr) && !isKept(cs, p) && !p.pos.exists(mentionsIo) &&
+    config.readWrite && passIo(cs, p) && !isKept(cs, p) && !p.pos.exists(mentionsIo) &&
       classFile(cs) == classFile(topClass) && !rootBlocked.contains(cs.nameAsStr) && capable(root) && hasBelongs(root) &&
       !(p.cond.repeat != NoRepeat && dataClasses(p.dataType).exists(needsRoot))
   }
 
   /** The call of `Write_Root_Instances` of the type of a value */
-  private def rootCall(callee: ClassSpec, target: String): String =
-    s"${qualOf(callee)}Write_Root_Instances ($target, Buffer, Target, W);"
+  private def rootCall(callee: ClassSpec, target: String): String = {
+    val top = rootFrom != null && (rootOf(rootFrom) eq rootFrom)
+    val wins = rootWins(callee).map(w => (if (top) s"This.${w.component}" else w.param) + ", ").mkString
+    s"${qualOf(callee)}Write_Root_Instances ($target, Buffer, ${wins}Target, W);"
+  }
+
+  /** The type whose `Write_Root_Instances` is being generated: its calls pass the windows of the root on */
+  private var rootFrom: ClassSpec = null
+
+  /** The window of a field that the parse instance reads (`io: x._io`, `io: _root.x._io`), where the model has it */
+  private def winOf(cs: ClassSpec, p: ParseInstanceSpec): Option[Window] =
+    ioOf(p).filterNot(isRootIoExpr).flatMap(e => windowIo(cs, e, checkLate = true).toOption)
+
+  /** The parse instance reads another stream than that of its type, and one that `Write_Root_Instances` can write from */
+  private def passIo(cs: ClassSpec, p: ParseInstanceSpec): Boolean = ioOf(p).exists(isRootIoExpr) || winOf(cs, p).isDefined
+
+  /**
+    * The windows of fields of the root that `Write_Root_Instances` of the type takes as arguments: those that its own
+    * instances read, and those that the types of its members take. The top-level type has them in its record.
+    */
+  private lazy val rootWinMap: Map[String, List[Window]] = {
+    val local = allClasses.filter(c => !c.meta.isOpaque && classFile(c) == classFile(topClass) && needsRootSet.contains(c.nameAsStr))
+    val m = mutable.Map[String, Map[String, Window]]()
+    local.foreach { c =>
+      m(c.nameAsStr) = c.instances.values.collect { case p: ParseInstanceSpec => p }.flatMap(p => winOf(c, p)).filterNot(_.own)
+        .map(w => w.param -> w).toMap
+    }
+    var changed = true
+    while (changed) {
+      changed = false
+      local.foreach { c =>
+        val more = members(c).flatMap(x => dataClasses(x.dataType)).flatMap(d => m.getOrElse(d.nameAsStr, Map.empty[String, Window]))
+        val now = m(c.nameAsStr) ++ more
+        if (now.size != m(c.nameAsStr).size) { m(c.nameAsStr) = now; changed = true }
+      }
+    }
+    m.map { case (k, v) => k -> v.values.toList.sortBy(_.param) }.toMap
+  }
+
+  private def rootWins(c: ClassSpec): List[Window] =
+    if (!config.readWrite || (rootOf(c) eq c)) Nil else rootWinMap.getOrElse(c.nameAsStr, Nil)
 
   /**
     * `Write_Root_Instances` of a type: the statements that go into the fields are there (`genWriteInstancesOf`); here
@@ -4859,12 +4905,13 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     */
   private def genWriteRoot(cs: ClassSpec, o: Out): Unit = {
     if (!needsRoot(cs)) return
+    rootFrom = cs
     val insts = cs.instances.values.collect { case p: ParseInstanceSpec => p }.toList
     val back = o.wscope3.fresh("Back")
     o.wscope3.decls += s"$back : ${KT}Length;"
     val entry = o.wscope3.fresh("W_Entry")
     val own = insts.flatMap { p =>
-      val isRoot = ioOf(p).exists(isRootIoExpr)
+      val isRoot = passIo(cs, p)
       val inner = dataClasses(p.dataType).exists(needsRoot)
       val st: List[String] =
         if (isRoot && instanceNotWritten(cs, p).isEmpty) guard(p.path)(writeInstance(cs, p, o, back, pass = 1))
@@ -4905,7 +4952,11 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     val kept = isKept(cs, p)
     val rcw = writeCtx(cs, wsc, p.path)
     // the stream that the procedure of the instance reads
-    val src = if (ioOf(p).exists(isRootIoExpr)) s"${KS}Open (Buffer)" else "This.Io"
+    val win = winOf(cs, p)
+    val src = win match {
+      case Some(w) => s"${KS}Open (Buffer, ${if (w.own) s"This.${w.component}" else w.param})"
+      case None => if (ioOf(p).exists(isRootIoExpr)) s"${KS}Open (Buffer)" else "This.Io"
+    }
     val rcPos = rcw.copy(s = src)
     val atKept = kept && keptAt(cs, p)
     val repeated = p.cond.repeat != NoRepeat
@@ -4913,6 +4964,9 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
     // `pos` says
     val seek: List[String] =
       if (atKept) List(s"${KW}Seek_Zeroed (Target, W, This.${nm}_At);")
+      // the window of a field lies in the output where it lies in the input, and so does the instance in it: at the
+      // place in the buffer where its procedure began to read
+      else if (win.isDefined) List(s"${KW}Seek_Zeroed (Target, W, ${KS}Offset (Inst_Start, Buffer));")
       else {
         val posT = T(p.pos.get, rcPos, "Pos")
         if (posT.code.contains("Streams.Pos (") || posT.code.contains("Is_EOF ("))
@@ -6542,6 +6596,7 @@ class AdaClassCompiler(classSpecs: ClassSpecs, topClass: ClassSpec, config: Runt
         }
         if (needsRoot(cs) && !AdaTranslator.hasProcess(a.dataType) && dataClasses(a.dataType).exists(needsRoot)) {
           wmode = 3
+          rootFrom = cs
           try guard(a.path)(genWriteInstancesOf(cs, a, o, writeCtx(cs, o.wscope3, a.path), root = true))
           finally wmode = 0
         }

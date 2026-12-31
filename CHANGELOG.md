@@ -18,6 +18,12 @@
   are generated with `--read-write` again (`archive/android_bootldr_huawei`, `archive/android_dto`,
   `archive/mozilla_mar`, `filesystem/gpt_partition_table`, `font/grub2_font`, `game/fallout_dat`, `game/quake_pak`),
   and `x_root_io_nested` of our own.
+- `Write` writes a parse instance that reads the window of a field (`io: x._io`, `io: _root.x._io`), in the same pass:
+  the instance lies in the output where it lies in the input, at `Kaitai.Streams.Offset` of the place where its
+  parse began. `network/hccap` of the gallery, `instance_io_user` of the suite, `x_io_window` and `x_inst_beyond` are
+  generated with `--read-write` again.
+- `Kaitai.Streams.Offset (S, Buffer)`: the position of a stream counted from the start of the buffer and not from that
+  of the stream.
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.
 - The CI proves the library and the parsers under `examples/` with GNATprove 16.2.0 as well as with the pinned
   16.1.0, on every push and in the weekly proof without cached answers. `scripts/use-gnatprove.sh` fetches a second

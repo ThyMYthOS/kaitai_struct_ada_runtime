@@ -22,6 +22,13 @@
   the instance lies in the output where it lies in the input, at `Kaitai.Streams.Offset` of the place where its
   parse began. `network/hccap` of the gallery, `instance_io_user` of the suite, `x_io_window` and `x_inst_beyond` are
   generated with `--read-write` again.
+- `Write` writes a parse instance whose type holds the type that has it, where `Parse` does not read the instance (a
+  node with the offset of the next one, the entry of a directory with those of its children): `Write_Instances` and
+  `Write_Root_Instances` of such a type call themselves for the value of the instance and have the parameter `Depth`,
+  which ends the calls; a chain that does not end fails with `Limit_Exceeded`. `serialization/microsoft_cfb` of the
+  gallery and `cast_to_top` of the suite are generated with `--read-write` again; `compiler/diff-formats/x_inst_self`
+  compares a chain and a tree with Python. An instance whose type is part of a cycle of types that is broken in the
+  package `Deferred` stays rejected with the option.
 - `Kaitai.Streams.Offset (S, Buffer)`: the position of a stream counted from the start of the buffer and not from that
   of the stream.
 - `compiler/GALLERY.md`: the inventory of the format gallery, with every reason of every rejected format.

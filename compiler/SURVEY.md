@@ -207,6 +207,24 @@ All descriptions that have the pass are proved without a message with `--read-wr
 
 Checked on the final tree: `scripts/check-rejected.sh` 112 of 112, `compiler/diff-formats` proved 137 of 137 and with `--read-write` 133 of 133, the round trip of the suite passed 239, canonical 45, failed 0 (238, 45 and 0 before: `instance_io_user`).
 
+### After 0.7.0: `Write` of the instances whose type holds the type that has them (2026-12-31)
+
+The fourth step (issue #31). A type that contains itself only in a parse instance that `Parse` does not read is written as any other type; `Write_Instances` and `Write_Root_Instances` call themselves for the value of the instance, with a parameter `Depth` that ends the calls (`docs/codegen.md`, Writing). Generated with the compiler before and after, plain and with `--read-write`: the files of two descriptions change, both with the option, and both were rejected before.
+
+| with `--read-write` | before | after | given back |
+|---|---|---|---|
+| suite (334) | 299 | **300** | `cast_to_top` |
+| `compiler/diff-formats` (137 before, 138 after) | 133 | **134** | new: `x_inst_self` |
+| gallery (195, at `41667e5`) | 73 | **74** | `serialization/microsoft_cfb` |
+
+Measured first: `filesystem/lvm2`, the other format of the gallery that was rejected for a cycle, is rejected rightly. Its type `metadata_area_header` has as its first field a value of the type itself, without a condition, so no input can be parsed; it is a defect of the description and no aim of the step. Still rejected for an instance: `lvm2`, and of our own the three `x_cycle_inst`, whose instance has a type of a cycle that the generator breaks (the procedure of the instance is in the package `Deferred`). Neither the gallery nor the suite has another such description.
+
+Compared with the Python target (`scripts/diff-python.sh --write`): `microsoft_cfb` on a file made for it (a header, a table, a directory of four entries with two siblings and the mini stream) and 200 mutations of it, 149 parsed by both and 52 rejected by both, every output read back as the input by Ada and by Python, a second `Write` the same bytes, the bytes equal to those of Python for all 149; `x_inst_self` (a chain of three nodes, a tree of four in the stream of the top-level value) 77 parsed by both, 124 rejected by both, the same four results for all 77; `cast_to_top` is parsed by neither for any input, since its instance is a value of the type at a fixed position, and `Write` of it fails with `Limit_Exceeded`. The three descriptions are proved without a message with `--read-write` at `--level=1 --timeout=5` (4 minutes for `cast_to_top` and `microsoft_cfb` without the cache).
+
+The end of the recursion can also be proved from the depth that `Parse` stores in the value, without a parameter: tried by hand on `cast_to_top` (`Decreases => Depth (This)`, a new postcondition of `Parse`), proved. The parameter was kept, since it changes no `Parse`.
+
+Checked on the final tree: `scripts/check.sh`, `scripts/check-rejected.sh` 112 of 112, `compiler/diff-formats` proved 138 of 138 and with `--read-write` 134 of 134, the suite 285 passed and 1 known difference, its round trip passed 239, canonical 45, failed 0, known differences 2: the round trip of `cast_to_top` is one now (`KNOWN_ROUND_TRIP` of `scripts/run-kaitai-suite.sh`, which holds for the round trip only), since `Write` of its endless chain fails with `Limit_Exceeded`.
+
 ## With `--read-write`
 
 `scripts/survey.sh --read-write --prove` gives the compiler the

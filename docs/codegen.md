@@ -2901,10 +2901,29 @@ bytes of the input, Python writes zeros) and where the comparison cuts the outpu
 
 The pass does not reach, and the description is rejected with `--read-write`, where the type with the instance (or a
 type that holds it) is the type of a field with `process`, of a repeated parse instance, of a parse instance whose
-type depends on a value, of a parse instance with an `io` of a field, or of a member of a type that contains itself
-or is part of a cycle; where the instance is one that the `seq` needs; where its `pos` uses `_io`; and where the
+type depends on a value, of a parse instance with an `io` of a field, or of a member of a type that `Parse` reads
+inside itself or that is part of a cycle; where the instance is one that the `seq` needs; where its `pos` uses `_io`; and where the
 instance has `repeat` and its elements hold such instances themselves. An instance that reads `_root._io` in the
 top-level type is one of the stream of that type and needs no pass.
+
+*Instances whose type holds the type that has them.* A type can contain itself only in a parse instance that `Parse`
+does not read: the entry of a directory with the entries of its children at offsets in the file
+(`serialization/microsoft_cfb` of the gallery), a node with the offset of the next one. `Write` of such a type is
+that of any type, since its fields do not hold the type; `Write_Instances`, and `Write_Root_Instances` where the
+instance reads `_root._io`, parse the instance again and call themselves for its value. Both have the parameter
+`Depth` then, with `Subprogram_Variant => (Decreases => Depth)`: `Write` passes `Max_Depth`, the call for the value
+of an instance passes `Depth - 1`, and where `Depth` is 0 the writer fails with `Limit_Exceeded` and nothing more is
+parsed. The parse of the instance has its own limit, the `Depth` that `Parse` stored in the value, so a chain of
+offsets that does not end (`cast_to_top` of the suite, whose instance is a value of the type at a fixed position)
+ends `Write` with `Limit_Exceeded` after `Max_Depth` levels, as it ends the accessor of the instance (the Python
+target does not read such an input either). Proving the end of the recursion from the stored `Depth` alone,
+without the parameter, was tried on `cast_to_top` and is proved too (`Decreases => Depth (This)`, with a
+postcondition of `Parse` that says the value holds the `Depth` it was given); the parameter was kept, because it
+leaves `Parse` and its contract as they are for every type that contains itself, also without `--read-write`, and
+does not depend on each type of a group storing a depth. The work grows with the number of values under the value:
+a tree is written once for each node, a value that two instances reach once for each way to it. An instance whose
+type is part of a cycle of types that the generator breaks (its procedure is in the package `Deferred`) is still
+not written, and the description is rejected with `--read-write`.
 
 An instance that reads the window of a field (`io: x._io` of a field of its own type, `io: _root.x._io` of a field of
 the top-level type) is written by the same pass, in the top-level type too. The window lies in the output where it

@@ -65,6 +65,11 @@ round_trip=0
 KNOWN_DIFFERENCES=(
    "debug_array_user_eof_exception|after a failed Parse nothing can be read (docs/codegen.md, Shape of a type); the test expects partial results"
 )
+# The same for the round trip only (--round-trip): the test itself must pass,
+# and only a failure of the round trip is a known difference.
+KNOWN_ROUND_TRIP=(
+   "cast_to_top|the instance is a value of the type itself at a fixed position, so the chain of instances does not end and Write fails with Limit_Exceeded (docs/codegen.md, Writing)"
+)
 # Tests whose format uses an opaque type (`ks-opaque-types`), and the format of
 # the tests repository that provides the package of that type: "test|format".
 # The other targets have the opaque type as a parser generated from that format;
@@ -295,6 +300,7 @@ step "report"
 export out KST_DIR
 printf '%s\n' "${names[@]}" > "$out/names.txt"
 printf '%s\n' "${KNOWN_DIFFERENCES[@]}" > "$out/known.txt"
+printf '%s\n' "${KNOWN_ROUND_TRIP[@]}" > "$out/known-rt.txt"
 python3 -I - "$out" <<'PY'
 import os, re, sys
 from xml.sax.saxutils import escape, quoteattr
@@ -303,6 +309,7 @@ out = sys.argv[1]
 names = [l.strip() for l in open(os.path.join(out, "names.txt")) if l.strip()]
 classes = ["passed", "canonical", "failed", "error", "known difference", "build failed", "not generated", "not translated"]
 known = dict(l.rstrip("\n").split("|", 1) for l in open(os.path.join(out, "known.txt")) if "|" in l)
+known_rt = dict(l.rstrip("\n").split("|", 1) for l in open(os.path.join(out, "known-rt.txt")) if "|" in l)
 
 def read(path):
     try:
@@ -362,6 +369,8 @@ for n in names:
 for n, (cls, detail) in list(results.items()):
     if cls in ("failed", "error") and n in known:
         results[n] = ("known difference", known[n] + " [" + cls + ": " + detail[:120] + "]")
+    elif cls == "failed" and n in known_rt and detail.startswith("FAIL round trip"):
+        results[n] = ("known difference", known_rt[n] + " [" + detail[:120] + "]")
 
 counts = {c: sum(1 for r in results.values() if r[0] == c) for c in classes}
 
